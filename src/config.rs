@@ -45,6 +45,8 @@ pub struct Config {
     pub win_spotlight: bool,
     /// Use Arke (Koimsurai/Arke) as the default Finder / file explorer when installed.
     pub use_arke: bool,
+    /// Whether the first-run setup wizard has been completed or skipped.
+    pub setup_done: bool,
     /// Alt+Space opens Spotlight. On by default as it always was; off leaves the key to launchers such as Flow Launcher.
     pub spotlight_hotkey: bool,
     /// Christmas touches (snow, festive dock dots, calendar countdown): "auto" (December only), "on", "off"
@@ -340,6 +342,7 @@ impl Default for Config {
             window_fan: true,
             win_spotlight: true,
             use_arke: true,
+            setup_done: false,
             spotlight_hotkey: true, // as it has always been; Flow Launcher and the like can ask for the key off
             seasonal: "auto".into(),
             snow: true,
@@ -421,6 +424,7 @@ impl Config {
         b("WindowFan", &mut c.window_fan);
         b("WinKeySpotlight", &mut c.win_spotlight);
         b("UseArke", &mut c.use_arke);
+        b("SetupDone", &mut c.setup_done);
         b("SpotlightHotkey", &mut c.spotlight_hotkey);
         b("Snow", &mut c.snow);
         b("DownloadsStack", &mut c.downloads_stack);
@@ -550,6 +554,7 @@ impl Config {
             "WindowFan": self.window_fan,
             "WinKeySpotlight": self.win_spotlight,
             "UseArke": self.use_arke,
+            "SetupDone": self.setup_done,
             "SpotlightHotkey": self.spotlight_hotkey,
             "Seasonal": self.seasonal,
             "Snow": self.snow,

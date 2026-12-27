@@ -24,6 +24,7 @@ mod fly_cal;
 mod fly_cc;
 mod fly_settings;
 mod fly_tray;
+mod fly_wizard;
 mod launchpad;
 mod fly_wifi;
 mod flyout;
@@ -78,6 +79,10 @@ pub enum Ev {
     Settings(fly_settings::Change),
     /// Alt+Space
     Spotlight,
+    /// Mark first-run setup wizard completed
+    FinishSetup,
+    /// Toggle automatic OTA update check from setup wizard
+    SetUpdateCheck(bool),
 }
 
 thread_local! {
@@ -96,6 +101,8 @@ fn ev_kind(e: &Ev) -> u32 {
         Ev::MoveSizeEnd(_) => 7,
         Ev::Settings(_) => 8,
         Ev::Spotlight => 9,
+        Ev::FinishSetup => 10,
+        Ev::SetUpdateCheck(_) => 11,
     }
 }
 
@@ -314,6 +321,21 @@ impl App {
             None => ((80.0 * self.dock.dpi) as i32, self.dock.dpi),
         };
         self.win = Some(flyout::Flyout::open(menubar::Extra::Settings, Box::new(s), 0, top, dpi));
+    }
+
+    /// First-run Setup Wizard (onboarding), centred like Settings.
+    fn open_wizard(&mut self) {
+        if let Some(mut w) = self.win.take() {
+            w.close();
+        }
+        self.win_widgets = false;
+        self.close_flyout();
+        let wz = fly_wizard::SetupWizard::new(self.dock.config());
+        let (top, dpi) = match self.bar.as_ref() {
+            Some(b) => (b.bottom_px() + (48.0 * b.dpi()) as i32, b.dpi()),
+            None => ((88.0 * self.dock.dpi) as i32, self.dock.dpi),
+        };
+        self.win = Some(flyout::Flyout::open(menubar::Extra::Settings, Box::new(wz), 0, top, dpi));
     }
 
     /// Edit Widgets, in the window slot Settings uses (one of the two at a time).
@@ -658,6 +680,12 @@ impl App {
                 let b = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::Launchpad));
                 self.toggle_flyout(menubar::Extra::Launchpad, b.map(|(_, r)| r).unwrap_or(0));
             }
+            Ev::FinishSetup => {
+                self.dock.update_config(|c| c.setup_done = true);
+            }
+            Ev::SetUpdateCheck(on) => {
+                self.dock.update_config(|c| c.update_check = on);
+            }
             Ev::Genie(ge) => {
                 if let Some(g) = self.genie.as_mut() {
                     g.handle(ge);
@@ -957,6 +985,8 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     hang::watch(hwnd);
     if std::env::args().any(|a| a == "--settings") {
         app.open_settings();
+    } else if std::env::args().any(|a| a == "--setup") || !app.dock.config().setup_done {
+        app.open_wizard();
     }
     if let Some(g) = app.genie.as_mut() {
         g.start();

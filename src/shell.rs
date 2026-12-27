@@ -497,6 +497,61 @@ pub fn find_arke() -> Option<String> {
     candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Locate an installed Microsoft PowerToys binary (for Peek / Quick Look).
+pub fn find_powertoys() -> Option<String> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let l = std::path::PathBuf::from(local).join("PowerToys");
+        candidates.push(l.join("PowerToys.Peek.UI.exe"));
+        candidates.push(l.join("PowerToys.exe"));
+    }
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        let p = std::path::PathBuf::from(pf).join("PowerToys");
+        candidates.push(p.join("PowerToys.Peek.UI.exe"));
+        candidates.push(p.join("PowerToys.exe"));
+    }
+    candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Download the latest official Arke installer (`arke-setup.exe`) and launch it.
+pub fn download_and_launch_arke() -> Result<(), String> {
+    let url = "https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe";
+    let dest = std::env::temp_dir().join("arke-setup.exe");
+    let status = std::process::Command::new("curl.exe")
+        .args(["-fsSL", "-o", &dest.to_string_lossy(), url])
+        .status()
+        .map_err(|e| format!("curl.exe: {e}"))?;
+    if !status.success() {
+        return Err(format!("download failed ({status})"));
+    }
+    launch(&dest.to_string_lossy());
+    Ok(())
+}
+
+/// Whether TahoeGlass is registered in `HKCU\...\Run` to launch at Windows sign-in.
+pub fn autostart_enabled() -> bool {
+    let out = std::process::Command::new("reg.exe")
+        .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "TahoeGlass"])
+        .output();
+    matches!(out, Ok(o) if o.status.success())
+}
+
+/// Add or remove the `HKCU\...\Run\TahoeGlass` startup entry.
+pub fn set_autostart(on: bool) {
+    if on {
+        if let Ok(exe) = std::env::current_exe() {
+            let val = format!("\"{}\"", exe.to_string_lossy());
+            let _ = std::process::Command::new("reg.exe")
+                .args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "TahoeGlass", "/t", "REG_SZ", "/d", &val, "/f"])
+                .status();
+        }
+    } else {
+        let _ = std::process::Command::new("reg.exe")
+            .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "TahoeGlass", "/f"])
+            .status();
+    }
+}
+
 pub fn launch(target: &str) {
     unsafe {
         let open = wide("open");
