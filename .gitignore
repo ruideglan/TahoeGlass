@@ -1,4 +1,5 @@
-/target
-*.pdb
-*.log
-.DS_Store
+target/
+testenv/
+.acl-recovery/
+.claude/
+NOTES.md

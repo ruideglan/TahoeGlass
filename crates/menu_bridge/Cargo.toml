@@ -1,8 +1,0 @@
-[package]
-name = "tahoeglass-menu-bridge"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows.workspace = true
