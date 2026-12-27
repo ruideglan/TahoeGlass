@@ -298,12 +298,12 @@ impl Ui<'_> {
             if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 3.0 * s, gw, gh, gr, 8.0 * s, (0, 0, 0, 0x48)) {
                 gfx::blit_over(&mut self.pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
             }
-            let band = (12.0 * s).min(gh * 0.45).min(gw * 0.45);
+            let band = (14.0 * s).min(gh * 0.45).min(gw * 0.45);
             if let Some((mut g, lx, ly)) = gfx::liquid_glass(under, gx, gy, gw, gh, gr, band, (0.0, 0.0), (0.0, 0.0)) {
                 gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, a0, a1);
                 gfx::blit_over(&mut self.pm.as_mut(), &g, lx, ly);
             }
-            self.outline(x, y, w, h, r, 1.0, white(0x46));
+            gfx::specular_rim(&mut self.pm.as_mut(), gx, gy, gw, gh, gr, 1.15 * s, 0x9C, 0x4E);
         } else {
             self.fill(x, y, w, h, r, white(0x1C));
             self.outline(x, y, w, h, r, 1.0, white(0x38));
@@ -1174,7 +1174,8 @@ impl Flyout {
                     Some(p)
                 });
                 if let Some(ref mut img) = u {
-                    gfx::blur(img, 14.0 * s);
+                    gfx::blur(img, 18.0 * s);
+                    gfx::saturate(img, 1.6);
                 }
                 self.under = u;
             }

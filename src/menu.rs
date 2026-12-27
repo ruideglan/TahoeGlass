@@ -267,15 +267,17 @@ fn track(owner: HWND, entries: &[Entry], at: Anchor, dpi: f64, from_bar: bool) -
     };
     let mut drawn_hover = None;
     let mut result = MenuResult::Dismissed;
-    // Capture and blur the desktop behind the menu before showing it so the glass frosts cleanly (no sharp text bleed-through)
+    // Capture, blur, and saturate (vibrancy) the desktop behind the menu before showing it
     let under = gfx::capture_screen(x, yy, wpx as u32, hpx as u32).map(|mut u| {
-        gfx::blur(&mut u, 16.0 * dpi as f32);
+        gfx::blur(&mut u, 20.0 * dpi as f32);
+        gfx::saturate(&mut u, 1.6);
         u
     });
+    let dark = crate::sysctl::dark();
     unsafe {
         let draw = |surface: &mut Option<Surface>, hover: Option<usize>| {
             if let Some(sf) = surface.as_mut() {
-                paint(sf, entries, &texts, hover, content_w, dpi, under.as_ref());
+                paint(sf, entries, &texts, hover, content_w, dpi, under.as_ref(), dark);
                 sf.present(hwnd, x, yy);
             }
         };
@@ -348,6 +350,7 @@ fn paint(
     cw: f64,
     dpi: f64,
     under: Option<&Pixmap>,
+    dark: bool,
 ) {
     let s = dpi as f32;
     let (pw, ph) = (sf.w as f64 / dpi - 2.0 * MARGIN, sf.h as f64 / dpi - 2.0 * MARGIN);
@@ -359,45 +362,62 @@ fn paint(
     let Some(panel) = gfx::rrect(MARGIN as f32, MARGIN as f32, pw as f32, ph as f32, r) else { return };
 
     // Soft Tahoe drop shadow
-    if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 5.0 * s, gw, gh, r * s, 11.0 * s, (0, 0, 0, 0x6A)) {
+    if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 5.0 * s, gw, gh, r * s, 12.0 * s, (0, 0, 0, 0x62)) {
         gfx::blit_over(&mut pm, &sh, sx.round() as i32, sy.round() as i32);
     }
 
     let mut paint = Paint::default();
     paint.anti_alias = true;
-    // Frosted Liquid Glass body over the blurred background (fallback to dark frosted tint if capture failed)
+    // Frosted Liquid Glass body with vibrancy over the blurred background
+    let (tint, a0, a1, fallback) = if dark {
+        ((0x18, 0x1E, 0x2A, 0x70), 0x26u8, 0x16u8, Color::from_rgba8(0x22, 0x26, 0x32, 0xEC))
+    } else {
+        ((0xF4, 0xF7, 0xFC, 0xA8), 0x6Eu8, 0x4Cu8, Color::from_rgba8(0xF6, 0xF8, 0xFC, 0xEE))
+    };
     if let Some(u) = under {
-        let band = (12.0 * s).min(gh * 0.4).min(gw * 0.4);
+        let band = (14.0 * s).min(gh * 0.4).min(gw * 0.4);
         if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, r * s, band, (0.0, 0.0), (0.0, 0.0)) {
-            gfx::shade_wash(&mut g, gy - ly as f32, gh, (0x1E, 0x24, 0x30, 0xFF), 0x8A, 0x6E);
+            gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, a0, a1);
             gfx::blit_over(&mut pm, &g, lx, ly);
         }
     } else {
-        paint.set_color(Color::from_rgba8(0x26, 0x2A, 0x34, 0xEC));
+        paint.set_color(fallback);
         pm.fill_path(&panel, &paint, FillRule::Winding, base, None);
     }
-    // Crisp specular hairline rim
-    paint.set_color(Color::from_rgba8(255, 255, 255, 0x4E));
-    pm.stroke_path(&panel, &paint, &Stroke { width: 1.0, ..Default::default() }, base, None);
+    // Diagonal specular rim highlight
+    gfx::specular_rim(&mut pm, gx, gy, gw, gh, r * s, 1.15 * s, if dark { 0x8E } else { 0xD0 }, if dark { 0x42 } else { 0x78 });
 
     let (left, top) = (MARGIN + PAD, MARGIN + PAD);
     let mut y = top;
     let check = gfx::smooth_text("✓", Font { face: gfx::ui_face(), px: (12.0 * dpi).round() as i32, weight: 600 });
     let icon_font = Font { face: gfx::ICONS, px: (13.5 * dpi).round() as i32, weight: 400 };
+    let fg_rgb = if dark { (255u8, 255u8, 255u8) } else { (20u8, 20u8, 24u8) };
+    let sep_color = if dark { Color::from_rgba8(255, 255, 255, 0x26) } else { Color::from_rgba8(0, 0, 0, 0x18) };
+    let hover_color = if dark { Color::from_rgba8(255, 255, 255, 0x28) } else { Color::from_rgba8(0, 0, 0, 0x12) };
+    let icon_tint = |src: &Pixmap, rgb: (u8, u8, u8)| -> Pixmap {
+        let mut out = src.clone();
+        for px in out.data_mut().chunks_exact_mut(4) {
+            let a = px[3] as u32;
+            px[0] = (rgb.2 as u32 * a / 255) as u8;
+            px[1] = (rgb.1 as u32 * a / 255) as u8;
+            px[2] = (rgb.0 as u32 * a / 255) as u8;
+        }
+        out
+    };
     for (i, e) in entries.iter().enumerate() {
         match e {
             Entry::Sep => {
                 if let Some(rect) = tiny_skia::Rect::from_xywh((left + 12.0) as f32, (y + SEP_H / 2.0) as f32, (cw - 24.0) as f32, 0.9) {
-                    paint.set_color(Color::from_rgba8(255, 255, 255, 0x26));
+                    paint.set_color(sep_color);
                     pm.fill_rect(rect, &paint, base, None);
                 }
                 y += SEP_H;
             }
             Entry::Item { enabled, checked, icon, .. } => {
-                let op = if *enabled { 1.0 } else { 0.42 };
+                let op = if *enabled { 1.0 } else { 0.40 };
                 if hover == Some(i) && *enabled {
                     if let Some(hl) = gfx::rrect(left as f32, y as f32, cw as f32, ITEM_H as f32, 9.0) {
-                        paint.set_color(Color::from_rgba8(255, 255, 255, 0x28));
+                        paint.set_color(hover_color);
                         pm.fill_path(&hl, &paint, FillRule::Winding, base, None);
                     }
                 }
@@ -405,21 +425,24 @@ fn paint(
                     let ty = ((y + (ITEM_H - t.height() as f64 / dpi) / 2.0) * dpi).round() as f32;
                     let pp = PixmapPaint { opacity: op, ..Default::default() };
                     let text_x = ((left + 32.0) * dpi).round() as f32;
-                    pm.draw_pixmap(0, 0, t.as_ref(), &pp, Transform::from_translate(text_x, ty), None);
+                    let t_img = if dark { t.clone() } else { icon_tint(t, fg_rgb) };
+                    pm.draw_pixmap(0, 0, t_img.as_ref(), &pp, Transform::from_translate(text_x, ty), None);
                     if let Some(g) = g {
                         let gx = ((left + cw - 12.0) * dpi).round() as f32 - g.width() as f32;
-                        let gp = PixmapPaint { opacity: op * 0.68, ..Default::default() };
-                        pm.draw_pixmap(0, 0, g.as_ref(), &gp, Transform::from_translate(gx, ty), None);
+                        let gp = PixmapPaint { opacity: op * if dark { 0.68 } else { 0.55 }, ..Default::default() };
+                        let g_img = if dark { g.clone() } else { icon_tint(g, fg_rgb) };
+                        pm.draw_pixmap(0, 0, g_img.as_ref(), &gp, Transform::from_translate(gx, ty), None);
                     }
                     let icon_cx = ((left + 16.0) * dpi).round() as f32;
                     let icon_cy = ((y + ITEM_H / 2.0) * dpi).round() as f32;
                     if *checked {
                         if let Some(c) = &check {
-                            pm.draw_pixmap(0, 0, c.as_ref(), &pp, Transform::from_translate(icon_cx - c.width() as f32 / 2.0, icon_cy - c.height() as f32 / 2.0), None);
+                            let c_img = if dark { c.clone() } else { icon_tint(c, fg_rgb) };
+                            pm.draw_pixmap(0, 0, c_img.as_ref(), &pp, Transform::from_translate(icon_cx - c.width() as f32 / 2.0, icon_cy - c.height() as f32 / 2.0), None);
                         }
                     } else if let Some(ch) = icon {
-                        if let Some(ic) = gfx::text_ex(&ch.to_string(), icon_font, (255, 255, 255)) {
-                            let ip = PixmapPaint { opacity: op * 0.90, ..Default::default() };
+                        if let Some(ic) = gfx::text_ex(&ch.to_string(), icon_font, fg_rgb) {
+                            let ip = PixmapPaint { opacity: op * 0.92, ..Default::default() };
                             pm.draw_pixmap(0, 0, ic.as_ref(), &ip, Transform::from_translate(icon_cx - ic.width() as f32 / 2.0, icon_cy - ic.height() as f32 / 2.0), None);
                         }
                     }

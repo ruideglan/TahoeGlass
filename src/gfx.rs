@@ -702,6 +702,47 @@ pub fn shade_wash(pm: &mut Pixmap, top: f32, h: f32, shade: (u8, u8, u8, u8), a0
     }
 }
 
+/// Boost color saturation of a premultiplied BGRA pixmap (Apple Liquid Glass "vibrancy").
+/// Factor 1.0 leaves colors unchanged; 1.5-1.7 makes blurred backgrounds luminous instead of muddy grey.
+pub fn saturate(pm: &mut Pixmap, factor: f32) {
+    for px in pm.data_mut().chunks_exact_mut(4) {
+        let a = px[3] as f32;
+        if a <= 0.0 {
+            continue;
+        }
+        let b = px[0] as f32;
+        let g = px[1] as f32;
+        let r = px[2] as f32;
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        px[0] = (lum + (b - lum) * factor).clamp(0.0, a) as u8;
+        px[1] = (lum + (g - lum) * factor).clamp(0.0, a) as u8;
+        px[2] = (lum + (r - lum) * factor).clamp(0.0, a) as u8;
+    }
+}
+
+/// Diagonal top-left -> bottom-right specular rim highlight for Liquid Glass surfaces.
+#[allow(clippy::too_many_arguments)]
+pub fn specular_rim(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, strong: u8, soft: u8) {
+    let Some(path) = rrect(x + width * 0.5, y + width * 0.5, (w - width).max(0.0), (h - width).max(0.0), r) else { return };
+    let stops = vec![
+        tiny_skia::GradientStop::new(0.0, tiny_skia::Color::from_rgba8(255, 255, 255, strong)),
+        tiny_skia::GradientStop::new(0.45, tiny_skia::Color::from_rgba8(255, 255, 255, soft / 2)),
+        tiny_skia::GradientStop::new(1.0, tiny_skia::Color::from_rgba8(255, 255, 255, soft)),
+    ];
+    let Some(shader) = tiny_skia::LinearGradient::new(
+        tiny_skia::Point::from_xy(x, y),
+        tiny_skia::Point::from_xy(x + w, y + h),
+        stops,
+        tiny_skia::SpreadMode::Pad,
+        tiny_skia::Transform::identity(),
+    ) else {
+        return;
+    };
+    let paint = tiny_skia::Paint { shader, anti_alias: true, ..Default::default() };
+    let stroke = tiny_skia::Stroke { width, ..Default::default() };
+    pm.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+}
+
 /// A copy of the box (`x`, `y`, `w`, `h`) of `src`, which must lie inside it.
 pub fn take_rect(src: &[u8], sw: u32, sh: u32, x: i32, y: i32, w: i32, h: i32) -> Option<Pixmap> {
     if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > sw as i32 || y + h > sh as i32 || src.len() < (sw * sh * 4) as usize {
