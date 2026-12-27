@@ -336,7 +336,7 @@ impl Default for Config {
             show_recents: true,
             update_check: true,
             window_fan: true,
-            win_spotlight: false,
+            win_spotlight: true,
             spotlight_hotkey: true, // as it has always been; Flow Launcher and the like can ask for the key off
             seasonal: "auto".into(),
             snow: true,
@@ -360,7 +360,7 @@ impl Default for Config {
             dock_tint: "none".into(),
             dock_tint_color: "blue".into(),
             dock_tint_strength: 0.35,
-            language: "auto".into(),
+            language: "pt-BR".into(),
             interface_font: "auto".into(),
             launchpad_style: "apps".into(),
             // the window and full-screen options are opt in: an upgraded dock acts as it did until they are turned on

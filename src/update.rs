@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-const REPO: &str = "GodrezJr2/MacDock";
+const REPO: &str = "ruideglan/TahoeGlass";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Release {
@@ -60,7 +60,7 @@ pub fn check() -> Result<Option<(String, String)>, String> {
     let (status, body) = crate::claude_oauth::get(
         "api.github.com",
         &format!("/repos/{REPO}/releases/latest"),
-        "Accept: application/vnd.github+json\r\nUser-Agent: MacDock\r\n",
+        "Accept: application/vnd.github+json\r\nUser-Agent: TahoeGlass\r\n",
     )?;
     if status != 200 {
         return Err(crate::i18n::fmt!("GitHub answered {status}", "GitHub 返回状态码 {status}"));
@@ -78,7 +78,7 @@ pub fn available() -> Option<(String, String)> {
     LATEST.lock().unwrap().as_ref().map(|r| (r.version.clone(), r.url.clone()))
 }
 
-const UA: &str = "User-Agent: MacDock\r\n";
+const UA: &str = "User-Agent: TahoeGlass\r\n";
 
 /// "macdock.exe" -> "macdock.exe.update-new" / "macdock.exe.update-old", next to it. Names only the updater uses,
 /// so clean-up never touches a backup someone made by hand.
@@ -95,13 +95,13 @@ pub fn install(version: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let tag = LATEST.lock().unwrap().as_ref().filter(|r| r.version == version).map(|r| r.tag.clone()).unwrap_or_else(|| format!("v{version}"));
     let base = format!("/{REPO}/releases/download/{tag}");
-    let (st, bin) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/macdock.exe"), UA, 64 << 20)?;
+    let (st, bin) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/TahoeGlass.exe"), UA, 64 << 20)?;
     if st != 200 {
-        return Err(crate::i18n::fmt!("GitHub answered {st} for macdock.exe", "下载 macdock.exe 时 GitHub 返回状态码 {st}"));
+        return Err(crate::i18n::fmt!("GitHub answered {st} for TahoeGlass.exe", "下载 TahoeGlass.exe 时 GitHub 返回状态码 {st}"));
     }
-    let (st, sum) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/macdock.exe.sha256"), UA, 4096)?;
+    let (st, sum) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/TahoeGlass.exe.sha256"), UA, 4096)?;
     if st != 200 {
-        return Err(crate::i18n::fmt!("GitHub answered {st} for macdock.exe.sha256", "下载 macdock.exe.sha256 时 GitHub 返回状态码 {st}"));
+        return Err(crate::i18n::fmt!("GitHub answered {st} for TahoeGlass.exe.sha256", "下载 TahoeGlass.exe.sha256 时 GitHub 返回状态码 {st}"));
     }
     let want = String::from_utf8_lossy(&sum).split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     if want.len() != 64 || hex(&sha256(&bin)) != want {
