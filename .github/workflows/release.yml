@@ -70,4 +70,4 @@ jobs:
           gh release create $tag `
             TahoeGlass-Setup.exe TahoeGlass.exe TahoeGlass.exe.sha256 TahoeGlass-windows-x64.zip `
             --title "TahoeGlass $tag" `
-            --notes "TahoeGlass $tag: instalador NSIS com inicializacao automatica no Windows, idioma pt-BR por padrao, tecla Windows abrindo a busca (Spotlight), OTA publico apontando para ruideglan/TahoeGlass, 25 icones macOS Tahoe embutidos, menu superior funcional e barra do Windows oculta por padrao."
+            --notes "TahoeGlass ${tag}: instalador NSIS com inicializacao automatica no Windows, idioma pt-BR por padrao, tecla Windows abrindo a busca (Spotlight), OTA publico apontando para ruideglan/TahoeGlass, 25 icones macOS Tahoe embutidos, menu superior funcional e barra do Windows oculta por padrao."
