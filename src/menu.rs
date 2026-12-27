@@ -360,7 +360,7 @@ fn paint(
 
     // Soft Tahoe drop shadow
     if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 5.0 * s, gw, gh, r * s, 11.0 * s, (0, 0, 0, 0x6A)) {
-        gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
+        gfx::blit_over(&mut pm, &sh, sx.round() as i32, sy.round() as i32);
     }
 
     let mut paint = Paint::default();
@@ -370,7 +370,7 @@ fn paint(
         let band = (12.0 * s).min(gh * 0.4).min(gw * 0.4);
         if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, r * s, band, (0.0, 0.0), (0.0, 0.0)) {
             gfx::shade_wash(&mut g, gy - ly as f32, gh, (0x1E, 0x24, 0x30, 0xFF), 0x8A, 0x6E);
-            gfx::blit_over(&mut pm.as_mut(), &g, lx, ly);
+            gfx::blit_over(&mut pm, &g, lx, ly);
         }
     } else {
         paint.set_color(Color::from_rgba8(0x26, 0x2A, 0x34, 0xEC));
