@@ -23,7 +23,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build TahoeGlass (MacDock + Tahoe icon pack)
-        run: cargo build --release --locked
+        run: cargo build --release
 
       - name: Package executable and Tahoe icons
         shell: pwsh
