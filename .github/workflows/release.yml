@@ -45,7 +45,7 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
-          wix build installer/TahoeGlass.wxs -arch x64 -sval -o TahoeGlass-Setup.msi
+          wix build installer/TahoeGlass.wxs -arch x64 -o TahoeGlass-Setup.msi
           if (-not (Test-Path TahoeGlass-Setup.msi)) {
             throw "MSI installer was not generated"
           }
