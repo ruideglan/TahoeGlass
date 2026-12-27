@@ -6,7 +6,7 @@
 // identity at all is one of the things antivirus heuristics weigh against it (issue #8: Defender's
 // Trojan:Win32/Bearfoos.A!ml false positive).
 use embed_manifest::manifest::DpiAwareness;
-use embed_manifest::{embed_manifest, new_manifest};
+use embed_manifest::new_manifest;
 use std::{env, fs, path::PathBuf};
 
 const PRODUCT: &str = "TahoeGlass";
@@ -21,14 +21,12 @@ fn main() {
     }
     let manifest = new_manifest(PRODUCT).dpi_awareness(DpiAwareness::PerMonitorV2);
     let target = env::var("TARGET").unwrap_or_default();
-    if !target.starts_with("x86_64-pc-windows-gnu") {
-        // MSVC (or anything else): let the crate hand the manifest to the linker as before.
-        embed_manifest(manifest).expect("unable to embed manifest");
+    if !target.contains("windows") {
         return;
     }
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let obj = rsrc_object(&version_info(&version), manifest.to_string().as_bytes());
-    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("macdock-rsrc.o");
+    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tahoeglass-rsrc.obj");
     fs::write(&path, obj).expect("unable to write resource object");
     println!("cargo:rustc-link-arg-bins={}", path.display());
 }

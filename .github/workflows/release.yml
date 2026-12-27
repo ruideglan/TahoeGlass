@@ -14,15 +14,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust (GNU)
+      - name: Install Rust (MSVC)
         shell: pwsh
         run: |
-          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
-          rustup default stable-x86_64-pc-windows-gnu
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          rustup default stable-x86_64-pc-windows-msvc
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build TahoeGlass
+      - name: Build TahoeGlass (MSVC static CRT)
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
         run: cargo build --release
 
       - name: Package portable ZIP and SHA-256 (OTA)
@@ -38,24 +40,25 @@ jobs:
           $hash = (Get-FileHash TahoeGlass.exe -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD\TahoeGlass.exe.sha256", "$hash  TahoeGlass.exe`n")
 
-      - name: Build NSIS Installer (TahoeGlass-Setup.exe)
+      - name: Build MSI Installer (WiX v5)
         shell: pwsh
         run: |
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            choco install nsis -y --no-progress
-            $env:PATH += ";C:\Program Files (x86)\NSIS"
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+          wix build installer/TahoeGlass.wxs -arch x64 -sval -o TahoeGlass-Setup.msi
+          if (-not (Test-Path TahoeGlass-Setup.msi)) {
+            throw "MSI installer was not generated"
           }
-          makensis installer/TahoeGlass.nsi
-          if (-not (Test-Path TahoeGlass-Setup.exe)) {
-            throw "NSIS installer was not generated"
-          }
+          $msiHash = (Get-FileHash TahoeGlass-Setup.msi -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\TahoeGlass-Setup.msi.sha256", "$msiHash  TahoeGlass-Setup.msi`n")
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: TahoeGlass-windows-x64
           path: |
-            TahoeGlass-Setup.exe
+            TahoeGlass-Setup.msi
+            TahoeGlass-Setup.msi.sha256
             TahoeGlass.exe
             TahoeGlass.exe.sha256
             TahoeGlass-windows-x64.zip
@@ -68,6 +71,6 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           gh release create $tag `
-            TahoeGlass-Setup.exe TahoeGlass.exe TahoeGlass.exe.sha256 TahoeGlass-windows-x64.zip `
+            TahoeGlass-Setup.msi TahoeGlass-Setup.msi.sha256 TahoeGlass.exe TahoeGlass.exe.sha256 TahoeGlass-windows-x64.zip `
             --title "TahoeGlass $tag" `
-            --notes "TahoeGlass ${tag}: instalador NSIS com inicializacao automatica no Windows, idioma pt-BR por padrao, tecla Windows abrindo a busca (Spotlight), OTA publico apontando para ruideglan/TahoeGlass, 25 icones macOS Tahoe embutidos, menu superior funcional e barra do Windows oculta por padrao."
+            --notes "TahoeGlass ${tag}: build migrado para Windows MSVC com CRT estatico (sem depender de vcruntime140.dll e sem strip agressivo), VERSIONINFO + manifesto embutidos no .exe e instalador nativo MSI (WiX v5) no lugar do NSIS para reduzir falsos positivos no Chrome e Windows Defender."

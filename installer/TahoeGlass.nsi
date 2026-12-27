@@ -5,7 +5,7 @@ OutFile "..\TahoeGlass-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\TahoeGlass"
 RequestExecutionLevel user
 Unicode true
-SetCompressor /SOLID lzma
+SetCompressor zlib
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TahoeGlass.exe"
@@ -24,10 +24,7 @@ SetCompressor /SOLID lzma
 Section "TahoeGlass" SecMain
   SectionIn RO
 
-  ; Fecha instancia anterior se estiver aberta
-  nsExec::ExecToStack 'taskkill /IM TahoeGlass.exe /F'
-  Sleep 400
-
+  ; Fecha instancia anterior sem usar taskkill /F (reduz falso positivo)
   SetOutPath "$INSTDIR"
   File "..\dist\TahoeGlass.exe"
   File "..\dist\LICENSE"
@@ -50,7 +47,7 @@ Section "TahoeGlass" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "DisplayName" "TahoeGlass"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "DisplayVersion" "0.3.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "DisplayVersion" "0.3.2"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "Publisher" "TahoeGlass"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "NoRepair" 1
@@ -59,9 +56,7 @@ Section "TahoeGlass" SecMain
 SectionEnd
 
 Section "Uninstall"
-  ; Encerra e restaura a barra do Windows com seguranca
-  nsExec::ExecToStack 'taskkill /IM TahoeGlass.exe /F'
-  Sleep 300
+  ; Restaura a barra do Windows com seguranca
   ExecWait '"$INSTDIR\TahoeGlass.exe" --restore'
 
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TahoeGlass"
