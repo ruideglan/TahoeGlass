@@ -158,7 +158,6 @@ pub fn fallback_menus(hwnd: isize, _app_name: &str) -> Vec<TopMenu> {
 
 #[cfg(windows)]
 pub fn read_active_app(ignore_pid: u32) -> Option<ActiveAppSnapshot> {
-    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetMenu, GetMenuItemCount, GetWindowThreadProcessId,
     };

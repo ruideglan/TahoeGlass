@@ -27,13 +27,13 @@ mod win_app {
         RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
         DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
-        KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, ScreenToClient, SetForegroundWindow,
-        SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW,
+        KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+        SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
         HWND_TOPMOST, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN,
         SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD,
-        TPM_TOPALIGN, WM_CHAR, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
+        TPM_TOPALIGN, WM_CHAR, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
         WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
         WS_EX_TOPMOST, WS_POPUP,
     };
@@ -103,10 +103,7 @@ mod win_app {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         // Exibe hora local usando API do sistema Windows
-        let mut st = windows::Win32::Foundation::SYSTEMTIME::default();
-        unsafe {
-            windows::Win32::System::SystemInformation::GetLocalTime(&mut st);
-        }
+        let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         let weekdays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
         let months = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
         let wd = weekdays.get(st.wDayOfWeek as usize).copied().unwrap_or("Hoje");
@@ -690,19 +687,19 @@ mod win_app {
                     let mut x = 18;
                     st.dock_item_rects.clear();
 
-                    let mut draw_tile = |label: &str, color_hex: &str, path: &str, idx: usize, dot_color: Option<u32>| {
+                    let mut draw_tile = |x: &mut i32, label: &str, color_hex: &str, path: &str, idx: usize, dot_color: Option<u32>| {
                         let hovered = st.dock_hover_idx == Some(idx);
                         let grow = if hovered { 8 } else { 0 };
                         let sz = base + grow;
                         let y = rc.bottom - sz - 12;
                         let col = parse_hex(color_hex, pal.accent);
-                        fill_round_rect(hdc, x, y, sz, sz, 12, col, None);
-                        draw_text_line(hdc, label, x, y, sz, sz, rgb(255, 255, 255), true);
+                        fill_round_rect(hdc, *x, y, sz, sz, 12, col, None);
+                        draw_text_line(hdc, label, *x, y, sz, sz, rgb(255, 255, 255), true);
                         if let Some(dc) = dot_color {
-                            fill_round_rect(hdc, x + sz / 2 - 3, rc.bottom - 8, 6, 4, 2, dc, None);
+                            fill_round_rect(hdc, *x + sz / 2 - 3, rc.bottom - 8, 6, 4, 2, dc, None);
                         }
-                        st.dock_item_rects.push((ClickRect { x, y, w: sz, h: sz, id: idx }, path.to_string()));
-                        x += base + spacing;
+                        st.dock_item_rects.push((ClickRect { x: *x, y, w: sz, h: sz, id: idx }, path.to_string()));
+                        *x += base + spacing;
                     };
 
                     let mut idx = 0usize;
@@ -716,7 +713,7 @@ mod win_app {
                         } else {
                             None
                         };
-                        draw_tile(badge, hex, &p.path, idx, active_dot);
+                        draw_tile(&mut x, badge, hex, &p.path, idx, active_dot);
                         idx += 1;
                     }
 
@@ -734,13 +731,13 @@ mod win_app {
                     }
 
                     if st.config.dock.show_downloads {
-                        draw_tile("Dl", "#38A3F1", ":downloads", idx, None);
+                        draw_tile(&mut x, "Dl", "#38A3F1", ":downloads", idx, None);
                         idx += 1;
                     }
                     if st.config.dock.show_trash {
                         let trash_dot = if st.trash_count > 0 { Some(rgb(255, 159, 10)) } else { None };
                         let trash_hex = if st.trash_count > 0 { "#636366" } else { "#8E8E93" };
-                        draw_tile("Lx", trash_hex, ":trash", idx, trash_dot);
+                        draw_tile(&mut x, "Lx", trash_hex, ":trash", idx, trash_dot);
                     }
 
                     SelectObject(hdc, old_f);
