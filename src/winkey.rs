@@ -69,11 +69,11 @@ fn step(win: bool, down: bool) -> bool {
     }
 }
 
-fn key_input(vk: u16, up: bool) -> INPUT {
+fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
-            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() },
+            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, ..Default::default() },
         },
     }
 }
@@ -84,15 +84,30 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     }
     let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
     if k.flags.0 & LLKHF_INJECTED.0 != 0 {
-        return CallNextHookEx(HHOOK::default(), code, wp, lp); // our own 0xE8, or another tool's keys
+        return CallNextHookEx(HHOOK::default(), code, wp, lp); // our own 0xE8 / re-injected Win up, or another tool's keys
+    }
+    let msg = wp.0 as u32;
+    let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+    let up = matches!(msg, WM_KEYUP | WM_SYSKEYUP);
+    if !down && !up {
+        return CallNextHookEx(HHOOK::default(), code, wp, lp);
     }
     let vk = k.vkCode as u16;
     let win = vk == VK_LWIN.0 || vk == VK_RWIN.0;
-    let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
     if step(win, down) {
-        // a key between Win's press and release makes it a shortcut, so Start stays shut
-        SendInput(&[key_input(0xE8, false), key_input(0xE8, true)], size_of::<INPUT>() as i32);
+        // Send dummy 0xE8 press+release AND the Win key-up in one atomic batch, then swallow the real Win key-up
+        // so it can never race ahead of 0xE8 and open the Start menu.
+        let ext = if (k.flags.0 & LLKHF_EXTENDED.0) != 0 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+        let inputs = [
+            key_input(0xE8, 0, KEYBD_EVENT_FLAGS(0)),
+            key_input(0xE8, 0, KEYEVENTF_KEYUP),
+            key_input(vk, k.scanCode as u16, KEYEVENTF_KEYUP | ext),
+        ];
+        let sent = SendInput(&inputs, size_of::<INPUT>() as i32);
         let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(2), LPARAM(0));
+        if sent == inputs.len() as u32 {
+            return LRESULT(1);
+        }
     }
     CallNextHookEx(HHOOK::default(), code, wp, lp)
 }
