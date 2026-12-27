@@ -253,7 +253,7 @@ fn rsrc_object(ico: &[u8], version: &[u8], manifest: &[u8]) -> Vec<u8> {
     o.extend([0; 2]);
     o.extend([0x40, 0, 0x30, 0xc0]); // initialised data, align 4, read, write
     o.extend(&s);
-    for r in relocs {
+    for r in &relocs {
         o.extend(r.to_le_bytes());
         o.extend(0u32.to_le_bytes()); // symbol 0: the section
         o.extend(3u16.to_le_bytes()); // IMAGE_REL_AMD64_ADDR32NB
