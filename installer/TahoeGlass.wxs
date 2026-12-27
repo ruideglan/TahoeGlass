@@ -28,7 +28,7 @@
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
       <Component Id="MainExecutable" Guid="d1b3a5f2-7c9e-4a12-9b8c-3e4f5a6b7c01">
-        <File Id="TahoeGlassExe" Source="..\dist\TahoeGlass.exe" />
+        <File Id="TahoeGlassExe" Source="dist\TahoeGlass.exe" />
         <RegistryValue
           Root="HKCU"
           Key="Software\Microsoft\Windows\CurrentVersion\Run"
@@ -45,8 +45,8 @@
       </Component>
 
       <Component Id="SupportFiles" Guid="d1b3a5f2-7c9e-4a12-9b8c-3e4f5a6b7c02">
-        <File Id="LicenseFile" Source="..\dist\LICENSE" />
-        <File Id="ReadmeFile" Source="..\dist\README.md" />
+        <File Id="LicenseFile" Source="dist\LICENSE" />
+        <File Id="ReadmeFile" Source="dist\README.md" />
         <RegistryValue
           Root="HKCU"
           Key="Software\TahoeGlass"
@@ -98,7 +98,7 @@
     </ComponentGroup>
 
     <ComponentGroup Id="IconComponents" Directory="IconsDir">
-      <Files Include="..\dist\tahoe-icons\*.png" />
+      <Files Include="dist\tahoe-icons\*.png" />
     </ComponentGroup>
 
     <Feature Id="MainFeature" Title="TahoeGlass" Level="1">
