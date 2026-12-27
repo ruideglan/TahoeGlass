@@ -16,6 +16,7 @@ const COPYRIGHT: &str = "TahoeGlass (baseado em MacDock, MIT License).";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/TahoeGlass.ico");
     if env::var_os("CARGO_CFG_WINDOWS").is_none() {
         return;
     }
@@ -25,7 +26,8 @@ fn main() {
         return;
     }
     let version = env::var("CARGO_PKG_VERSION").unwrap();
-    let obj = rsrc_object(&version_info(&version), manifest.to_string().as_bytes());
+    let ico = fs::read("assets/TahoeGlass.ico").expect("missing assets/TahoeGlass.ico");
+    let obj = rsrc_object(&ico, &version_info(&version), manifest.to_string().as_bytes());
     let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tahoeglass-rsrc.obj");
     fs::write(&path, obj).expect("unable to write resource object");
     println!("cargo:rustc-link-arg-bins={}", path.display());
@@ -98,9 +100,50 @@ fn version_info(version: &str) -> Vec<u8> {
     node("VS_VERSION_INFO", &fixed, fixed.len() as u16, false, &[strings, vars])
 }
 
-/// A COFF object with one .rsrc section holding RT_VERSION 1 and RT_MANIFEST 1 (language 1033), the same
-/// layout windres writes. Each data entry's address is section-relative and gets an ADDR32NB relocation.
-fn rsrc_object(version: &[u8], manifest: &[u8]) -> Vec<u8> {
+/// Parse an ICO file into (GRPICONDIR bytes, Vec<RT_ICON raw image payloads>).
+fn parse_ico(ico: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+    assert!(ico.len() >= 6, "invalid ICO: too short");
+    let reserved = u16::from_le_bytes([ico[0], ico[1]]);
+    let ico_type = u16::from_le_bytes([ico[2], ico[3]]);
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    assert!(reserved == 0 && ico_type == 1 && count > 0, "invalid ICO header");
+    assert!(ico.len() >= 6 + count * 16, "invalid ICO directory");
+
+    let mut group = Vec::with_capacity(6 + count * 14);
+    group.extend(0u16.to_le_bytes()); // reserved
+    group.extend(1u16.to_le_bytes()); // type = icon
+    group.extend((count as u16).to_le_bytes());
+
+    let mut images = Vec::with_capacity(count);
+    for i in 0..count {
+        let base = 6 + i * 16;
+        let width = ico[base];
+        let height = ico[base + 1];
+        let color_count = ico[base + 2];
+        let res = ico[base + 3];
+        let planes = u16::from_le_bytes([ico[base + 4], ico[base + 5]]);
+        let bit_count = u16::from_le_bytes([ico[base + 6], ico[base + 7]]);
+        let bytes_in_res = u32::from_le_bytes([ico[base + 8], ico[base + 9], ico[base + 10], ico[base + 11]]) as usize;
+        let img_offset = u32::from_le_bytes([ico[base + 12], ico[base + 13], ico[base + 14], ico[base + 15]]) as usize;
+        assert!(img_offset + bytes_in_res <= ico.len(), "invalid ICO image bounds");
+
+        group.push(width);
+        group.push(height);
+        group.push(color_count);
+        group.push(res);
+        group.extend(planes.to_le_bytes());
+        group.extend(bit_count.to_le_bytes());
+        group.extend((bytes_in_res as u32).to_le_bytes());
+        group.extend(((i + 1) as u16).to_le_bytes()); // 1-based RT_ICON ID
+
+        images.push(ico[img_offset..img_offset + bytes_in_res].to_vec());
+    }
+    (group, images)
+}
+
+/// A COFF object with one .rsrc section holding RT_ICON (3), RT_GROUP_ICON (14), RT_VERSION (16), and
+/// RT_MANIFEST (24) (language 1033), the same layout windres/rc.exe writes.
+fn rsrc_object(ico: &[u8], version: &[u8], manifest: &[u8]) -> Vec<u8> {
     fn table(n: u16) -> Vec<u8> {
         let mut t = vec![0; 16];
         t[14..16].copy_from_slice(&n.to_le_bytes());
@@ -111,36 +154,85 @@ fn rsrc_object(version: &[u8], manifest: &[u8]) -> Vec<u8> {
         e.extend((offset | if dir { 0x8000_0000 } else { 0 }).to_le_bytes());
         e
     }
-    // Directory layout (all sizes fixed): root 0..32, type dirs (name ids) 32..80, name dirs (languages)
-    // 80..128, data entries 128..160, then the data.
-    let mut s = Vec::new();
-    s.extend(table(2));
-    s.extend(entry(16, 32, true)); // RT_VERSION (ids ascending)
-    s.extend(entry(24, 56, true)); // RT_MANIFEST
-    s.extend(table(1));
-    s.extend(entry(1, 80, true));
-    s.extend(table(1));
-    s.extend(entry(1, 104, true));
-    s.extend(table(1));
-    s.extend(entry(1033, 128, false));
-    s.extend(table(1));
-    s.extend(entry(1033, 144, false));
-    let ver_at = 160u32;
-    let man_at = (ver_at + version.len() as u32 + 7) & !7;
-    for (at, len) in [(ver_at, version.len()), (man_at, manifest.len())] {
-        s.extend(at.to_le_bytes());
-        s.extend((len as u32).to_le_bytes());
-        s.extend([0; 8]);
+
+    let (group_icon, icons) = parse_ico(ico);
+    let n_icons = icons.len();
+
+    // Types in ascending numeric ID order: RT_ICON (3), RT_GROUP_ICON (14), RT_VERSION (16), RT_MANIFEST (24).
+    let type_ids: [u32; 4] = [3, 14, 16, 24];
+    let counts: [usize; 4] = [n_icons, 1, 1, 1];
+    let total_res = n_icons + 3;
+
+    // Directory layout offsets:
+    let root_sz = 16 + type_ids.len() * 8;
+    let mut type_dir_at = [0u32; 4];
+    let mut cur = root_sz as u32;
+    for i in 0..4 {
+        type_dir_at[i] = cur;
+        cur += (16 + counts[i] * 8) as u32;
     }
-    assert_eq!(s.len(), 160);
-    s.extend(version);
-    s.resize(man_at as usize, 0);
-    s.extend(manifest);
+    let lang_dirs_at = cur;
+    cur += (total_res * 24) as u32; // each lang dir: 16-byte header + 1×8-byte entry
+    let data_entries_at = cur;
+    cur += (total_res * 16) as u32; // each IMAGE_RESOURCE_DATA_ENTRY is 16 bytes
+    let data_start = (cur + 7) & !7;
+
+    let mut s = Vec::new();
+    // Root directory
+    s.extend(table(type_ids.len() as u16));
+    for i in 0..4 {
+        s.extend(entry(type_ids[i], type_dir_at[i], true));
+    }
+    // Type directories (pointing to language dirs)
+    let mut lang_idx = 0u32;
+    for i in 0..4 {
+        s.extend(table(counts[i] as u16));
+        for j in 0..counts[i] {
+            let res_id = (j + 1) as u32; // 1..=n_icons for RT_ICON; 1 for the others
+            s.extend(entry(res_id, lang_dirs_at + lang_idx * 24, true));
+            lang_idx += 1;
+        }
+    }
+    // Language directories (language 1033 -> data entry)
+    let mut relocs = Vec::with_capacity(total_res);
+    for idx in 0..total_res {
+        s.extend(table(1));
+        s.extend(entry(1033, data_entries_at + (idx as u32) * 16, false));
+    }
+
+    // Collect payloads in exact resource index order
+    let mut payloads: Vec<&[u8]> = Vec::with_capacity(total_res);
+    for img in &icons {
+        payloads.push(img.as_slice());
+    }
+    payloads.push(&group_icon);
+    payloads.push(version);
+    payloads.push(manifest);
+
+    // Data entries + compute offsets
+    let mut write_at = data_start;
+    let mut payload_offsets = Vec::with_capacity(total_res);
+    for (idx, p) in payloads.iter().enumerate() {
+        let entry_off = data_entries_at + (idx as u32) * 16;
+        assert_eq!(s.len() as u32, entry_off);
+        relocs.push(entry_off);
+        s.extend(write_at.to_le_bytes());
+        s.extend((p.len() as u32).to_le_bytes());
+        s.extend([0; 8]);
+        payload_offsets.push(write_at);
+        write_at = (write_at + p.len() as u32 + 7) & !7;
+    }
+
+    // Pad to data_start and write payloads
+    s.resize(data_start as usize, 0);
+    for (p, off) in payloads.iter().zip(payload_offsets.iter()) {
+        s.resize(*off as usize, 0);
+        s.extend_from_slice(p);
+    }
     while s.len() % 8 != 0 {
         s.push(0);
     }
 
-    let relocs: [u32; 2] = [128, 144];
     let raw_at = 20 + 40;
     let reloc_at = raw_at + s.len();
     let sym_at = reloc_at + relocs.len() * 10;

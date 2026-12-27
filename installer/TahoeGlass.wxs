@@ -2,7 +2,7 @@
   <Package
     Name="TahoeGlass"
     Manufacturer="TahoeGlass"
-    Version="0.3.3.0"
+    Version="0.3.4.0"
     UpgradeCode="9f4a2e6d-8c3b-4f1a-a5e7-2b8d6c1e9f04"
     Scope="perUser"
     Language="1046"
@@ -11,6 +11,9 @@
     <SummaryInformation Description="TahoeGlass - Dock Liquid Glass e barra de menus para Windows" />
     <MajorUpgrade DowngradeErrorMessage="Uma versao mais recente do TahoeGlass ja esta instalada." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+
+    <Icon Id="AppIcon" SourceFile="assets\TahoeGlass.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsDir" Name="Programs">
@@ -62,6 +65,7 @@
           Name="TahoeGlass"
           Target="[INSTALLFOLDER]TahoeGlass.exe"
           WorkingDirectory="INSTALLFOLDER"
+          Icon="AppIcon"
           Description="Iniciar TahoeGlass" />
         <Shortcut
           Id="StartMenuRestore"
@@ -86,6 +90,7 @@
           Name="TahoeGlass"
           Target="[INSTALLFOLDER]TahoeGlass.exe"
           WorkingDirectory="INSTALLFOLDER"
+          Icon="AppIcon"
           Description="Iniciar TahoeGlass" />
         <RegistryValue
           Root="HKCU"
