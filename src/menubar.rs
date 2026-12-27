@@ -622,10 +622,10 @@ impl MenuBar {
                 let (exe, aumid) = self.shell.process_info(pid);
                 let aumid = shell::window_aumid(h).or(aumid);
                 let is = |suffix: &str| exe.as_deref().is_some_and(|e| e.to_lowercase().ends_with(suffix));
-                let name = if is("\\explorer.exe") {
-                    "File Explorer".to_string()
+                let name = if is("\\explorer.exe") || is("\\arke.exe") {
+                    "Finder".to_string()
                 } else {
-                    shell::friendly_name(exe.as_deref(), aumid.as_deref(), "File Explorer")
+                    shell::friendly_name(exe.as_deref(), aumid.as_deref(), "Finder")
                 };
                 // a bare exe name ("notepad") reads better capitalized, like a real app name
                 let mut c = name.chars();

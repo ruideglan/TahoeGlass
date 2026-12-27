@@ -411,6 +411,7 @@ impl App {
                 let c = self.dock.config().clone();
                 match k {
                     Key::WinSpotlight => winkey::set(c.win_spotlight),
+                    Key::UseArke => shell::set_use_arke(c.use_arke),
                     Key::SpotlightHotkey => set_spotlight_hotkey(c.spotlight_hotkey),
                     Key::AltBacktick => switcher::set_backtick(c.alt_backtick),
                     Key::MenuBarFullscreen => self.update_fullscreen(),
@@ -947,6 +948,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     }
     picker::start();
     winkey::set(app.dock.config().win_spotlight);
+    shell::set_use_arke(app.dock.config().use_arke);
     snow::set(app.dock.config().snowing());
     update::cleanup();
     if app.dock.config().update_check {

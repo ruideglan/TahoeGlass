@@ -1302,7 +1302,8 @@ impl Dock {
                 it.exe = Some(t);
             }
             if eq_ic(&aumid, "Microsoft.Windows.Explorer") {
-                it.exe = Some(format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or("C:\\Windows".into())));
+                it.exe = if shell::use_arke() { shell::find_arke() } else { None }
+                    .or_else(|| Some(format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or("C:\\Windows".into()))));
             }
             it.aumid = Some(aumid);
         } else if spec.to_lowercase().ends_with(".lnk") {
