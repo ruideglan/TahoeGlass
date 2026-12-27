@@ -35,6 +35,7 @@ const ID_SAVER_TEXT: u32 = 16;
 const ID_QUICK_CALC: u32 = 17;
 const ID_QUICK_SHOT: u32 = 18;
 const ID_QUICK_CLOCK: u32 = 19;
+const ID_QUICK_WINSET: u32 = 23;
 const ID_BACK: u32 = 20;
 const ID_FOOTER: u32 = 21;
 const ID_EDIT_CONTROLS: u32 = 22;
@@ -212,9 +213,12 @@ impl ControlCenter {
         }
     }
 
-    fn slider_value(&self, id: u32, fx: f32, w: f32) -> f32 {
-        let _ = id;
-        ((fx * w - 6.0) / (w - 12.0).max(1.0)).clamp(0.0, 1.0)
+    fn slider_value(&self, id: u32, fx: f32, _w: f32) -> f32 {
+        if self.page == Page::Main && (id == ID_BRIGHT || id == ID_VOL) {
+            fx.clamp(0.0, 1.0)
+        } else {
+            ((fx * SUB_SLIDER_W - 6.0) / (SUB_SLIDER_W - 12.0).max(1.0)).clamp(0.0, 1.0)
+        }
     }
 
     fn set_slider(&mut self, id: u32, v: f32) {
@@ -286,14 +290,18 @@ impl ControlCenter {
     }
 }
 
-const SLIDER_W: f32 = 330.0 - 26.0 - 20.0 - 20.0;
+const PANEL_W: f32 = 358.0; // 2 * 13 margin + 2 * 10 padding + 312 content
+const SUB_SLIDER_W: f32 = PANEL_W - 26.0 - 20.0 - 20.0;
 
 impl Content for ControlCenter {
     fn width(&self) -> f32 {
-        330.0
+        PANEL_W
     }
     fn padding(&self) -> (f32, f32) {
         (10.0, 10.0)
+    }
+    fn bare_glass(&self) -> bool {
+        self.page == Page::Main
     }
     fn period_ms(&self) -> u32 {
         2000
@@ -350,13 +358,13 @@ impl Content for ControlCenter {
 
     fn press(&mut self, id: u32, fx: f32) {
         if Self::is_slider(id) {
-            let v = self.slider_value(id, fx, SLIDER_W);
+            let v = self.slider_value(id, fx, SUB_SLIDER_W);
             self.set_slider(id, v);
         }
     }
     fn drag(&mut self, id: u32, fx: f32) {
         if Self::is_slider(id) {
-            let v = self.slider_value(id, fx, SLIDER_W);
+            let v = self.slider_value(id, fx, SUB_SLIDER_W);
             self.set_slider(id, v);
         }
     }
@@ -475,6 +483,7 @@ impl Content for ControlCenter {
             ID_QUICK_CALC => return Cmd::Launch("calc.exe".into()),
             ID_QUICK_SHOT => return Cmd::Launch("ms-screenclip:".into()),
             ID_QUICK_CLOCK => return Cmd::Launch("ms-clock:".into()),
+            ID_QUICK_WINSET => return Cmd::Launch("ms-settings:".into()),
             ID_EDIT_CONTROLS => return Cmd::Settings,
             ID_PREV | ID_PLAY | ID_NEXT => self.media_cmd(id),
             _ => {}
@@ -497,148 +506,153 @@ impl Content for ControlCenter {
 
 impl ControlCenter {
     fn draw_main(&mut self, ui: &mut Ui, st: &State) -> f32 {
-        let w = ui.w;
-        let gap = 9.0;
-        let col = (w - gap) / 2.0;
+        let w = ui.w; // 312.0
+        let gap = 12.0;
+        let col = (w - gap) / 2.0; // 150.0
+        // Subtle cool liquid-glass tint so the wallpaper shines vibrantly through like macOS Tahoe 26
+        let tint = (0x24, 0x3A, 0x56, 0xFF);
+        let (a0, a1) = (0x36, 0x24);
 
-        // Top row (macOS Tahoe 26 Liquid Glass):
-        // Left: Wi-Fi pill + 2 floating circular toggles (Bluetooth & Power Mode)
-        // Right: Media card (balanced even when nothing is playing)
-        let pill_h = 52.0;
-        let circle_d = 46.0;
-        let left_h = pill_h + gap + circle_d;
+        // Top row:
+        // Left: Wi-Fi stadium pill + 2 large floating circular toggles (Bluetooth & Power Mode)
+        // Right: Media card matching exact combined height of the left column
+        let pill_h = 62.0;
+        let circle_d = (col - gap) / 2.0; // 69.0
+        let left_h = pill_h + gap + circle_d; // 143.0
 
-        // Wi-Fi capsule pill
-        glass_pill(ui, 0.0, 0.0, col, pill_h, 20.0);
+        // Wi-Fi stadium pill
+        ui.glass_pill(0.0, 0.0, col, pill_h, pill_h / 2.0, tint, a0, a1);
         let wifi_sub = st.wifi_sub.clone();
-        toggle(ui, 10.0, 10.0, col - 20.0, '\u{E701}', "Wi-Fi", &wifi_sub, st.wifi_on == Some(true), ID_WIFI_DOT, ID_WIFI_TEXT);
+        tahoe_pill_toggle(ui, 9.0, 0.0, col - 18.0, pill_h, 44.0, '\u{E701}', "Wi-Fi", Some(&wifi_sub), st.wifi_on == Some(true), ID_WIFI_DOT, ID_WIFI_TEXT);
 
-        // Two floating circular buttons below Wi-Fi: Bluetooth + Power Mode
+        // Two large floating circles directly below Wi-Fi: Bluetooth + Power Mode
         let cy_row = pill_h + gap;
         let bt_on = st.bt == Some(true);
-        let c1_x = (col - 2.0 * circle_d - gap) / 2.0;
-        circle_btn(ui, ID_BT_DOT, ID_BT_TEXT, c1_x, cy_row, circle_d, '\u{E702}', bt_on);
+        tahoe_circle_btn(ui, ID_BT_DOT, ID_BT_TEXT, 0.0, cy_row, circle_d, '\u{E702}', bt_on, tint);
         let pg = match self.power {
             0 => '\u{EC0A}',
             _ => '\u{E945}',
         };
         let p_on = self.power != 1 || st.saver.unwrap_or(self.saver);
-        circle_btn(ui, ID_POWER_DOT, ID_POWER_TEXT, c1_x + circle_d + gap, cy_row, circle_d, pg, p_on);
+        tahoe_circle_btn(ui, ID_POWER_DOT, ID_POWER_TEXT, circle_d + gap, cy_row, circle_d, pg, p_on, tint);
 
-        // Right: Now Playing glass card
+        // Right: Now Playing Liquid Glass card (artwork top-left, full-width title/artist below)
         let rx = col + gap;
-        glass_pill(ui, rx, 0.0, col, left_h, 20.0);
-        let (ax, ay) = (rx + 11.0, 11.0);
-        ui.fill(ax, ay, 36.0, 36.0, 9.0, OFF);
+        ui.glass_pill(rx, 0.0, col, left_h, 28.0, tint, a0, a1);
+        let (ax, ay, art_sz) = (rx + 14.0, 14.0, 46.0);
+        ui.fill(ax, ay, art_sz, art_sz, 11.0, white(0x28));
         if let Some(m) = &st.media {
             if let Some(a) = &m.art {
                 let side = a.width().min(a.height()) as f32;
-                let (sw, sh) = (36.0 * a.width() as f32 / side, 36.0 * a.height() as f32 / side);
-                ui.image_rounded(a, ax - (sw - 36.0) / 2.0, ay - (sh - 36.0) / 2.0, sw, sh, (ax, ay, 36.0, 36.0), 9.0);
+                let (sw, sh) = (art_sz * a.width() as f32 / side, art_sz * a.height() as f32 / side);
+                ui.image_rounded(a, ax - (sw - art_sz) / 2.0, ay - (sh - art_sz) / 2.0, sw, sh, (ax, ay, art_sz, art_sz), 11.0);
             } else {
-                ui.glyph(ax + 18.0, ay + 18.0, '\u{E8D6}', 15.0, white(0xCC));
+                ui.glyph(ax + art_sz / 2.0, ay + art_sz / 2.0, '\u{E8D6}', 20.0, white(0xDD));
             }
-            let tx = ax + 36.0 + 8.0;
-            let tw = rx + col - tx - 8.0;
-            let (h1, h2) = (ui.line_h(12.0, 600), ui.line_h(10.5, 400));
-            ui.text(tx, ay + (36.0 - h1 - h2) / 2.0, &m.title, 12.0, 600, white(0xF5), tw);
-            ui.text(tx, ay + (36.0 - h1 - h2) / 2.0 + h1, &m.artist, 10.5, 400, white(0x9C), tw);
+            let tw = col - 28.0;
+            ui.text(ax, ay + art_sz + 8.0, &m.title, 13.0, 600, white(0xFA), tw);
+            ui.text(ax, ay + art_sz + 26.0, &m.artist, 11.0, 400, white(0xCC), tw);
         } else {
-            ui.glyph(ax + 18.0, ay + 18.0, '\u{E8D6}', 15.0, white(0x88));
-            let tx = ax + 36.0 + 8.0;
-            let tw = rx + col - tx - 8.0;
-            ui.text_mid(tx, ay + 18.0, crate::i18n::t("Nothing Playing"), 11.5, 500, white(0x9C), tw);
+            ui.glyph(ax + art_sz / 2.0, ay + art_sz / 2.0, '\u{E8D6}', 20.0, white(0x99));
+            ui.text(ax, ay + art_sz + 12.0, crate::i18n::t("Nothing Playing"), 12.0, 500, white(0xC0), col - 28.0);
         }
-        // Transport controls centered along the bottom of the media card
+        // Media transport controls along the bottom of the card
         let playing = st.media.as_ref().is_some_and(|m| m.playing);
-        let ctrl_w = 3.0 * 30.0 + 2.0 * 4.0;
+        let ctrl_w = 3.0 * 32.0 + 2.0 * 8.0;
         let mut bx = rx + (col - ctrl_w) / 2.0;
-        let by = left_h - 38.0;
+        let by = left_h - 36.0;
         for (id, g, size) in [
-            (ID_PREV, '\u{E892}', 12.0),
-            (ID_PLAY, if playing { '\u{E769}' } else { '\u{E768}' }, 14.0),
-            (ID_NEXT, '\u{E893}', 12.0),
+            (ID_PREV, '\u{E892}', 13.0),
+            (ID_PLAY, if playing { '\u{E769}' } else { '\u{E768}' }, 17.0),
+            (ID_NEXT, '\u{E893}', 13.0),
         ] {
-            if ui.hit(id, bx, by, 30.0, 28.0) {
-                ui.fill(bx, by, 30.0, 28.0, 14.0, white(0x20));
+            if ui.hit(id, bx, by, 32.0, 28.0) {
+                ui.fill(bx, by, 32.0, 28.0, 14.0, white(0x28));
             }
-            ui.glyph(bx + 15.0, by + 14.0, g, size, white(0xF2));
-            bx += 34.0;
+            ui.glyph(bx + 16.0, by + 14.0, g, size, white(0xFF));
+            bx += 40.0;
         }
         let mut y = left_h + gap;
 
-        // Second row: Dark Mode pill + Power/Energy Saver pill
-        let r2_h = 52.0;
-        glass_pill(ui, 0.0, y, col, r2_h, 20.0);
-        toggle(
-            ui, 10.0, y + 10.0, col - 20.0, '\u{E708}',
-            crate::i18n::t("Dark Mode"),
-            if self.dark { crate::i18n::t("On") } else { crate::i18n::t("Off") },
+        // Second row: Dark Mode stadium pill (left) + 2 large floating circles (right)
+        let r2_h = 66.0;
+        ui.glass_pill(0.0, y, col, r2_h, r2_h / 2.0, tint, a0, a1);
+        tahoe_pill_toggle(
+            ui, 10.0, y, col - 20.0, r2_h, 40.0, '\u{E708}',
+            crate::i18n::t("Dark Mode"), None,
             self.dark, ID_DARK, ID_DARK,
         );
 
         let saver_on = st.saver_tile.unwrap_or(st.saver.unwrap_or(self.saver));
-        let mode = crate::i18n::t(sysctl::POWER_MODES[self.power].0);
-        let power_sub = if saver_on { format!("{mode} · {}", crate::i18n::t("Saver")) } else { mode.to_string() };
-        glass_pill(ui, rx, y, col, r2_h, 20.0);
-        toggle(
-            ui, rx + 10.0, y + 10.0, col - 20.0, pg,
-            crate::i18n::t("Power Mode"), &power_sub,
-            self.power != 1 || saver_on, ID_POWER_DOT, ID_POWER_TEXT,
-        );
+        let r2_gap = col - 2.0 * r2_h; // 18.0
+        tahoe_circle_btn(ui, ID_SAVER_DOT, ID_SAVER_TEXT, rx, y, r2_h, '\u{EC0A}', saver_on, tint);
+        tahoe_circle_btn(ui, ID_DISPLAY_TEXT, ID_DISPLAY_TEXT, rx + r2_h + r2_gap, y, r2_h, '\u{E7F4}', false, tint);
         y += r2_h + gap;
 
-        // Display & Sound translucent capsule sliders
-        let title_h = ui.line_h(12.0, 600);
+        // Display & Sound full-width Liquid Glass stadium slider pills
         let ext = st.monitors.as_ref().and_then(|m| m.first()).map(|m| m.level as f32 / 100.0);
-        for (id, text_id, title, v) in [(ID_BRIGHT, ID_DISPLAY_TEXT, "Display", st.brightness.or(ext)), (ID_VOL, ID_SOUND_TEXT, "Sound", st.volume)] {
+        let sh = 66.0;
+        for (id, text_id, title, v, is_sound) in [
+            (ID_BRIGHT, ID_DISPLAY_TEXT, "Display", st.brightness.or(ext), false),
+            (ID_VOL, ID_SOUND_TEXT, "Sound", st.volume, true),
+        ] {
             if id == ID_BRIGHT && v.is_none() && st.monitors.is_some() {
                 continue;
             }
-            let h = 10.0 + title_h + 7.0 + 26.0 + 10.0;
-            glass_pill(ui, 0.0, y, w, h, 18.0);
-            if ui.hit(text_id, 4.0, y + 3.0, w - 8.0, title_h + 10.0) {
-                ui.fill(4.0, y + 3.0, w - 8.0, title_h + 10.0, 9.0, white(0x12));
+            ui.glass_pill(0.0, y, w, sh, sh / 2.0, tint, a0, a1);
+            if ui.hit(text_id, 14.0, y + 4.0, w - 56.0, 22.0) {
+                ui.fill(14.0, y + 4.0, w - 56.0, 22.0, 9.0, white(0x18));
             }
-            ui.text(12.0, y + 9.0, crate::i18n::t(title), 12.0, 600, white(0xF5), 0.0);
-            ui.glyph(w - 16.0, y + 9.0 + title_h / 2.0, '\u{E76C}', 9.0, white(0x88));
-            let sy = y + 9.0 + title_h + 7.0;
+            ui.text(20.0, y + 10.0, crate::i18n::t(title), 13.0, 600, white(0xFA), 0.0);
             let v = self.drag.filter(|d| d.0 == id).map(|d| d.1).or(v).unwrap_or(0.0);
-            let g = if id == ID_BRIGHT { '\u{E706}' } else { vol_glyph(v) };
-            slider(ui, id, 10.0, sy, SLIDER_W, v, g);
-            y += h + gap;
+            let bar_y = y + 41.0;
+            let bar_x = 42.0;
+            let bar_w = if is_sound { w - bar_x - 76.0 } else { w - bar_x - 42.0 };
+            let left_g = if is_sound { '\u{E992}' } else { '\u{E706}' };
+            let right_g = if is_sound { vol_glyph(v.max(0.7)) } else { '\u{E706}' };
+            ui.glyph(24.0, bar_y + 3.5, left_g, if is_sound { 11.0 } else { 11.0 }, white(0xE0));
+            tahoe_slider(ui, id, bar_x, bar_y, bar_w, v);
+            ui.glyph(bar_x + bar_w + 18.0, bar_y + 3.5, right_g, 15.0, white(0xF8));
+            if is_sound {
+                // Small circular Audio Output button on the right edge (opens Sound page)
+                let bx = w - 16.0 - 28.0;
+                let by = bar_y + 3.5 - 14.0;
+                let hov = ui.hit(ID_SOUND_TEXT, bx, by, 28.0, 28.0);
+                ui.circle(bx + 14.0, by + 14.0, 14.0, white(if hov { 0x42 } else { 0x26 }));
+                ui.glyph(bx + 14.0, by + 14.0, '\u{E7F6}', 12.0, white(0xFA));
+            }
+            y += sh + gap;
         }
 
-        // Bottom quick-action row (4 floating Liquid Glass circles)
-        let qd = 46.0;
-        let qgap = (w - 4.0 * qd) / 3.0;
+        // Bottom quick-action row: 4 large floating Liquid Glass circles
+        let qd = 66.0;
+        let qgap = (w - 4.0 * qd) / 3.0; // 16.0
         for (i, (id, g)) in [
-            (ID_QUICK_CALC, '\u{E8EF}'),   // Calculator
-            (ID_QUICK_SHOT, '\u{E722}'),   // Screenshot / Camera
-            (ID_QUICK_CLOCK, '\u{E823}'),  // Clock / Timer
-            (ID_SAVER_DOT, '\u{EC0A}'),    // Battery Saver
+            (ID_QUICK_WINSET, '\u{E713}'),  // Settings
+            (ID_QUICK_CALC, '\u{E8EF}'),    // Calculator
+            (ID_QUICK_CLOCK, '\u{E823}'),   // Clock / Timer
+            (ID_QUICK_SHOT, '\u{E722}'),    // Screenshot / Camera
         ]
         .iter()
         .enumerate()
         {
             let qx = i as f32 * (qd + qgap);
-            quick_circle(ui, *id, qx, y, qd, *g, *id == ID_SAVER_DOT && st.saver_tile == Some(true));
+            tahoe_quick_circle(ui, *id, qx, y, qd, *g, tint);
         }
         y += qd + gap;
 
-        // Footer pill: "Editar Controles" (opens TahoeGlass Settings)
+        // Centered floating pill: "Editar Controles"
         let lbl = crate::i18n::t("Edit Controls");
-        let bw = (ui.text_w(lbl, 11.5, 600) + 28.0).clamp(132.0, w);
+        let bw = (ui.text_w(lbl, 12.5, 600) + 34.0).clamp(138.0, w);
         let bx = (w - bw) / 2.0;
-        if ui.hit(ID_EDIT_CONTROLS, bx, y, bw, 28.0) {
-            ui.fill(bx, y, bw, 28.0, 14.0, white(0x22));
-        } else {
-            ui.fill(bx, y, bw, 28.0, 14.0, white(0x16));
+        let bh = 34.0;
+        ui.glass_pill(bx, y, bw, bh, bh / 2.0, tint, a0, a1);
+        if ui.hit(ID_EDIT_CONTROLS, bx, y, bw, bh) {
+            ui.fill(bx, y, bw, bh, bh / 2.0, white(0x20));
         }
-        ui.outline(bx, y, bw, 28.0, 14.0, 1.0, white(0x26));
-        let tw = ui.text_w(lbl, 11.5, 600);
-        ui.text_mid(bx + (bw - tw) / 2.0, y + 14.0, lbl, 11.5, 600, white(0xF0), bw - 12.0);
-        y + 30.0
+        let tw = ui.text_w(lbl, 12.5, 600);
+        ui.text_mid(bx + (bw - tw) / 2.0, y + bh / 2.0, lbl, 12.5, 600, white(0xFA), bw - 12.0);
+        y + bh + 4.0
     }
 
     fn draw_power(&mut self, ui: &mut Ui, st: &State) -> f32 {
@@ -659,7 +673,7 @@ impl ControlCenter {
         let w = ui.w;
         let mut y = header(ui, crate::i18n::t("Sound"));
         let v = self.drag.filter(|d| d.0 == ID_VOL).map(|d| d.1).or(st.volume).unwrap_or(0.0);
-        slider(ui, ID_VOL, 10.0, y, SLIDER_W, v, vol_glyph(v));
+        slider(ui, ID_VOL, 10.0, y, SUB_SLIDER_W, v, vol_glyph(v));
         y += 26.0 + 12.0;
         y = section(ui, y, crate::i18n::t("Output"));
         match &st.outputs {
@@ -686,7 +700,7 @@ impl ControlCenter {
             ui.text(10.0, y, crate::i18n::t("Built-in Display"), 11.5, 600, white(0x99), w - 20.0);
             y += lh + 4.0;
             let v = self.drag.filter(|d| d.0 == ID_BRIGHT).map(|d| d.1).unwrap_or(b);
-            slider(ui, ID_BRIGHT, 10.0, y, SLIDER_W, v, '\u{E706}');
+            slider(ui, ID_BRIGHT, 10.0, y, SUB_SLIDER_W, v, '\u{E706}');
             y += 26.0 + 10.0;
         }
         for (i, m) in st.monitors.iter().flatten().take(MAX_ROWS).enumerate() {
@@ -695,7 +709,7 @@ impl ControlCenter {
             ui.text(10.0, y, &m.name, 11.5, 600, white(0x99), w - 20.0);
             y += lh + 4.0;
             let v = self.drag.filter(|d| d.0 == id).map(|d| d.1).unwrap_or(m.level as f32 / 100.0);
-            slider(ui, id, 10.0, y, SLIDER_W, v, '\u{E706}');
+            slider(ui, id, 10.0, y, SUB_SLIDER_W, v, '\u{E706}');
             y += 26.0 + 10.0;
         }
         if !any {
@@ -824,54 +838,72 @@ fn footer(ui: &mut Ui, y: f32, w: f32, label: &str) -> f32 {
     ry + 28.0
 }
 
-fn glass_pill(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, r: f32) {
-    ui.fill(x, y, w, h, r, white(0x14));
-    ui.outline(x, y, w, h, r, 1.0, white(0x28));
-}
-
+/// Stadium pill toggle matching macOS Tahoe 26: solid white circle with blue icon when ON.
 #[allow(clippy::too_many_arguments)]
-fn circle_btn(ui: &mut Ui, dot_id: u32, text_id: u32, x: f32, y: f32, d: f32, g: char, on: bool) {
+fn tahoe_pill_toggle(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, d: f32, g: char, title: &str, sub: Option<&str>, on: bool, dot_id: u32, text_id: u32) {
+    let cy = y + h / 2.0;
     let r = d / 2.0;
-    ui.hit(text_id, x, y, d, d);
-    ui.hit(dot_id, x, y, d, d);
-    let fill = if on { ACCENT4 } else { white(0x16) };
-    ui.circle(x + r, y + r, r, fill);
-    ui.outline(x, y, d, d, r, 1.0, white(if on { 0x45 } else { 0x28 }));
-    ui.glyph(x + r, y + r, g, 16.0, white(0xFF));
+    ui.hit(text_id, x, y, w, h);
+    ui.hit(dot_id, x, cy - r, d, d);
+    if on {
+        ui.circle(x + r, cy, r, white(0xFF));
+        ui.glyph(x + r, cy, g, if d >= 42.0 { 18.0 } else { 16.0 }, ACCENT4);
+    } else {
+        ui.circle(x + r, cy, r, white(0x28));
+        ui.glyph(x + r, cy, g, if d >= 42.0 { 18.0 } else { 16.0 }, white(0xFF));
+    }
+    let tx = x + d + 10.0;
+    let tw = (w - (tx - x)).max(0.0);
+    if let Some(s) = sub {
+        let (h1, h2) = (ui.line_h(13.0, 600), ui.line_h(11.0, 400));
+        let ty = cy - (h1 + h2) / 2.0;
+        ui.text(tx, ty, title, 13.0, 600, white(0xFA), tw);
+        ui.text(tx, ty + h1, s, 11.0, 400, white(0xD4), tw);
+    } else {
+        ui.text_mid(tx, cy, title, 12.5, 600, white(0xFA), tw);
+    }
 }
 
-fn quick_circle(ui: &mut Ui, id: u32, x: f32, y: f32, d: f32, g: char, on: bool) {
+/// Large floating Liquid Glass circle toggle: solid white disc with blue glyph when ON.
+#[allow(clippy::too_many_arguments)]
+fn tahoe_circle_btn(ui: &mut Ui, dot_id: u32, text_id: u32, x: f32, y: f32, d: f32, g: char, on: bool, tint: (u8, u8, u8, u8)) {
+    let r = d / 2.0;
+    let hov = ui.hit(text_id, x, y, d, d);
+    ui.hit(dot_id, x, y, d, d);
+    if on {
+        ui.circle(x + r, y + r, r, white(0xFF));
+        ui.glyph(x + r, y + r, g, 24.0, ACCENT4);
+    } else {
+        ui.glass_pill(x, y, d, d, r, tint, 0x36, 0x24);
+        if hov {
+            ui.circle(x + r, y + r, r, white(0x20));
+        }
+        ui.glyph(x + r, y + r, g, 23.0, white(0xFA));
+    }
+}
+
+fn tahoe_quick_circle(ui: &mut Ui, id: u32, x: f32, y: f32, d: f32, g: char, tint: (u8, u8, u8, u8)) {
     let r = d / 2.0;
     let hov = ui.hit(id, x, y, d, d);
-    let fill = if on {
-        ACCENT4
-    } else if hov {
-        white(0x24)
-    } else {
-        white(0x16)
-    };
-    ui.circle(x + r, y + r, r, fill);
-    ui.outline(x, y, d, d, r, 1.0, white(0x28));
-    ui.glyph(x + r, y + r, g, 16.0, white(0xF5));
+    ui.glass_pill(x, y, d, d, r, tint, 0x38, 0x26);
+    if hov {
+        ui.circle(x + r, y + r, r, white(0x22));
+    }
+    ui.glyph(x + r, y + r, g, 22.0, white(0xFA));
 }
 
-/// Round icon button (toggles) and title/subtitle beside it (opens more).
-#[allow(clippy::too_many_arguments)]
-fn toggle(ui: &mut Ui, x: f32, y: f32, w: f32, g: char, title: &str, sub: &str, on: bool, dot_id: u32, text_id: u32) {
-    let row_h = 32.0;
-    let cy = y + row_h / 2.0;
-    ui.hit(text_id, x, y, w, row_h);
-    ui.hit(dot_id, x, cy - 14.0, 28.0, 28.0);
-    ui.circle(x + 14.0, cy, 14.0, if on { ACCENT4 } else { OFF });
-    ui.glyph(x + 14.0, cy, g, 13.0, white(0xFF));
-    let tx = x + 28.0 + 9.0;
-    let (h1, h2) = (ui.line_h(12.5, 600), ui.line_h(11.0, 400));
-    let ty = cy - (h1 + h2) / 2.0;
-    ui.text(tx, ty, title, 12.5, 600, white(0xF2), w - (tx - x));
-    ui.text(tx, ty + h1, sub, 11.0, 400, white(0x99), w - (tx - x));
+/// Sleek Tahoe 26 thin horizontal slider bar inside the glass pill.
+fn tahoe_slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, v: f32) {
+    let h = 7.0;
+    let r = h / 2.0;
+    // Generous vertical hit target around the thin bar
+    ui.hit(id, x, y - 11.0, w, h + 22.0);
+    ui.fill(x, y, w, h, r, white(0x38));
+    let fw = (w * v.clamp(0.0, 1.0)).max(h);
+    ui.fill(x, y, fw, h, r, white(0xFF));
 }
 
-/// macOS slider: thick rounded track, white fill that never shrinks below a circle, icon inside on the left.
+/// macOS slider (used on sub-pages): thick rounded track, white fill that never shrinks below a circle, icon inside on the left.
 fn slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, v: f32, g: char) {
     let h = 26.0;
     ui.hit(id, x, y, w, h);

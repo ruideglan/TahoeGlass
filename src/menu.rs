@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::gfx::{self, Font, Surface};
 
 pub enum Entry {
-    Item { text: String, gesture: String, enabled: bool, checked: bool },
+    Item { text: String, gesture: String, enabled: bool, checked: bool, icon: Option<char> },
     Sep,
 }
 
@@ -28,11 +28,17 @@ impl Entry {
     /// A filename or window title supplied by the user or another application.
     pub fn named(text: impl Into<String>) -> Entry {
         let text = text.into();
-        Entry::Item { text, gesture: String::new(), enabled: true, checked: false }
+        Entry::Item { text, gesture: String::new(), enabled: true, checked: false, icon: None }
     }
     pub fn gesture(mut self, g: &str) -> Entry {
         if let Entry::Item { gesture, .. } = &mut self {
             *gesture = g.into();
+        }
+        self
+    }
+    pub fn icon(mut self, g: char) -> Entry {
+        if let Entry::Item { icon, .. } = &mut self {
+            *icon = Some(g);
         }
         self
     }
@@ -65,10 +71,10 @@ pub enum Anchor {
 }
 
 const MARGIN: f64 = 14.0; // room for the shadow around the panel
-const PAD: f64 = 5.0;
-const ITEM_H: f64 = 28.0;
-const SEP_H: f64 = 11.0;
-const MIN_W: f64 = 200.0;
+const PAD: f64 = 7.0;
+const ITEM_H: f64 = 30.0;
+const SEP_H: f64 = 12.0;
+const MIN_W: f64 = 228.0;
 
 struct State {
     hover: Option<usize>,
@@ -217,7 +223,7 @@ fn track(owner: HWND, entries: &[Entry], at: Anchor, dpi: f64, from_bar: bool) -
             }
         }
     }
-    let content_w = (6.0 + 18.0 + text_w + gest_w + 12.0).max(MIN_W).ceil();
+    let content_w = (8.0 + 26.0 + text_w + gest_w + 14.0).max(MIN_W).ceil();
     let (pw, ph) = (content_w + 2.0 * (PAD + MARGIN), y + 2.0 * (PAD + MARGIN));
     let (wpx, hpx) = ((pw * dpi).ceil() as i32, (ph * dpi).ceil() as i32);
 
@@ -261,10 +267,15 @@ fn track(owner: HWND, entries: &[Entry], at: Anchor, dpi: f64, from_bar: bool) -
     };
     let mut drawn_hover = None;
     let mut result = MenuResult::Dismissed;
+    // Capture and blur the desktop behind the menu before showing it so the glass frosts cleanly (no sharp text bleed-through)
+    let under = gfx::capture_screen(x, yy, wpx as u32, hpx as u32).map(|mut u| {
+        gfx::blur(&mut u, 16.0 * dpi as f32);
+        u
+    });
     unsafe {
         let draw = |surface: &mut Option<Surface>, hover: Option<usize>| {
             if let Some(sf) = surface.as_mut() {
-                paint(sf, entries, &texts, hover, content_w, dpi);
+                paint(sf, entries, &texts, hover, content_w, dpi, under.as_ref());
                 sf.present(hwnd, x, yy);
             }
         };
@@ -329,63 +340,87 @@ fn track(owner: HWND, entries: &[Entry], at: Anchor, dpi: f64, from_bar: bool) -
     result
 }
 
-fn paint(sf: &mut Surface, entries: &[Entry], texts: &[Option<(Pixmap, Option<Pixmap>)>], hover: Option<usize>, cw: f64, dpi: f64) {
+fn paint(
+    sf: &mut Surface,
+    entries: &[Entry],
+    texts: &[Option<(Pixmap, Option<Pixmap>)>],
+    hover: Option<usize>,
+    cw: f64,
+    dpi: f64,
+    under: Option<&Pixmap>,
+) {
+    let s = dpi as f32;
     let (pw, ph) = (sf.w as f64 / dpi - 2.0 * MARGIN, sf.h as f64 / dpi - 2.0 * MARGIN);
     let mut pm = sf.pixmap();
     pm.fill(Color::TRANSPARENT);
-    let base = Transform::from_scale(dpi as f32, dpi as f32);
-    let Some(panel) = gfx::rrect(MARGIN as f32, MARGIN as f32, pw as f32, ph as f32, 10.0) else { return };
-    // shadow: blur 20, 5 down, 45% black
-    if let Some(sp) = panel.clone().transform(base.pre_translate(0.0, 5.0)) {
-        if let Some((sh, ox, oy)) = gfx::shadow(&sp, (20.0 * dpi) as f32 / 2.0, (0, 0, 0, 0x73)) {
-            pm.draw_pixmap(ox.round() as i32, oy.round() as i32, sh.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-        }
+    let base = Transform::from_scale(s, s);
+    let r = 16.0f32;
+    let (gx, gy, gw, gh) = (MARGIN as f32 * s, MARGIN as f32 * s, pw as f32 * s, ph as f32 * s);
+    let Some(panel) = gfx::rrect(MARGIN as f32, MARGIN as f32, pw as f32, ph as f32, r) else { return };
+
+    // Soft Tahoe drop shadow
+    if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 5.0 * s, gw, gh, r * s, 11.0 * s, (0, 0, 0, 0x6A)) {
+        gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
     }
+
     let mut paint = Paint::default();
     paint.anti_alias = true;
-    // knock the shadow out under the panel so the translucent fill shows the desktop, not the shadow
-    paint.blend_mode = tiny_skia::BlendMode::Clear;
-    pm.fill_path(&panel, &paint, FillRule::Winding, base, None);
-    paint.blend_mode = tiny_skia::BlendMode::SourceOver;
-    paint.set_color(Color::from_rgba8(0x2E, 0x2A, 0x2A, 0xEE));
-    pm.fill_path(&panel, &paint, FillRule::Winding, base, None);
-    paint.set_color(Color::from_rgba8(255, 255, 255, 0x4D));
-    pm.stroke_path(&panel, &paint, &Stroke { width: 0.8, ..Default::default() }, base, None);
+    // Frosted Liquid Glass body over the blurred background (fallback to dark frosted tint if capture failed)
+    if let Some(u) = under {
+        let band = (12.0 * s).min(gh * 0.4).min(gw * 0.4);
+        if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, r * s, band, (0.0, 0.0), (0.0, 0.0)) {
+            gfx::shade_wash(&mut g, gy - ly as f32, gh, (0x1E, 0x24, 0x30, 0xFF), 0x8A, 0x6E);
+            gfx::blit_over(&mut pm.as_mut(), &g, lx, ly);
+        }
+    } else {
+        paint.set_color(Color::from_rgba8(0x26, 0x2A, 0x34, 0xEC));
+        pm.fill_path(&panel, &paint, FillRule::Winding, base, None);
+    }
+    // Crisp specular hairline rim
+    paint.set_color(Color::from_rgba8(255, 255, 255, 0x4E));
+    pm.stroke_path(&panel, &paint, &Stroke { width: 1.0, ..Default::default() }, base, None);
 
     let (left, top) = (MARGIN + PAD, MARGIN + PAD);
     let mut y = top;
-    let check = gfx::smooth_text("✓", Font { face: gfx::ui_face(), px: (12.0 * dpi).round() as i32, weight: 400 });
+    let check = gfx::smooth_text("✓", Font { face: gfx::ui_face(), px: (12.0 * dpi).round() as i32, weight: 600 });
+    let icon_font = Font { face: gfx::ICONS, px: (13.5 * dpi).round() as i32, weight: 400 };
     for (i, e) in entries.iter().enumerate() {
         match e {
             Entry::Sep => {
-                if let Some(r) = tiny_skia::Rect::from_xywh((left + 10.0) as f32, (y + 5.0) as f32, (cw - 20.0) as f32, 1.0) {
-                    paint.set_color(Color::from_rgba8(255, 255, 255, 0x2E));
-                    pm.fill_rect(r, &paint, base, None);
+                if let Some(rect) = tiny_skia::Rect::from_xywh((left + 12.0) as f32, (y + SEP_H / 2.0) as f32, (cw - 24.0) as f32, 0.9) {
+                    paint.set_color(Color::from_rgba8(255, 255, 255, 0x26));
+                    pm.fill_rect(rect, &paint, base, None);
                 }
                 y += SEP_H;
             }
-            Entry::Item { enabled, checked, .. } => {
-                let op = if *enabled { 1.0 } else { 0.4 };
+            Entry::Item { enabled, checked, icon, .. } => {
+                let op = if *enabled { 1.0 } else { 0.42 };
                 if hover == Some(i) && *enabled {
-                    if let Some(hl) = gfx::rrect(left as f32, y as f32, cw as f32, ITEM_H as f32, 5.0) {
-                        paint.set_color(Color::from_rgba8(0xFF, 0x84, 0x0A, 0xFF));
+                    if let Some(hl) = gfx::rrect(left as f32, y as f32, cw as f32, ITEM_H as f32, 9.0) {
+                        paint.set_color(Color::from_rgba8(255, 255, 255, 0x28));
                         pm.fill_path(&hl, &paint, FillRule::Winding, base, None);
                     }
                 }
                 if let Some((t, g)) = &texts[i] {
                     let ty = ((y + (ITEM_H - t.height() as f64 / dpi) / 2.0) * dpi).round() as f32;
                     let pp = PixmapPaint { opacity: op, ..Default::default() };
-                    pm.draw_pixmap(0, 0, t.as_ref(), &pp, Transform::from_translate(((left + 24.0) * dpi).round() as f32, ty), None);
+                    let text_x = ((left + 32.0) * dpi).round() as f32;
+                    pm.draw_pixmap(0, 0, t.as_ref(), &pp, Transform::from_translate(text_x, ty), None);
                     if let Some(g) = g {
                         let gx = ((left + cw - 12.0) * dpi).round() as f32 - g.width() as f32;
-                        let gp = PixmapPaint { opacity: op * 0.72, ..Default::default() };
+                        let gp = PixmapPaint { opacity: op * 0.68, ..Default::default() };
                         pm.draw_pixmap(0, 0, g.as_ref(), &gp, Transform::from_translate(gx, ty), None);
                     }
+                    let icon_cx = ((left + 16.0) * dpi).round() as f32;
+                    let icon_cy = ((y + ITEM_H / 2.0) * dpi).round() as f32;
                     if *checked {
                         if let Some(c) = &check {
-                            let cx = ((left + 6.0 + 9.0) * dpi).round() as f32 - c.width() as f32 / 2.0;
-                            let cy = ((y + ITEM_H / 2.0) * dpi).round() as f32 - c.height() as f32 / 2.0;
-                            pm.draw_pixmap(0, 0, c.as_ref(), &pp, Transform::from_translate(cx, cy), None);
+                            pm.draw_pixmap(0, 0, c.as_ref(), &pp, Transform::from_translate(icon_cx - c.width() as f32 / 2.0, icon_cy - c.height() as f32 / 2.0), None);
+                        }
+                    } else if let Some(ch) = icon {
+                        if let Some(ic) = gfx::text_ex(&ch.to_string(), icon_font, (255, 255, 255)) {
+                            let ip = PixmapPaint { opacity: op * 0.90, ..Default::default() };
+                            pm.draw_pixmap(0, 0, ic.as_ref(), &ip, Transform::from_translate(icon_cx - ic.width() as f32 / 2.0, icon_cy - ic.height() as f32 / 2.0), None);
                         }
                     }
                 }

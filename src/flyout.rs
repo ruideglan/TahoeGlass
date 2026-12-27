@@ -179,6 +179,8 @@ pub struct Ui<'a> {
     fs: f32,
     /// nothing is moving: scaled images may be remembered and reused
     still: bool,
+    /// blurred screen behind a bare-glass flyout (Control Center), aligned to the surface origin
+    under: Option<&'a Pixmap>,
 }
 
 #[derive(Clone, Copy)]
@@ -209,7 +211,7 @@ impl Ui<'_> {
         {
             let mut ui = Ui {
                 pm: &mut pm, s, ox: self.ox - dx0 / s, oy: self.oy - dy0 / s, mouse: self.mouse.filter(inside),
-                pressed: self.pressed, spots: &mut *self.spots, w: self.w, fs: self.fs, still: self.still,
+                pressed: self.pressed, spots: &mut *self.spots, w: self.w, fs: self.fs, still: self.still, under: None,
             };
             f(&mut ui);
         }
@@ -284,6 +286,27 @@ impl Ui<'_> {
             paint.anti_alias = true;
             let tf = self.tf();
             self.pm.stroke_path(&p, &paint, &Stroke { width, ..Default::default() }, tf, None);
+        }
+    }
+
+    /// macOS Tahoe 26 Liquid Glass pill: live refracted lens over `self.under` with soft drop shadow
+    /// and a crisp specular rim highlight. Falls back to a translucent pill when `under` is absent.
+    pub fn glass_pill(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, tint: (u8, u8, u8, u8), a0: u8, a1: u8) {
+        let s = self.s;
+        let (gx, gy, gw, gh, gr) = ((self.ox + x) * s, (self.oy + y) * s, w * s, h * s, r * s);
+        if let Some(under) = self.under {
+            if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 3.0 * s, gw, gh, gr, 8.0 * s, (0, 0, 0, 0x48)) {
+                gfx::blit_over(&mut self.pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
+            }
+            let band = (12.0 * s).min(gh * 0.45).min(gw * 0.45);
+            if let Some((mut g, lx, ly)) = gfx::liquid_glass(under, gx, gy, gw, gh, gr, band, (0.0, 0.0), (0.0, 0.0)) {
+                gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, a0, a1);
+                gfx::blit_over(&mut self.pm.as_mut(), &g, lx, ly);
+            }
+            self.outline(x, y, w, h, r, 1.0, white(0x46));
+        } else {
+            self.fill(x, y, w, h, r, white(0x1C));
+            self.outline(x, y, w, h, r, 1.0, white(0x38));
         }
     }
 
@@ -578,6 +601,10 @@ pub trait Content {
     /// screen over a lens of what is behind it, springing in when it opens.
     fn glass(&self) -> Option<f32> {
         None
+    }
+    /// Floating Liquid Glass pills with no opaque outer panel box (Control Center).
+    fn bare_glass(&self) -> bool {
+        false
     }
     fn centered_work_area(&self) -> Option<(windows::Win32::Foundation::RECT, f64)> {
         None
@@ -973,7 +1000,7 @@ impl Flyout {
         let (ox, oy) = (sw as f32 / 2.0 * (1.0 - z) / (s * z), sh as f32 / 2.0 * (1.0 - z) / (s * z));
         let mut spots = Vec::new();
         {
-            let mut ui = Ui { pm: frame, s: s * z, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: sw as f32 / s, fs: s, still: e >= 1.0 };
+            let mut ui = Ui { pm: frame, s: s * z, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: sw as f32 / s, fs: s, still: e >= 1.0, under: None };
             self.content.draw(&mut ui);
         }
         self.spots = spots;
@@ -1070,7 +1097,7 @@ impl Flyout {
         let t = if motion() && self.content.motion() { self.born.elapsed().as_secs_f32() } else { 1.0 };
         let opening = t * 1000.0 < GLASS_IN_MS;
         {
-            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: w - 2.0 * padx, fs: s, still: true };
+            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: w - 2.0 * padx, fs: s, still: true, under: None };
             self.content.draw(&mut ui);
         }
         self.spots = spots;
@@ -1114,7 +1141,7 @@ impl Flyout {
         let mut spots = Vec::new();
         let ch = {
             let mut scratch = Pixmap::new(pw, ph_max).unwrap();
-            let mut ui = Ui { pm: &mut scratch, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: cw, fs: s, still: true };
+            let mut ui = Ui { pm: &mut scratch, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: cw, fs: s, still: true, under: None };
             self.content.draw(&mut ui)
         };
         // no taller than the room left between its top and the bottom of the work area (above the dock): at
@@ -1125,26 +1152,53 @@ impl Flyout {
         self.overflow = if self.full { 0.0 } else { (ch + 2.0 * pady - panel_h).max(0.0) };
         self.scroll = self.scroll.clamp(0.0, self.overflow);
         let total_h = ((panel_h + 2.0 * MARGIN) * s).ceil() as u32;
+        let bare = self.content.bare_glass();
+
+        // right-align under the anchor, inside the screen (compute before capture so `under` aligns)
+        let win_w = pw as i32;
+        let x = if self.kind.centred() {
+            (self.screen_w_px - win_w) / 2 // a window of its own, not under a menu bar item
+        } else {
+            self.right_px + (MARGIN * s) as i32 - win_w
+        };
+        let x = x.min(self.screen_w_px - win_w - (4.0 * s) as i32).max((8.0 * s) as i32);
+        let y = self.top_px - (7.0 * s) as i32;
+        let (x, y) = self.moved.unwrap_or((x, y));
+
         let Some(mut pm) = Pixmap::new(pw, total_h) else { return };
-        // shadow + panel
-        if let Some(path) = gfx::rrect(MARGIN * s, MARGIN * s, w * s, panel_h * s, 16.0 * s) {
-            if let Some((sh, sx, sy)) = gfx::shadow(&path, 13.0 * s, (0, 0, 0, 0x80)) {
-                pm.draw_pixmap(sx.round() as i32, (sy + 6.0 * s).round() as i32, sh.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        if bare {
+            if self.under.as_ref().is_none_or(|u| u.width() != pw || u.height() != total_h) {
+                let mut u = gfx::capture_screen(x, y, pw, total_h).or_else(|| {
+                    let mut p = Pixmap::new(pw, total_h)?;
+                    p.fill(Color::from_rgba8(0x28, 0x3A, 0x52, 0xFF));
+                    Some(p)
+                });
+                if let Some(ref mut img) = u {
+                    gfx::blur(img, 14.0 * s);
+                }
+                self.under = u;
             }
-            // clear the panel area so the translucent fill isn't darkened by the shadow under it
-            let mut clear = Paint::default();
-            clear.blend_mode = tiny_skia::BlendMode::Clear;
-            pm.fill_path(&path, &clear, FillRule::Winding, Transform::identity(), None);
-            let mut paint = Paint::default();
-            paint.set_color(rgba(PANEL_FILL));
-            paint.anti_alias = true;
-            pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-        }
-        if let Some(p) = gfx::rrect(MARGIN * s + 0.5 * s, MARGIN * s + 0.5 * s, w * s - s, panel_h * s - s, 15.5 * s) {
-            let mut paint = Paint::default();
-            paint.set_color(rgba(white(0x2A)));
-            paint.anti_alias = true;
-            pm.stroke_path(&p, &paint, &Stroke { width: s, ..Default::default() }, Transform::identity(), None);
+        } else {
+            // shadow + panel
+            if let Some(path) = gfx::rrect(MARGIN * s, MARGIN * s, w * s, panel_h * s, 16.0 * s) {
+                if let Some((sh, sx, sy)) = gfx::shadow(&path, 13.0 * s, (0, 0, 0, 0x80)) {
+                    pm.draw_pixmap(sx.round() as i32, (sy + 6.0 * s).round() as i32, sh.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+                }
+                // clear the panel area so the translucent fill isn't darkened by the shadow under it
+                let mut clear = Paint::default();
+                clear.blend_mode = tiny_skia::BlendMode::Clear;
+                pm.fill_path(&path, &clear, FillRule::Winding, Transform::identity(), None);
+                let mut paint = Paint::default();
+                paint.set_color(rgba(PANEL_FILL));
+                paint.anti_alias = true;
+                pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+            if let Some(p) = gfx::rrect(MARGIN * s + 0.5 * s, MARGIN * s + 0.5 * s, w * s - s, panel_h * s - s, 15.5 * s) {
+                let mut paint = Paint::default();
+                paint.set_color(rgba(white(0x2A)));
+                paint.anti_alias = true;
+                pm.stroke_path(&p, &paint, &Stroke { width: s, ..Default::default() }, Transform::identity(), None);
+            }
         }
         spots.clear();
         if self.full {
@@ -1152,7 +1206,8 @@ impl Flyout {
         }
         let oy = oy - self.scroll;
         {
-            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: cw, fs: s, still: true };
+            let under_ref = if bare { self.under.as_ref() } else { None };
+            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: cw, fs: s, still: true, under: under_ref };
             if self.overflow > 0.0 {
                 // clipped to the panel, its edges fading where more is to scroll to
                 let (sc, ov) = (self.scroll, self.overflow);
@@ -1167,17 +1222,6 @@ impl Flyout {
         }
         self.spots = spots;
         self.view = (s, ox, oy);
-
-        // right-align under the anchor, inside the screen
-        let win_w = pw as i32;
-        let x = if self.kind.centred() {
-            (self.screen_w_px - win_w) / 2 // a window of its own, not under a menu bar item
-        } else {
-            self.right_px + (MARGIN * s) as i32 - win_w
-        };
-        let x = x.min(self.screen_w_px - win_w - (4.0 * s) as i32).max((8.0 * s) as i32);
-        let y = self.top_px - (7.0 * s) as i32;
-        let (x, y) = self.moved.unwrap_or((x, y));
         self.pos = (x, y);
         self.content.placed(&self.spots, (x + (ox * s) as i32, y + (oy * s) as i32), s);
 
@@ -1217,7 +1261,7 @@ impl Flyout {
         let mut spots = Vec::new();
         {
             let cw = w - 2.0 * padx;
-            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: cw, fs: s, still: true };
+            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: cw, fs: s, still: true, under: None };
             self.content.draw(&mut ui);
         }
         self.spots = spots;
@@ -1242,7 +1286,7 @@ pub fn snapshot_stage(content: &mut dyn Content, w: f32, h: f32, s: f32) -> (u32
     let back = stage_backdrop(pw, ph);
     let mut pm = (*back).clone();
     let mut spots = Vec::new();
-    let mut ui = Ui { pm: &mut pm, s, ox: 0.0, oy: 0.0, mouse: None, pressed: None, spots: &mut spots, w, fs: s, still: true };
+    let mut ui = Ui { pm: &mut pm, s, ox: 0.0, oy: 0.0, mouse: None, pressed: None, spots: &mut spots, w, fs: s, still: true, under: None };
     content.draw(&mut ui);
     (pw, ph, pm.data().to_vec())
 }
@@ -1258,7 +1302,7 @@ pub fn snapshot_glass(content: &mut dyn Content, s: f32) -> (u32, u32, Vec<u8>) 
     let (x, y) = ((sw - pw as i32) / 2, (sh - ph as i32) / 2);
     let mut pm = Flyout::build_glass(x, y, pw, ph, w, panel_h, s).unwrap();
     let mut spots = Vec::new();
-    let mut ui = Ui { pm: &mut pm, s, ox: MARGIN + padx, oy: MARGIN + pady, mouse: None, pressed: None, spots: &mut spots, w: w - 2.0 * padx, fs: s, still: true };
+    let mut ui = Ui { pm: &mut pm, s, ox: MARGIN + padx, oy: MARGIN + pady, mouse: None, pressed: None, spots: &mut spots, w: w - 2.0 * padx, fs: s, still: true, under: None };
     content.draw(&mut ui);
     // on a mid-grey so the shadow and the rim show
     let mut out = Pixmap::new(pw, ph).unwrap();
@@ -1277,7 +1321,7 @@ pub fn snapshot(content: &mut dyn Content, s: f32) -> (u32, u32, Vec<u8>) {
     let mut spots = Vec::new();
     let mut scratch = Pixmap::new(pw, (1200.0 * s) as u32).unwrap();
     let ch = {
-        let mut ui = Ui { pm: &mut scratch, s, ox: MARGIN + padx, oy: MARGIN + pady, mouse: None, pressed: None, spots: &mut spots, w: cw, fs: s, still: true };
+        let mut ui = Ui { pm: &mut scratch, s, ox: MARGIN + padx, oy: MARGIN + pady, mouse: None, pressed: None, spots: &mut spots, w: cw, fs: s, still: true, under: None };
         content.draw(&mut ui)
     };
     let panel_h = ch + 2.0 * pady;
@@ -1290,7 +1334,7 @@ pub fn snapshot(content: &mut dyn Content, s: f32) -> (u32, u32, Vec<u8>) {
         paint.anti_alias = true;
         pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
-    let mut ui = Ui { pm: &mut pm, s, ox: MARGIN + padx, oy: MARGIN + pady, mouse: None, pressed: None, spots: &mut spots, w: cw, fs: s, still: true };
+    let mut ui = Ui { pm: &mut pm, s, ox: MARGIN + padx, oy: MARGIN + pady, mouse: None, pressed: None, spots: &mut spots, w: cw, fs: s, still: true, under: None };
     content.draw(&mut ui);
     (pw, ph, pm.data().to_vec())
 }
@@ -1302,7 +1346,7 @@ fn smooth_labels_measure_the_text_that_is_drawn() {
     for s in [1.0, 1.25, 1.5, 2.0] {
         let mut pm = Pixmap::new(500, 80).unwrap();
         let mut spots = Vec::new();
-        let mut ui = Ui { pm: &mut pm, s, ox: 0.0, oy: 0.0, mouse: None, pressed: None, spots: &mut spots, w: 200.0, fs: s, still: true };
+        let mut ui = Ui { pm: &mut pm, s, ox: 0.0, oy: 0.0, mouse: None, pressed: None, spots: &mut spots, w: 200.0, fs: s, still: true, under: None };
         let chip = "开发工具";
         assert_eq!(ui.smooth_label_mid(8.0, 14.0, chip, 14.0, white(255), None), ui.smooth_label_width(chip, 14.0));
         let limit = ui.smooth_label_width("应用 A…", 17.0);
