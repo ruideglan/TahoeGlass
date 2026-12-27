@@ -652,7 +652,11 @@ impl App {
                 }
             }
             Ev::Settings(ch) => return self.on_settings(ch),
-            Ev::Spotlight => self.open_spotlight(),
+            Ev::Spotlight => {
+                // Tecla Windows / Alt+Espaço abre o painel parcial Applications (estilo macOS Tahoe)
+                let b = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::Launchpad));
+                self.toggle_flyout(menubar::Extra::Launchpad, b.unwrap_or((0, 0)));
+            }
             Ev::Genie(ge) => {
                 if let Some(g) = self.genie.as_mut() {
                     g.handle(ge);

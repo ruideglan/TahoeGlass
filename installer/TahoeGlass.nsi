@@ -50,7 +50,7 @@ Section "TahoeGlass" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "DisplayName" "TahoeGlass"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "DisplayVersion" "0.3.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "DisplayVersion" "0.3.1"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "Publisher" "TahoeGlass"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\TahoeGlass" "NoRepair" 1

@@ -117,6 +117,7 @@ enum Item {
     Apps,
     Search,
     Cc,
+    Update,
     Clock,
 }
 
@@ -254,16 +255,24 @@ fn net_now() -> Option<Net> {
 }
 
 fn clock_text() -> String {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const DAYS_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const DAYS_PT: [&str; 7] = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+    const MONTHS_PT: [&str; 12] = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
     let t = unsafe { GetLocalTime() };
     if crate::i18n::lang() == crate::i18n::Lang::ZhCn {
         let day = ["日", "一", "二", "三", "四", "五", "六"][t.wDayOfWeek as usize % 7];
         return format!("{}月{}日 周{day}   {}", t.wMonth, t.wDay, crate::i18n::hm(t.wHour, t.wMinute));
     }
+    if crate::i18n::lang() == crate::i18n::Lang::PtBr {
+        return format!(
+            "{} {} {}   {}",
+            DAYS_PT[t.wDayOfWeek as usize % 7], t.wDay, MONTHS_PT[(t.wMonth as usize + 11) % 12], crate::i18n::hm(t.wHour, t.wMinute)
+        );
+    }
     format!(
         "{} {} {}   {}",
-        DAYS[t.wDayOfWeek as usize % 7], t.wDay, MONTHS[(t.wMonth as usize + 11) % 12], crate::i18n::hm(t.wHour, t.wMinute)
+        DAYS_EN[t.wDayOfWeek as usize % 7], t.wDay, MONTHS_EN[(t.wMonth as usize + 11) % 12], crate::i18n::hm(t.wHour, t.wMinute)
     )
 }
 
@@ -894,6 +903,12 @@ impl MenuBar {
             Item::Battery => return Some(BarAct::Flyout(Extra::Battery, l, r)),
             Item::Net => return Some(BarAct::Flyout(Extra::Wifi, l, r)),
             Item::Cc => return Some(BarAct::Flyout(Extra::ControlCenter, l, r)),
+            Item::Update => {
+                if let Some((v, url)) = crate::update::available() {
+                    return self.offer_update(&v, &url);
+                }
+                return None;
+            }
             Item::Search => return Some(BarAct::Flyout(Extra::Spotlight, l, r)),
             Item::Apps => return Some(BarAct::Flyout(Extra::Launchpad, l, r)),
             Item::Clock => return Some(BarAct::Flyout(Extra::Calendar, l, r)),
@@ -1127,19 +1142,25 @@ impl MenuBar {
     /// "Install and restart" (the exe is swapped in place, see update::install), or the release page.
     fn offer_update(&mut self, v: &str, url: &str) -> Option<BarAct> {
         let cur = crate::update::CURRENT;
-        let q = crate::i18n::fmt!("MacDock {v} is available (you have {cur}).
+        let q = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
+            format!(
+                "TahoeGlass {v} está disponível (versão atual: {cur}).\n\nInstalar agora? O app vai baixar, validar o SHA-256 e reiniciar.\n\nSim: instalar e reiniciar\nNão: abrir página da release"
+            )
+        } else {
+            crate::i18n::fmt!("TahoeGlass {v} is available (you have {cur}).
 
-Install it now? MacDock downloads it, checks it and restarts.
+Install it now? TahoeGlass downloads it, checks it and restarts.
 
 Yes: install and restart
-No: open the release page", "发现新版本 MacDock {v}，当前版本为 {cur}。
+No: open the release page", "发现新版本 TahoeGlass {v}，当前版本为 {cur}。
 
-是否立即安装？MacDock 将下载并校验更新，然后重新启动。
+是否立即安装？TahoeGlass 将下载并校验更新，然后重新启动。
 
 是：安装并重启
-否：打开发布页面");
+否：打开发布页面")
+        };
         let t = shell::wide(&q);
-        let answer = unsafe { MessageBoxW(self.hwnd, windows::core::PCWSTR(t.as_ptr()), w!("MacDock"), MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST) };
+        let answer = unsafe { MessageBoxW(self.hwnd, windows::core::PCWSTR(t.as_ptr()), w!("TahoeGlass"), MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST) };
         if answer == IDNO {
             shell::launch(url);
         }
@@ -1219,6 +1240,10 @@ Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
             Item::Search => self.text_w("\u{E721}", self.glyph_font(GLYPH_PX)),
             Item::Apps => self.text_w("\u{F0E2}", self.glyph_font(GLYPH_PX)),
             Item::Cc => 17.0,
+            Item::Update => {
+                let lbl = if crate::i18n::lang() == crate::i18n::Lang::PtBr { "↓ Atualizar" } else { "↓ Update" };
+                self.text_w(lbl, self.font(600)) + 10.0
+            }
             Item::Clock => self.text_w(&self.clock, self.font(400)),
         }
     }
@@ -1241,7 +1266,11 @@ Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
         if self.battery.is_some() {
             right.push(Item::Battery);
         }
-        right.extend([Item::Net, Item::Apps, Item::Search, Item::Cc, Item::Clock]);
+        right.extend([Item::Net, Item::Apps, Item::Search, Item::Cc]);
+        if self.update {
+            right.push(Item::Update);
+        }
+        right.push(Item::Clock);
         let mut x = self.screen_w - SIDE;
         for it in right.into_iter().rev() {
             let w = self.content_w(it) + PAD_X * 2.0;
@@ -1344,6 +1373,18 @@ Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
                 Item::Search => self.draw_text(&mut content, "\u{E721}", self.glyph_font(GLYPH_PX), cx, mid),
                 Item::Apps => self.draw_text(&mut content, "\u{F0E2}", self.glyph_font(GLYPH_PX), cx, mid),
                 Item::Cc => draw_cc(&mut content, cx, mid, dpi),
+                Item::Update => {
+                    let lbl = if crate::i18n::lang() == crate::i18n::Lang::PtBr { "↓ Atualizar" } else { "↓ Update" };
+                    let pw = (s.w as f32) * dpi;
+                    let ph = 18.0 * dpi;
+                    if let Some(p) = gfx::rrect((s.x as f32) * dpi, mid - ph / 2.0, pw, ph, ph / 2.0) {
+                        let mut paint = Paint::default();
+                        paint.set_color_rgba8(0xFF, 0x84, 0x0A, 0xEE); // BGRA: #0A84FF
+                        paint.anti_alias = true;
+                        pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+                    }
+                    self.draw_text(&mut content, lbl, self.font(600), cx + 2.0 * dpi, mid);
+                }
                 Item::Clock => self.draw_text(&mut content, &self.clock, self.font(400), cx, mid),
             }
         }
@@ -1491,14 +1532,74 @@ unsafe fn covers(h: HWND, m: RECT, bar_px: i32, primary: windows::Win32::Graphic
     cloaked == 0
 }
 
+/// Crisp macOS Apple silhouette drawn as vector paths in the top-left corner.
 fn draw_logo(pm: &mut Pixmap, x: f32, mid: f32, dpi: f32) {
-    let s = 13.0 * dpi;
-    let cell = s / 2.0;
-    let m = 0.6 * dpi;
-    for (i, j) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-        if let Some(r) = Rect::from_xywh(x + i * cell + m, mid - s / 2.0 + j * cell + m, cell - 2.0 * m, cell - 2.0 * m) {
-            pm.fill_rect(r, &white(255), Transform::identity(), None);
-        }
+    let s = 14.0 * dpi;
+    let ox = x - 0.5 * dpi;
+    let oy = mid - s / 2.0 - 0.4 * dpi;
+    let pt = |u: f32, v: f32| (ox + u * s, oy + v * s);
+
+    // Leaf
+    let mut leaf = PathBuilder::new();
+    let (x0, y0) = pt(0.51, 0.24);
+    leaf.move_to(x0, y0);
+    let (c1x, c1y) = pt(0.50, 0.11);
+    let (c2x, c2y) = pt(0.59, 0.02);
+    let (x1, y1) = pt(0.71, 0.01);
+    leaf.cubic_to(c1x, c1y, c2x, c2y, x1, y1);
+    let (c3x, c3y) = pt(0.72, 0.14);
+    let (c4x, c4y) = pt(0.63, 0.23);
+    let (x2, y2) = pt(0.51, 0.24);
+    leaf.cubic_to(c3x, c3y, c4x, c4y, x2, y2);
+    leaf.close();
+    if let Some(p) = leaf.finish() {
+        pm.fill_path(&p, &white(255), FillRule::Winding, Transform::identity(), None);
+    }
+
+    // Body with right-side bite
+    let mut body = PathBuilder::new();
+    let (bx, by) = pt(0.51, 0.30);
+    body.move_to(bx, by);
+    let (c1x, c1y) = pt(0.41, 0.26);
+    let (c2x, c2y) = pt(0.24, 0.27);
+    let (x1, y1) = pt(0.16, 0.41);
+    body.cubic_to(c1x, c1y, c2x, c2y, x1, y1);
+    let (c3x, c3y) = pt(0.08, 0.56);
+    let (c4x, c4y) = pt(0.14, 0.80);
+    let (x2, y2) = pt(0.27, 0.94);
+    body.cubic_to(c3x, c3y, c4x, c4y, x2, y2);
+    let (c5x, c5y) = pt(0.33, 1.00);
+    let (c6x, c6y) = pt(0.40, 0.99);
+    let (x3, y3) = pt(0.47, 0.96);
+    body.cubic_to(c5x, c5y, c6x, c6y, x3, y3);
+    let (c7x, c7y) = pt(0.50, 0.94);
+    let (c8x, c8y) = pt(0.54, 0.94);
+    let (x4, y4) = pt(0.57, 0.96);
+    body.cubic_to(c7x, c7y, c8x, c8y, x4, y4);
+    let (c9x, c9y) = pt(0.64, 0.99);
+    let (c10x, c10y) = pt(0.71, 1.00);
+    let (x5, y5) = pt(0.77, 0.94);
+    body.cubic_to(c9x, c9y, c10x, c10y, x5, y5);
+    let (c11x, c11y) = pt(0.84, 0.87);
+    let (c12x, c12y) = pt(0.89, 0.77);
+    let (x6, y6) = pt(0.91, 0.67);
+    body.cubic_to(c11x, c11y, c12x, c12y, x6, y6);
+    // Bite cutout
+    let (c13x, c13y) = pt(0.75, 0.61);
+    let (c14x, c14y) = pt(0.75, 0.43);
+    let (x7, y7) = pt(0.89, 0.37);
+    body.cubic_to(c13x, c13y, c14x, c14y, x7, y7);
+    let (c15x, c15y) = pt(0.83, 0.28);
+    let (c16x, c16y) = pt(0.73, 0.25);
+    let (x8, y8) = pt(0.62, 0.27);
+    body.cubic_to(c15x, c15y, c16x, c16y, x8, y8);
+    let (c17x, c17y) = pt(0.58, 0.28);
+    let (c18x, c18y) = pt(0.54, 0.30);
+    let (x9, y9) = pt(0.51, 0.30);
+    body.cubic_to(c17x, c17y, c18x, c18y, x9, y9);
+    body.close();
+    if let Some(p) = body.finish() {
+        pm.fill_path(&p, &white(255), FillRule::Winding, Transform::identity(), None);
     }
 }
 

@@ -200,10 +200,10 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 
 pub fn start() {
     std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(20)); // let start-up and the network settle
+        std::thread::sleep(Duration::from_secs(8)); // let start-up and the network settle
         loop {
             let _ = check();
-            std::thread::sleep(Duration::from_secs(6 * 3600));
+            std::thread::sleep(Duration::from_secs(10 * 60)); // check every 10 minutes
         }
     });
 }

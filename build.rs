@@ -9,10 +9,10 @@ use embed_manifest::manifest::DpiAwareness;
 use embed_manifest::{embed_manifest, new_manifest};
 use std::{env, fs, path::PathBuf};
 
-const PRODUCT: &str = "MacDock";
-const DESCRIPTION: &str = "MacDock - macOS-style dock and menu bar for Windows";
-const COMPANY: &str = "Jayson Christopher Lim";
-const COPYRIGHT: &str = "Copyright (c) 2026 Jayson Christopher Lim. MIT License.";
+const PRODUCT: &str = "TahoeGlass";
+const DESCRIPTION: &str = "TahoeGlass";
+const COMPANY: &str = "TahoeGlass";
+const COPYRIGHT: &str = "TahoeGlass (baseado em MacDock, MIT License).";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -86,12 +86,12 @@ fn version_info(version: &str) -> Vec<u8> {
             string("CompanyName", COMPANY),
             string("FileDescription", DESCRIPTION),
             string("FileVersion", &v4),
-            string("InternalName", "macdock"),
+            string("InternalName", "TahoeGlass"),
             string("LegalCopyright", COPYRIGHT),
-            string("OriginalFilename", "macdock.exe"),
+            string("OriginalFilename", "TahoeGlass.exe"),
             string("ProductName", PRODUCT),
             string("ProductVersion", version),
-            string("Comments", "https://github.com/GodrezJr2/MacDock"),
+            string("Comments", "https://github.com/ruideglan/TahoeGlass"),
         ],
     );
     let strings = node("StringFileInfo", &[], 0, true, &[table]);
