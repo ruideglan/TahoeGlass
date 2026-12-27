@@ -1,0 +1,11 @@
+[package]
+name = "tahoeglass-apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dirs.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

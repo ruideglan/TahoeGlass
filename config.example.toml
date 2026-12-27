@@ -1,0 +1,65 @@
+[glass]
+theme = "light"        # "light" ou "dark"
+opacity = 0.72         # 0.25 a 0.96
+corner_radius = 22
+accent_hex = "#0A84FF"
+
+[top_bar]
+enabled = true
+height = 30
+show_app_menus = true
+show_battery = true
+show_clock = true
+show_input_badge = true
+
+[dock]
+enabled = true
+icon_size = 48
+max_magnification = 1.48
+spacing = 10
+margin_bottom = 12
+hide_windows_taskbar = false   # Mude para true quando quiser substituir a barra do Windows
+show_downloads = true
+show_trash = true
+
+[[dock.pinned]]
+name = "Explorador"
+path = "explorer.exe"
+icon_color = "#38A3F1"
+badge_text = "Ex"
+
+[[dock.pinned]]
+name = "Applications"
+path = ":launcher"
+icon_color = "#5E5CE6"
+badge_text = "Ap"
+
+[[dock.pinned]]
+name = "Navegador"
+path = "msedge.exe"
+icon_color = "#0A84FF"
+badge_text = "Br"
+
+[[dock.pinned]]
+name = "Notas"
+path = "notepad.exe"
+icon_color = "#FFD60A"
+badge_text = "Nt"
+
+[[dock.pinned]]
+name = "Terminal"
+path = "wt.exe"
+icon_color = "#1C1C1E"
+badge_text = ">_"
+
+[[dock.pinned]]
+name = "Configurações"
+path = "ms-settings:"
+icon_color = "#8E8E93"
+badge_text = "Cf"
+
+[launcher]
+columns = 7
+width = 820
+height = 520
+hotkey_alt_space = true

@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/config",
+    "crates/apps",
+    "crates/menu_bridge",
+    "apps/tahoeglass",
+    "apps/tahoeglass-guard",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["ruideglan"]
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+dirs = "5.0"
+log = "0.4"
+env_logger = "0.11"
+tahoeglass-config = { path = "crates/config" }
+tahoeglass-apps = { path = "crates/apps" }
+tahoeglass-menu-bridge = { path = "crates/menu_bridge" }
+
+[workspace.dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
