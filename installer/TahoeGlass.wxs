@@ -27,7 +27,7 @@
     <StandardDirectory Id="DesktopFolder" />
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
-      <Component Id="MainExecutable" Guid="*">
+      <Component Id="MainExecutable" Guid="d1b3a5f2-7c9e-4a12-9b8c-3e4f5a6b7c01">
         <File Id="TahoeGlassExe" Source="..\dist\TahoeGlass.exe" />
         <RegistryValue
           Root="HKCU"
@@ -44,7 +44,7 @@
           KeyPath="yes" />
       </Component>
 
-      <Component Id="SupportFiles" Guid="*">
+      <Component Id="SupportFiles" Guid="d1b3a5f2-7c9e-4a12-9b8c-3e4f5a6b7c02">
         <File Id="LicenseFile" Source="..\dist\LICENSE" />
         <File Id="ReadmeFile" Source="..\dist\README.md" />
         <RegistryValue
@@ -56,7 +56,7 @@
           KeyPath="yes" />
       </Component>
 
-      <Component Id="StartMenuShortcuts" Directory="ApplicationProgramsFolder" Guid="*">
+      <Component Id="StartMenuShortcuts" Directory="ApplicationProgramsFolder" Guid="d1b3a5f2-7c9e-4a12-9b8c-3e4f5a6b7c03">
         <Shortcut
           Id="StartMenuMain"
           Name="TahoeGlass"
@@ -80,7 +80,7 @@
           KeyPath="yes" />
       </Component>
 
-      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="*">
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="d1b3a5f2-7c9e-4a12-9b8c-3e4f5a6b7c04">
         <Shortcut
           Id="DesktopMain"
           Name="TahoeGlass"
