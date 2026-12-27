@@ -32,8 +32,12 @@ const ID_DISPLAY_TEXT: u32 = 13;
 const ID_SOUND_TEXT: u32 = 14;
 const ID_SAVER_DOT: u32 = 15;
 const ID_SAVER_TEXT: u32 = 16;
+const ID_QUICK_CALC: u32 = 17;
+const ID_QUICK_SHOT: u32 = 18;
+const ID_QUICK_CLOCK: u32 = 19;
 const ID_BACK: u32 = 20;
 const ID_FOOTER: u32 = 21;
+const ID_EDIT_CONTROLS: u32 = 22;
 /// detail pages: power modes, output devices, monitor sliders, paired Bluetooth devices
 const ID_PM: u32 = 30;
 const ID_OUT: u32 = 40;
@@ -468,6 +472,10 @@ impl Content for ControlCenter {
             }
             // Windows has no supported call that switches Energy Saver on or off, so the tile opens its page
             ID_SAVER_DOT | ID_SAVER_TEXT => return Cmd::Launch("ms-settings:batterysaver".into()),
+            ID_QUICK_CALC => return Cmd::Launch("calc.exe".into()),
+            ID_QUICK_SHOT => return Cmd::Launch("ms-screenclip:".into()),
+            ID_QUICK_CLOCK => return Cmd::Launch("ms-clock:".into()),
+            ID_EDIT_CONTROLS => return Cmd::Settings,
             ID_PREV | ID_PLAY | ID_NEXT => self.media_cmd(id),
             _ => {}
         }
@@ -490,114 +498,147 @@ impl Content for ControlCenter {
 impl ControlCenter {
     fn draw_main(&mut self, ui: &mut Ui, st: &State) -> f32 {
         let w = ui.w;
-        let col = (w - 8.0) / 2.0;
-        let row_h = 32.0;
+        let gap = 9.0;
+        let col = (w - gap) / 2.0;
 
-        // connectivity tile (two rows) and two square tiles beside it
-        let right_h = 2.0 * (10.0 + row_h + 10.0) + 8.0;
-        tile(ui, 0.0, 0.0, col, right_h);
+        // Top row (macOS Tahoe 26 Liquid Glass):
+        // Left: Wi-Fi pill + 2 floating circular toggles (Bluetooth & Power Mode)
+        // Right: Media card (balanced even when nothing is playing)
+        let pill_h = 52.0;
+        let circle_d = 46.0;
+        let left_h = pill_h + gap + circle_d;
+
+        // Wi-Fi capsule pill
+        glass_pill(ui, 0.0, 0.0, col, pill_h, 20.0);
         let wifi_sub = st.wifi_sub.clone();
         toggle(ui, 10.0, 10.0, col - 20.0, '\u{E701}', "Wi-Fi", &wifi_sub, st.wifi_on == Some(true), ID_WIFI_DOT, ID_WIFI_TEXT);
-        let bt_sub = match st.bt {
-            None if st.bt_looked => crate::i18n::t("Unavailable"),
-            None => "",
-            Some(true) => crate::i18n::t("On"),
-            Some(false) => crate::i18n::t("Off"),
-        };
-        toggle(ui, 10.0, 10.0 + row_h + 10.0, col - 20.0, '\u{E702}', crate::i18n::t("Bluetooth"), bt_sub, st.bt == Some(true), ID_BT_DOT, ID_BT_TEXT);
 
-        let rx = col + 8.0;
-        let th = 10.0 + row_h + 10.0;
-        tile(ui, rx, 0.0, col, th);
-        toggle(ui, rx + 10.0, 10.0, col - 20.0, '\u{E708}', crate::i18n::t("Dark Mode"), if self.dark { crate::i18n::t("On") } else { crate::i18n::t("Off") }, self.dark, ID_DARK, ID_DARK);
-        tile(ui, rx, th + 8.0, col, th);
-        let mode = crate::i18n::t(sysctl::POWER_MODES[self.power].0);
-        let saver = st.saver.unwrap_or(self.saver);
-        let power_sub = if saver { format!("{mode} · {}", crate::i18n::t("Saver")) } else { mode.to_string() };
+        // Two floating circular buttons below Wi-Fi: Bluetooth + Power Mode
+        let cy_row = pill_h + gap;
+        let bt_on = st.bt == Some(true);
+        let c1_x = (col - 2.0 * circle_d - gap) / 2.0;
+        circle_btn(ui, ID_BT_DOT, ID_BT_TEXT, c1_x, cy_row, circle_d, '\u{E702}', bt_on);
         let pg = match self.power {
             0 => '\u{EC0A}',
             _ => '\u{E945}',
         };
-        toggle(ui, rx + 10.0, th + 8.0 + 10.0, col - 20.0, pg, crate::i18n::t("Power Mode"), &power_sub, self.power != 1 || saver, ID_POWER_DOT, ID_POWER_TEXT);
-        let mut y = right_h + 8.0;
+        let p_on = self.power != 1 || st.saver.unwrap_or(self.saver);
+        circle_btn(ui, ID_POWER_DOT, ID_POWER_TEXT, c1_x + circle_d + gap, cy_row, circle_d, pg, p_on);
 
-        // Energy Saver: a full-width row, only on machines that have one (laptops)
-        if let Some(on) = st.saver_tile {
-            let h = 10.0 + 32.0 + 10.0;
-            tile(ui, 0.0, y, w, h);
-            let state = if on { crate::i18n::t("On") } else { crate::i18n::t("Off") };
-            toggle(ui, 10.0, y + 10.0, w - 20.0, '\u{EC0A}', crate::i18n::t("Energy Saver"), state, on, ID_SAVER_DOT, ID_SAVER_TEXT);
-            y += h + 8.0;
+        // Right: Now Playing glass card
+        let rx = col + gap;
+        glass_pill(ui, rx, 0.0, col, left_h, 20.0);
+        let (ax, ay) = (rx + 11.0, 11.0);
+        ui.fill(ax, ay, 36.0, 36.0, 9.0, OFF);
+        if let Some(m) = &st.media {
+            if let Some(a) = &m.art {
+                let side = a.width().min(a.height()) as f32;
+                let (sw, sh) = (36.0 * a.width() as f32 / side, 36.0 * a.height() as f32 / side);
+                ui.image_rounded(a, ax - (sw - 36.0) / 2.0, ay - (sh - 36.0) / 2.0, sw, sh, (ax, ay, 36.0, 36.0), 9.0);
+            } else {
+                ui.glyph(ax + 18.0, ay + 18.0, '\u{E8D6}', 15.0, white(0xCC));
+            }
+            let tx = ax + 36.0 + 8.0;
+            let tw = rx + col - tx - 8.0;
+            let (h1, h2) = (ui.line_h(12.0, 600), ui.line_h(10.5, 400));
+            ui.text(tx, ay + (36.0 - h1 - h2) / 2.0, &m.title, 12.0, 600, white(0xF5), tw);
+            ui.text(tx, ay + (36.0 - h1 - h2) / 2.0 + h1, &m.artist, 10.5, 400, white(0x9C), tw);
+        } else {
+            ui.glyph(ax + 18.0, ay + 18.0, '\u{E8D6}', 15.0, white(0x88));
+            let tx = ax + 36.0 + 8.0;
+            let tw = rx + col - tx - 8.0;
+            ui.text_mid(tx, ay + 18.0, crate::i18n::t("Nothing Playing"), 11.5, 500, white(0x9C), tw);
         }
+        // Transport controls centered along the bottom of the media card
+        let playing = st.media.as_ref().is_some_and(|m| m.playing);
+        let ctrl_w = 3.0 * 30.0 + 2.0 * 4.0;
+        let mut bx = rx + (col - ctrl_w) / 2.0;
+        let by = left_h - 38.0;
+        for (id, g, size) in [
+            (ID_PREV, '\u{E892}', 12.0),
+            (ID_PLAY, if playing { '\u{E769}' } else { '\u{E768}' }, 14.0),
+            (ID_NEXT, '\u{E893}', 12.0),
+        ] {
+            if ui.hit(id, bx, by, 30.0, 28.0) {
+                ui.fill(bx, by, 30.0, 28.0, 14.0, white(0x20));
+            }
+            ui.glyph(bx + 15.0, by + 14.0, g, size, white(0xF2));
+            bx += 34.0;
+        }
+        let mut y = left_h + gap;
 
-        // display and sound
-        let title_h = ui.line_h(12.5, 600);
-        // a desktop has no panel brightness: the tile then drives the external monitors (DDC/CI)
+        // Second row: Dark Mode pill + Power/Energy Saver pill
+        let r2_h = 52.0;
+        glass_pill(ui, 0.0, y, col, r2_h, 20.0);
+        toggle(
+            ui, 10.0, y + 10.0, col - 20.0, '\u{E708}',
+            crate::i18n::t("Dark Mode"),
+            if self.dark { crate::i18n::t("On") } else { crate::i18n::t("Off") },
+            self.dark, ID_DARK, ID_DARK,
+        );
+
+        let saver_on = st.saver_tile.unwrap_or(st.saver.unwrap_or(self.saver));
+        let mode = crate::i18n::t(sysctl::POWER_MODES[self.power].0);
+        let power_sub = if saver_on { format!("{mode} · {}", crate::i18n::t("Saver")) } else { mode.to_string() };
+        glass_pill(ui, rx, y, col, r2_h, 20.0);
+        toggle(
+            ui, rx + 10.0, y + 10.0, col - 20.0, pg,
+            crate::i18n::t("Power Mode"), &power_sub,
+            self.power != 1 || saver_on, ID_POWER_DOT, ID_POWER_TEXT,
+        );
+        y += r2_h + gap;
+
+        // Display & Sound translucent capsule sliders
+        let title_h = ui.line_h(12.0, 600);
         let ext = st.monitors.as_ref().and_then(|m| m.first()).map(|m| m.level as f32 / 100.0);
         for (id, text_id, title, v) in [(ID_BRIGHT, ID_DISPLAY_TEXT, "Display", st.brightness.or(ext)), (ID_VOL, ID_SOUND_TEXT, "Sound", st.volume)] {
             if id == ID_BRIGHT && v.is_none() && st.monitors.is_some() {
-                continue; // nothing adjustable (a monitor without DDC/CI)
+                continue;
             }
-            let h = 10.0 + title_h + 8.0 + 26.0 + 10.0;
-            tile(ui, 0.0, y, w, h);
-            // the title row opens the page (chevron on the right, as macOS)
-            if ui.hit(text_id, 4.0, y + 4.0, w - 8.0, title_h + 12.0) {
-                ui.fill(4.0, y + 4.0, w - 8.0, title_h + 12.0, 8.0, white(0x10));
+            let h = 10.0 + title_h + 7.0 + 26.0 + 10.0;
+            glass_pill(ui, 0.0, y, w, h, 18.0);
+            if ui.hit(text_id, 4.0, y + 3.0, w - 8.0, title_h + 10.0) {
+                ui.fill(4.0, y + 3.0, w - 8.0, title_h + 10.0, 9.0, white(0x12));
             }
-            ui.text(12.0, y + 10.0, crate::i18n::t(title), 12.5, 600, white(0xF2), 0.0);
-            ui.glyph(w - 16.0, y + 10.0 + title_h / 2.0, '', 9.0, white(0x80));
-            let sy = y + 10.0 + title_h + 8.0;
+            ui.text(12.0, y + 9.0, crate::i18n::t(title), 12.0, 600, white(0xF5), 0.0);
+            ui.glyph(w - 16.0, y + 9.0 + title_h / 2.0, '\u{E76C}', 9.0, white(0x88));
+            let sy = y + 9.0 + title_h + 7.0;
             let v = self.drag.filter(|d| d.0 == id).map(|d| d.1).or(v).unwrap_or(0.0);
-            let g = if id == ID_BRIGHT {
-                '\u{E706}'
-            } else if v <= 0.001 {
-                '\u{E74F}'
-            } else if v < 0.34 {
-                '\u{E993}'
-            } else if v < 0.67 {
-                '\u{E994}'
-            } else {
-                '\u{E995}'
-            };
+            let g = if id == ID_BRIGHT { '\u{E706}' } else { vol_glyph(v) };
             slider(ui, id, 10.0, sy, SLIDER_W, v, g);
-            y += h + 8.0;
+            y += h + gap;
         }
 
-        // now playing
-        if let Some(m) = &st.media {
-            let h = 60.0;
-            tile(ui, 0.0, y, w, h);
-            let (ax, ay) = (10.0, y + 10.0);
-            ui.fill(ax, ay, 40.0, 40.0, 7.0, OFF);
-            if let Some(a) = &m.art {
-                // square-crop the art into the rounded box
-                let side = a.width().min(a.height()) as f32;
-                let (sw, sh) = (40.0 * a.width() as f32 / side, 40.0 * a.height() as f32 / side);
-                ui.image_rounded(a, ax - (sw - 40.0) / 2.0, ay - (sh - 40.0) / 2.0, sw, sh, (ax, ay, 40.0, 40.0), 7.0);
-            }
-            let ctrl_w = 3.0 * 28.0;
-            let tx = ax + 40.0 + 10.0;
-            let tw = w - tx - ctrl_w - 10.0 - 6.0;
-            let (h1, h2) = (ui.line_h(13.0, 600), ui.line_h(11.5, 400));
-            let ty = y + (h - h1 - h2) / 2.0;
-            ui.text(tx, ty, &m.title, 13.0, 600, white(0xF2), tw);
-            ui.text(tx, ty + h1, &m.artist, 11.5, 400, white(0x99), tw);
-            let mut bx = w - 10.0 - ctrl_w;
-            for (id, g, size) in [
-                (ID_PREV, '\u{E892}', 13.0),
-                (ID_PLAY, if m.playing { '\u{E769}' } else { '\u{E768}' }, 15.0),
-                (ID_NEXT, '\u{E893}', 13.0),
-            ] {
-                let by = y + (h - 28.0) / 2.0;
-                if ui.hit(id, bx, by, 28.0, 28.0) {
-                    ui.fill(bx, by, 28.0, 28.0, 14.0, white(0x1C));
-                }
-                ui.glyph(bx + 14.0, by + 14.0, g, size, white(0xF2));
-                bx += 28.0;
-            }
-            y += h + 8.0;
+        // Bottom quick-action row (4 floating Liquid Glass circles)
+        let qd = 46.0;
+        let qgap = (w - 4.0 * qd) / 3.0;
+        for (i, (id, g)) in [
+            (ID_QUICK_CALC, '\u{E8EF}'),   // Calculator
+            (ID_QUICK_SHOT, '\u{E722}'),   // Screenshot / Camera
+            (ID_QUICK_CLOCK, '\u{E823}'),  // Clock / Timer
+            (ID_SAVER_DOT, '\u{EC0A}'),    // Battery Saver
+        ]
+        .iter()
+        .enumerate()
+        {
+            let qx = i as f32 * (qd + qgap);
+            quick_circle(ui, *id, qx, y, qd, *g, *id == ID_SAVER_DOT && st.saver_tile == Some(true));
         }
-        y - 8.0
+        y += qd + gap;
+
+        // Footer pill: "Editar Controles" (opens TahoeGlass Settings)
+        let lbl = crate::i18n::t("Edit Controls");
+        let bw = (ui.text_w(lbl, 11.5, 600) + 28.0).clamp(132.0, w);
+        let bx = (w - bw) / 2.0;
+        if ui.hit(ID_EDIT_CONTROLS, bx, y, bw, 28.0) {
+            ui.fill(bx, y, bw, 28.0, 14.0, white(0x22));
+        } else {
+            ui.fill(bx, y, bw, 28.0, 14.0, white(0x16));
+        }
+        ui.outline(bx, y, bw, 28.0, 14.0, 1.0, white(0x26));
+        let tw = ui.text_w(lbl, 11.5, 600);
+        ui.text_mid(bx + (bw - tw) / 2.0, y + 14.0, lbl, 11.5, 600, white(0xF0), bw - 12.0);
+        y + 30.0
     }
 
     fn draw_power(&mut self, ui: &mut Ui, st: &State) -> f32 {
@@ -783,9 +824,35 @@ fn footer(ui: &mut Ui, y: f32, w: f32, label: &str) -> f32 {
     ry + 28.0
 }
 
-fn tile(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32) {
-    ui.fill(x, y, w, h, 12.0, white(0x14));
-    ui.outline(x, y, w, h, 12.0, 1.0, white(0x14));
+fn glass_pill(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    ui.fill(x, y, w, h, r, white(0x14));
+    ui.outline(x, y, w, h, r, 1.0, white(0x28));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn circle_btn(ui: &mut Ui, dot_id: u32, text_id: u32, x: f32, y: f32, d: f32, g: char, on: bool) {
+    let r = d / 2.0;
+    ui.hit(text_id, x, y, d, d);
+    ui.hit(dot_id, x, y, d, d);
+    let fill = if on { ACCENT4 } else { white(0x16) };
+    ui.circle(x + r, y + r, r, fill);
+    ui.outline(x, y, d, d, r, 1.0, white(if on { 0x45 } else { 0x28 }));
+    ui.glyph(x + r, y + r, g, 16.0, white(0xFF));
+}
+
+fn quick_circle(ui: &mut Ui, id: u32, x: f32, y: f32, d: f32, g: char, on: bool) {
+    let r = d / 2.0;
+    let hov = ui.hit(id, x, y, d, d);
+    let fill = if on {
+        ACCENT4
+    } else if hov {
+        white(0x24)
+    } else {
+        white(0x16)
+    };
+    ui.circle(x + r, y + r, r, fill);
+    ui.outline(x, y, d, d, r, 1.0, white(0x28));
+    ui.glyph(x + r, y + r, g, 16.0, white(0xF5));
 }
 
 /// Round icon button (toggles) and title/subtitle beside it (opens more).
