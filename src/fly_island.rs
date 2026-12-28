@@ -128,7 +128,7 @@ fn read_gsmtc(prev: Option<&MediaInfo>) -> Option<MediaInfo> {
             r.LoadAsync(size).ok()?.get().ok()?;
             let mut buf = vec![0u8; size as usize];
             r.ReadBytes(&mut buf).ok()?;
-            gfx::decode_image(&buf, 128)
+            gfx::image_bytes(&buf, 128)
         })()
     };
     Some(MediaInfo { title, artist, playing, pos_sec, dur_sec, art })

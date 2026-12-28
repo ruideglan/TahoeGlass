@@ -3216,7 +3216,11 @@ impl Dock {
             DockEv::Edge => {
                 if self.hidden {
                     self.fs_edge_poll();
-                } else if (self.hide > 0.0 && self.at_bottom_edge()) || (self.hide < 1.0 && !self.awake) {
+                } else if self.hide > 0.0 && self.at_bottom_edge() {
+                    self.last_near = Instant::now();
+                    self.peek_until = Instant::now() + Duration::from_millis(650);
+                    self.wake();
+                } else if self.hide < 1.0 && !self.awake {
                     self.wake();
                 }
             }

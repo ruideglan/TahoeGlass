@@ -41,17 +41,17 @@ impl Display {
     pub fn right_strip(self, width: i32) -> RECT { RECT { left: self.rect.right - width, ..self.rect } }
 
     pub fn at_bottom(self, p: POINT) -> bool {
-        let r = self.bottom_strip(2);
+        let r = self.bottom_strip(6);
         p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
     }
 
     pub fn at_left(self, p: POINT) -> bool {
-        let r = self.left_strip(2);
+        let r = self.left_strip(6);
         p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
     }
 
     pub fn at_right(self, p: POINT) -> bool {
-        let r = self.right_strip(2);
+        let r = self.right_strip(6);
         p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
     }
 }
