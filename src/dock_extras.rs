@@ -177,9 +177,13 @@ pub fn clock_stamp(style: &str) -> (u16, u16, u16) {
     }
 }
 
-/// Renders one of the 4 live Dock clock styles:
-/// `analog`, `digital_minimal`, `digital_flip`, `digital_neon`.
+/// Renders one of the live Dock clock styles:
+/// `analog`, `digital_minimal`, `digital_inline`, `digital_flip`, `digital_neon`.
 pub fn clock_icon(px: u32, style: &str, dark: bool) -> Option<Pixmap> {
+    clock_icon_ex(px, style, dark, true)
+}
+
+pub fn clock_icon_ex(px: u32, style: &str, dark: bool, show_text: bool) -> Option<Pixmap> {
     let sz = px.max(24);
     let mut pm = Pixmap::new(sz, sz)?;
     let s = sz as f32;
@@ -280,15 +284,36 @@ pub fn clock_icon(px: u32, style: &str, dark: bool) -> Option<Pixmap> {
             fill_rr(&mut pm, m + pad, m + pad + ch * 0.5 - 0.5, cw, 1.0, 0.0, c_rgb(0x00, 0x00, 0x00, 0x90));
             fill_rr(&mut pm, m + pad, m + pad + ch + w * 0.06 + ch * 0.5 - 0.5, cw, 1.0, 0.0, c_rgb(0x00, 0x00, 0x00, 0x90));
         }
+        "digital_inline" => {
+            // Side-by-side HH:MM clean Liquid Glass digital tile
+            fill_rr_grad_v(
+                &mut pm, m, m, w, w, r,
+                if dark { c_rgb(0x28, 0x2A, 0x34, 0xFF) } else { c_rgb(0xFF, 0xFF, 0xFF, 0xFF) },
+                if dark { c_rgb(0x14, 0x16, 0x1D, 0xFF) } else { c_rgb(0xEA, 0xEE, 0xF5, 0xFF) },
+            );
+            stroke_rr(&mut pm, m, m, w, w, r, (s * 0.018).max(0.8), if dark { c_rgb(0xFF, 0xFF, 0xFF, 0x2C) } else { c_rgb(0x00, 0x00, 0x00, 0x18) });
+            let f_big = Font { face: gfx::ui_face(), px: (s * 0.27).round() as i32, weight: 700 };
+            let f_sub = Font { face: gfx::ui_face(), px: (s * 0.13).round() as i32, weight: 600 };
+            let fg = if dark { (255, 255, 255) } else { (18, 20, 26) };
+            let cy = if show_text { s * 0.42 } else { s * 0.50 };
+            draw_centered_text(&mut pm, &format!("{:02}:{:02}", st.wHour, st.wMinute), f_big, fg, s * 0.5, cy);
+            if show_text {
+                let dow = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"][st.wDayOfWeek as usize % 7];
+                draw_centered_text(&mut pm, &format!("{dow} {:02}", st.wDay), f_sub, (0x0A, 0x84, 0xFF), s * 0.5, s * 0.69);
+            }
+        }
         "digital_neon" => {
             fill_rr_grad_v(&mut pm, m, m, w, w, r, c_rgb(0x0F, 0x17, 0x2A, 0xFF), c_rgb(0x09, 0x0D, 0x1A, 0xFF));
             stroke_rr(&mut pm, m, m, w, w, r, (s * 0.028).max(1.2), c_rgb(0x38, 0xBD, 0xF8, 0xCC));
             let f_big = Font { face: gfx::ui_face(), px: (s * 0.28).round() as i32, weight: 700 };
             let f_sub = Font { face: gfx::ui_face(), px: (s * 0.14).round() as i32, weight: 600 };
-            draw_centered_text(&mut pm, &format!("{:02}", st.wHour), f_big, (0x38, 0xBD, 0xF8), s * 0.5, s * 0.34);
-            draw_centered_text(&mut pm, &format!("{:02}", st.wMinute), f_big, (0xE0, 0xF2, 0xFE), s * 0.5, s * 0.61);
-            let dow = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"][st.wDayOfWeek as usize % 7];
-            draw_centered_text(&mut pm, dow, f_sub, (0x7D, 0xD3, 0xFC), s * 0.5, s * 0.82);
+            let (hy, my) = if show_text { (s * 0.34, s * 0.61) } else { (s * 0.37, s * 0.66) };
+            draw_centered_text(&mut pm, &format!("{:02}", st.wHour), f_big, (0x38, 0xBD, 0xF8), s * 0.5, hy);
+            draw_centered_text(&mut pm, &format!("{:02}", st.wMinute), f_big, (0xE0, 0xF2, 0xFE), s * 0.5, my);
+            if show_text {
+                let dow = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"][st.wDayOfWeek as usize % 7];
+                draw_centered_text(&mut pm, dow, f_sub, (0x7D, 0xD3, 0xFC), s * 0.5, s * 0.82);
+            }
         }
         _ => {
             // digital_minimal
@@ -301,9 +326,12 @@ pub fn clock_icon(px: u32, style: &str, dark: bool) -> Option<Pixmap> {
             let f_big = Font { face: gfx::ui_face(), px: (s * 0.28).round() as i32, weight: 700 };
             let f_sub = Font { face: gfx::ui_face(), px: (s * 0.145).round() as i32, weight: 600 };
             let fg = if dark { (255, 255, 255) } else { (20, 22, 28) };
-            draw_centered_text(&mut pm, &format!("{:02}:{:02}", st.wHour, st.wMinute), f_big, fg, s * 0.5, s * 0.45);
-            let dow = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"][st.wDayOfWeek as usize % 7];
-            draw_centered_text(&mut pm, &format!("{dow} {}", st.wDay), f_sub, (0x0A, 0x84, 0xFF), s * 0.5, s * 0.72);
+            let cy = if show_text { s * 0.45 } else { s * 0.50 };
+            draw_centered_text(&mut pm, &format!("{:02}:{:02}", st.wHour, st.wMinute), f_big, fg, s * 0.5, cy);
+            if show_text {
+                let dow = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"][st.wDayOfWeek as usize % 7];
+                draw_centered_text(&mut pm, &format!("{dow} {}", st.wDay), f_sub, (0x0A, 0x84, 0xFF), s * 0.5, s * 0.72);
+            }
         }
     }
 

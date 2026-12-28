@@ -675,6 +675,33 @@ impl Content for Launchpad {
         }
     }
 
+    fn right_click_at(&mut self, id: u32, owner: windows::Win32::Foundation::HWND, anchor: (i32, i32)) -> Cmd {
+        if id == ID_SETTINGS {
+            return Cmd::Settings;
+        }
+        let Some(a) = self.app_at(id).cloned() else { return Cmd::None };
+        if a.spec == "macdock:settings" {
+            return Cmd::Settings;
+        }
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD};
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return Cmd::Pin(a.spec) };
+            let open_lbl = crate::shell::wide("Abrir");
+            let pin_lbl = crate::shell::wide("Fixar na Dock");
+            let _ = AppendMenuW(menu, MF_STRING, 1, PCWSTR(open_lbl.as_ptr()));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, 2, PCWSTR(pin_lbl.as_ptr()));
+            let choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.0, anchor.1, 0, owner, None).0;
+            let _ = DestroyMenu(menu);
+            match choice {
+                1 => Cmd::Launch(a.spec),
+                2 => Cmd::Pin(a.spec),
+                _ => Cmd::None,
+            }
+        }
+    }
+
     fn right_click(&mut self, id: u32) -> Cmd {
         if id == ID_SETTINGS {
             return Cmd::Settings;
@@ -689,6 +716,18 @@ impl Content for Launchpad {
             }
             None => Cmd::None,
         }
+    }
+
+    fn drop_at(&mut self, id: u32, _x: f32, y: f32, sh: f32) -> Cmd {
+        // Dragging an app tile downward out of the drawer pins it straight onto the Dock
+        if y >= (sh * 0.72).min(self.screen.1 - 120.0) {
+            if let Some(a) = self.app_at(id) {
+                if a.spec != "macdock:settings" {
+                    return Cmd::Pin(a.spec.clone());
+                }
+            }
+        }
+        Cmd::None
     }
 
     fn wheel(&mut self, delta: i32) {

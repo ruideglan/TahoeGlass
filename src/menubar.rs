@@ -357,26 +357,68 @@ fn net_now() -> Option<Net> {
     }
 }
 
-fn clock_text() -> String {
+fn clock_text_fmt(fmt: &str) -> String {
     const DAYS_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const DAYS_PT: [&str; 7] = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
     const MONTHS_PT: [&str; 12] = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
     let t = unsafe { GetLocalTime() };
-    if crate::i18n::lang() == crate::i18n::Lang::ZhCn {
-        let day = ["日", "一", "二", "三", "四", "五", "六"][t.wDayOfWeek as usize % 7];
-        return format!("{}月{}日 周{day}   {}", t.wMonth, t.wDay, crate::i18n::hm(t.wHour, t.wMinute));
+    let hm = crate::i18n::hm(t.wHour, t.wMinute);
+    let hms = format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond);
+    let dow_pt = DAYS_PT[t.wDayOfWeek as usize % 7];
+    let mon_pt = MONTHS_PT[(t.wMonth as usize + 11) % 12];
+    let dow_en = DAYS_EN[t.wDayOfWeek as usize % 7];
+    let mon_en = MONTHS_EN[(t.wMonth as usize + 11) % 12];
+    let is_pt = crate::i18n::lang() == crate::i18n::Lang::PtBr;
+    let is_zh = crate::i18n::lang() == crate::i18n::Lang::ZhCn;
+    match fmt {
+        "time_only" => hm,
+        "time_seconds" => hms,
+        "weekday_time" => {
+            if is_zh {
+                let day = ["日", "一", "二", "三", "四", "五", "六"][t.wDayOfWeek as usize % 7];
+                format!("周{day}  {hm}")
+            } else if is_pt {
+                format!("{dow_pt}  {hm}")
+            } else {
+                format!("{dow_en}  {hm}")
+            }
+        }
+        "date_time" => {
+            if is_zh {
+                format!("{}月{}日  {hm}", t.wMonth, t.wDay)
+            } else if is_pt {
+                format!("{} {mon_pt}  {hm}", t.wDay)
+            } else {
+                format!("{} {mon_en}  {hm}", t.wDay)
+            }
+        }
+        "full_seconds" => {
+            if is_zh {
+                let day = ["日", "一", "二", "三", "四", "五", "六"][t.wDayOfWeek as usize % 7];
+                format!("{}月{}日 周{day}   {hms}", t.wMonth, t.wDay)
+            } else if is_pt {
+                format!("{dow_pt} {} {mon_pt}   {hms}", t.wDay)
+            } else {
+                format!("{dow_en} {} {mon_en}   {hms}", t.wDay)
+            }
+        }
+        _ => {
+            if is_zh {
+                let day = ["日", "一", "二", "三", "四", "五", "六"][t.wDayOfWeek as usize % 7];
+                format!("{}月{}日 周{day}   {hm}", t.wMonth, t.wDay)
+            } else if is_pt {
+                format!("{dow_pt} {} {mon_pt}   {hm}", t.wDay)
+            } else {
+                format!("{dow_en} {} {mon_en}   {hm}", t.wDay)
+            }
+        }
     }
-    if crate::i18n::lang() == crate::i18n::Lang::PtBr {
-        return format!(
-            "{} {} {}   {}",
-            DAYS_PT[t.wDayOfWeek as usize % 7], t.wDay, MONTHS_PT[(t.wMonth as usize + 11) % 12], crate::i18n::hm(t.wHour, t.wMinute)
-        );
-    }
-    format!(
-        "{} {} {}   {}",
-        DAYS_EN[t.wDayOfWeek as usize % 7], t.wDay, MONTHS_EN[(t.wMonth as usize + 11) % 12], crate::i18n::hm(t.wHour, t.wMinute)
-    )
+}
+
+fn clock_text() -> String {
+    let cfg = crate::config::Config::load();
+    clock_text_fmt(&cfg.menu_clock_format)
 }
 
 // ------------------------------------------------------------------ input and system helpers
@@ -783,7 +825,7 @@ impl MenuBar {
 
     /// Clock every second; battery too; the network every 5 s.
     fn tick(&mut self) {
-        let c = clock_text();
+        let c = clock_text_fmt(&self.cfg.menu_clock_format);
         if c != self.clock {
             self.clock = c;
             self.dirty = true;
@@ -1225,9 +1267,10 @@ impl MenuBar {
                     (Entry::item(crate::i18n::fill("Hide {}", &app)).icon('\u{E70A}'), Do::HideApp),
                     (Entry::item("Hide Others").icon('\u{E70B}'), Do::HideOthers),
                 ];
-                let is_shell_app = ["Finder", "Explorer", "Explorador de Arquivos", "Arke", "Área de Trabalho", "Desktop"]
+                let app_low = app.to_lowercase();
+                let is_shell_app = ["finder", "explorer", "explorador", "arke", "área de trabalho", "desktop", "program manager"]
                     .iter()
-                    .any(|n| app.eq_ignore_ascii_case(n));
+                    .any(|n| app_low.contains(n));
                 if is_shell_app && self.cfg.menu_task_mgr {
                     rows.push((Entry::Sep, Do::None));
                     rows.push((Entry::item("Gerenciador de Tarefas").icon('\u{E9D9}').gesture("Ctrl+Shift+Esc"), Do::Launch("taskmgr.exe")));
@@ -1320,6 +1363,7 @@ impl MenuBar {
             (Entry::item("Organizar Barra Superior").icon('\u{E70F}').checked(self.edit_mode), Do::ToggleEditBar),
             (Entry::Sep, Do::None),
             (Entry::item("Configurações do Golden Glass…").icon('\u{E713}'), Do::Settings),
+            (Entry::item("Reiniciar Golden Glass").icon('\u{E72C}'), Do::RestartApp),
         ])
     }
 
@@ -1379,6 +1423,7 @@ impl MenuBar {
                     shell::run_hidden("shutdown.exe", "/r /t 0");
                 }
             }
+            Do::RestartApp => return Some(BarAct::Restart),
             Do::ShutDown => {
                 if confirm(self.hwnd, crate::i18n::t("Shut down now?")) {
                     shell::run_hidden("shutdown.exe", "/s /t 0");
@@ -1502,7 +1547,13 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
     }
 
     fn island_display_title(&self) -> String {
-        let Some(m) = &self.island else { return String::new() };
+        let Some(m) = &self.island else {
+            return if crate::i18n::lang() == crate::i18n::Lang::PtBr {
+                "Sem mídia".into()
+            } else {
+                "No Media".into()
+            };
+        };
         let t = m.title.trim();
         let max_chars = 24;
         if t.chars().count() > max_chars {
@@ -1556,7 +1607,12 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
         push_zone(&cfg.menu_pos_app, &[Item::App]);
         push_zone(&cfg.menu_pos_menus, &[Item::Menu("File"), Item::Menu("Edit"), Item::Menu("View"), Item::Menu("Window"), Item::Menu("Help")]);
 
-        if cfg.dynamic_island && self.island.is_some() {
+        let show_island = match cfg.dynamic_island_mode.as_str() {
+            "always" => true,
+            "never" => false,
+            _ => self.island.is_some(),
+        };
+        if show_island {
             push_zone(&cfg.menu_pos_island, &[Item::Island]);
         }
 
@@ -1721,41 +1777,40 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
                     }
                 }
                 Item::Island => {
-                    if let Some(m) = &self.island {
-                        let pw = (s.w as f32) * dpi;
-                        let ph = 20.0 * dpi;
-                        let px = (s.x as f32) * dpi;
-                        let py = mid - ph / 2.0;
-                        if let Some(p) = gfx::rrect(px, py, pw, ph, ph / 2.0) {
-                            let mut bg = Paint::default();
-                            bg.set_color_rgba8(14, 14, 18, 0xEC); // BGRA dark capsule
-                            bg.anti_alias = true;
-                            pm.fill_path(&p, &bg, FillRule::Winding, Transform::identity(), None);
-                            let mut rim = Paint::default();
-                            rim.set_color_rgba8(255, 255, 255, 0x3A);
-                            rim.anti_alias = true;
-                            pm.stroke_path(&p, &rim, &Stroke { width: 1.0 * dpi, ..Default::default() }, Transform::identity(), None);
-                        }
-                        // Equalizer bars on the left
-                        let bar_color = if m.playing { (0x59, 0xC7, 0x34, 0xFF) } else { (0xAA, 0xAA, 0xAA, 0xD0) }; // BGRA: green / gray
-                        for (bi, bh_f) in [0.45f32, 0.85, 0.60].iter().enumerate() {
-                            let bh = 10.0 * bh_f * dpi;
-                            let bx = px + (10.0 + bi as f32 * 4.0) * dpi;
-                            let by = mid - bh / 2.0;
-                            if let Some(bp) = gfx::rrect(bx, by, 2.2 * dpi, bh, 1.1 * dpi) {
-                                let mut paint = Paint::default();
-                                paint.set_color_rgba8(bar_color.0, bar_color.1, bar_color.2, bar_color.3);
-                                paint.anti_alias = true;
-                                content.fill_path(&bp, &paint, FillRule::Winding, Transform::identity(), None);
-                            }
-                        }
-                        // Track title
-                        let title = self.island_display_title();
-                        self.draw_text(&mut content, &title, self.font(500), px + 26.0 * dpi, mid);
-                        // Play/Pause button on the right
-                        let glyph = if m.playing { "\u{E769}" } else { "\u{E768}" };
-                        self.draw_text(&mut content, glyph, self.glyph_font(9.5), px + pw - 20.0 * dpi, mid);
+                    let is_playing = self.island.as_ref().is_some_and(|m| m.playing);
+                    let pw = (s.w as f32) * dpi;
+                    let ph = 20.0 * dpi;
+                    let px = (s.x as f32) * dpi;
+                    let py = mid - ph / 2.0;
+                    if let Some(p) = gfx::rrect(px, py, pw, ph, ph / 2.0) {
+                        let mut bg = Paint::default();
+                        bg.set_color_rgba8(14, 14, 18, 0xEC); // BGRA dark capsule
+                        bg.anti_alias = true;
+                        pm.fill_path(&p, &bg, FillRule::Winding, Transform::identity(), None);
+                        let mut rim = Paint::default();
+                        rim.set_color_rgba8(255, 255, 255, 0x3A);
+                        rim.anti_alias = true;
+                        pm.stroke_path(&p, &rim, &Stroke { width: 1.0 * dpi, ..Default::default() }, Transform::identity(), None);
                     }
+                    // Equalizer bars on the left
+                    let bar_color = if is_playing { (0x59, 0xC7, 0x34, 0xFF) } else { (0xAA, 0xAA, 0xAA, 0xB8) }; // BGRA: green / gray
+                    for (bi, bh_f) in [0.45f32, 0.85, 0.60].iter().enumerate() {
+                        let bh = 10.0 * bh_f * dpi;
+                        let bx = px + (10.0 + bi as f32 * 4.0) * dpi;
+                        let by = mid - bh / 2.0;
+                        if let Some(bp) = gfx::rrect(bx, by, 2.2 * dpi, bh, 1.1 * dpi) {
+                            let mut paint = Paint::default();
+                            paint.set_color_rgba8(bar_color.0, bar_color.1, bar_color.2, bar_color.3);
+                            paint.anti_alias = true;
+                            content.fill_path(&bp, &paint, FillRule::Winding, Transform::identity(), None);
+                        }
+                    }
+                    // Track title (or idle label when always-on with no media)
+                    let title = self.island_display_title();
+                    self.draw_text(&mut content, &title, self.font(500), px + 26.0 * dpi, mid);
+                    // Play/Pause button on the right
+                    let glyph = if is_playing { "\u{E769}" } else { "\u{E768}" };
+                    self.draw_text(&mut content, glyph, self.glyph_font(9.5), px + pw - 20.0 * dpi, mid);
                 }
                 Item::Net => match self.net {
                     Net::Wired => self.draw_text(&mut content, "\u{E839}", self.glyph_font(GLYPH_PX), cx, mid),
@@ -1850,6 +1905,7 @@ enum Do {
     Zoom,
     Sleep,
     Restart,
+    RestartApp,
     ShutDown,
     Lock,
     AutoHide,

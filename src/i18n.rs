@@ -291,7 +291,7 @@ fn pt_br(s: &str) -> Option<&'static str> {
         "Solid menu bar when a window is maximized" => "Barra sólida quando uma janela está maximizada",
         "Desktop widgets" => "Widgets na área de trabalho",
         "Mac-style Alt+Tab" => "Alt+Tab estilo Mac",
-        "Alt+Tab: windows on this screen only" => "Alt+Tab: apenas janelas desta tela",
+        "Alt+Tab: windows on this screen only" => "Alt+Tab: apenas janelas da tela ativa",
         "Alt+Tab: one entry per window" => "Alt+Tab: um item por janela",
         "restart" => "reiniciar",
         "Animation" => "Animação",

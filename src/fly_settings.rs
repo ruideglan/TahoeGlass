@@ -86,8 +86,10 @@ pub enum Key {
     ControlCenterScale,
     /// Show Task Manager in the Finder/desktop menu bar
     MenuTaskMgr,
-    /// Show the audio Dynamic Island pill in the menu bar
+    /// Show the audio Dynamic Island pill in the menu bar ("media", "always", "never")
     DynamicIsland,
+    /// Menu bar clock format preset
+    MenuClockFormat,
     /// Menu bar section placement (0 left, 1 center, 2 right)
     MenuPosLogo,
     MenuPosApp,
@@ -97,6 +99,8 @@ pub enum Key {
     MenuPosIsland,
     /// Optional live Dock clock style
     DockClock,
+    /// Show day/date text on the live Dock clock
+    DockClockShowText,
     /// Optional quick-action tiles in the Dock
     DockNotes,
     DockTasks,
@@ -121,18 +125,28 @@ pub enum Change {
 
 const STYLES: [&str; 2] = ["apps", "classic"];
 const STYLE_NAMES: [&str; 2] = ["Apps window", "Full screen"];
-const SEASONS: [&str; 3] = ["auto", "on", "off"];
-const SEASON_NAMES: [&str; 3] = ["December", "On", "Off"];
+const SEASONS: [&str; 7] = ["auto", "christmas", "newyear", "easter", "cats", "robots", "off"];
+const SEASON_NAMES: [&str; 7] = ["Auto", "Natal", "Ano Novo", "Páscoa", "Gatos", "Robôs", "Off"];
+const ISLAND_MODES: [&str; 3] = ["media", "always", "never"];
+const ISLAND_NAMES: [&str; 3] = ["Com mídia", "Sempre", "Nunca"];
+const CLOCK_FMT_NAMES: [&str; 6] = [
+    "Dia + Data + Hora",
+    "Dia + Hora",
+    "Data + Hora",
+    "Apenas hora",
+    "Hora + segundos",
+    "Completo + segundos",
+];
 const PREVIEWS: [&str; 2] = ["fan", "picker"];
 const PREVIEW_NAMES: [&str; 2] = ["Fan", "Previews"];
 const POS_NAMES: [&str; 3] = ["Left", "Bottom", "Right"];
 /// the choice rows, in the order their option ids are numbered (ID_CHOICE + 10 * row + option)
-const CHOICES: [Key; 13] = [
+const CHOICES: [Key; 14] = [
     Key::LaunchpadStyle, Key::Seasonal, Key::DockTint, Key::DockTintColor, Key::WindowPreview, Key::Appearance,
     Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
-    Key::DockClock,
+    Key::DockClock, Key::DynamicIsland,
 ];
-const DOCK_CLOCK_NAMES: [&str; 5] = ["Off", "Analog", "Minimal", "Flip", "Neon"];
+const DOCK_CLOCK_NAMES: [&str; 6] = ["Off", "Analog", "Minimal", "hh:mm", "Flip", "Neon"];
 const BAR_SIDE_NAMES: [&str; 3] = ["Left", "Center", "Right"];
 const APPEARANCE_NAMES: [&str; 3] = ["Auto", "Light", "Dark"];
 const TINT_NAMES: [&str; 5] = ["None", "Auto", "Dark", "Light", "Colour"];
@@ -254,7 +268,20 @@ pub fn apply(c: &mut Config, k: Key, v: f64) -> bool {
             return changed;
         }
         Key::MenuTaskMgr => Some(&mut c.menu_task_mgr),
-        Key::DynamicIsland => Some(&mut c.dynamic_island),
+        Key::DynamicIsland => {
+            let s = ISLAND_MODES[(v.round() as usize).min(ISLAND_MODES.len() - 1)];
+            let changed = c.dynamic_island_mode != s;
+            c.dynamic_island_mode = s.into();
+            c.dynamic_island = s != "never";
+            return changed;
+        }
+        Key::MenuClockFormat => {
+            let s = config::CLOCK_FORMATS[(v.round() as usize).min(config::CLOCK_FORMATS.len() - 1)];
+            let changed = c.menu_clock_format != s;
+            c.menu_clock_format = s.into();
+            return changed;
+        }
+        Key::DockClockShowText => Some(&mut c.dock_clock_show_text),
         Key::MenuPosLogo => {
             let s = config::BAR_SIDES[(v.round() as usize).min(config::BAR_SIDES.len() - 1)];
             let changed = c.menu_pos_logo != s;
@@ -404,6 +431,10 @@ const ID_SEARCH: u32 = 116;
 const ID_SEARCH_CLEAR: u32 = 117;
 const ID_BACK: u32 = 118;
 const ID_FWD: u32 = 119;
+const ID_EXPORT: u32 = 135;
+const ID_IMPORT: u32 = 136;
+const ID_CLOCK_FMT: u32 = 137;
+const ID_STATUS_ITEM: u32 = 400; // 400..420: drag/reorder status icons in Layout do Menu
 
 /// Exact 1:1 square visible panel: W - 2*MARGIN = 680, TITLE_H + 14 + PANE_H + 28 = 680.
 const W: f32 = 706.0;
@@ -551,15 +582,19 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
         }
         // 1: Extras da Dock
         1 => {
-            v.push(("Ferramentas rápidas", vec![
-                Row::Choice(Key::DockClock, "Relógio na Dock", &DOCK_CLOCK_NAMES),
+            let mut clk = vec![Row::Choice(Key::DockClock, "Relógio na Dock", &DOCK_CLOCK_NAMES)];
+            if c.dock_clock != "off" && c.dock_clock != "analog" {
+                clk.push(Row::Switch(Key::DockClockShowText, "Exibir dia/data no relógio"));
+            }
+            clk.extend([
                 Row::Switch(Key::DockNotes, "Notas rápidas na Dock"),
                 Row::Switch(Key::DockTasks, "Tarefas na Dock"),
                 Row::Switch(Key::DockTaskMgr, "Monitor / Gerenciador de Tarefas"),
                 Row::Switch(Key::DockCalc, "Calculadora na Dock"),
                 Row::Switch(Key::DockTerminal, "Terminal na Dock"),
                 Row::Switch(Key::DockSnip, "Captura de tela na Dock"),
-            ]));
+            ]);
+            v.push(("Ferramentas rápidas", clk));
             v.push(("Indicadores", vec![
                 Row::Switch(Key::Batteries, "Wireless device batteries"),
                 Row::Switch(Key::Badges, "Notification badges"),
@@ -589,7 +624,7 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 bar.push(Row::Switch(Key::MenuBarSolid, "Solid menu bar when a window is maximized"));
                 bar.push(Row::Switch(Key::MenuBarFullscreen, "Menu bar over full-screen apps"));
                 bar.push(Row::Switch(Key::MenuTaskMgr, "Task Manager in desktop menu"));
-                bar.push(Row::Switch(Key::DynamicIsland, "Dynamic Island (audio)"));
+                bar.push(Row::Choice(Key::DynamicIsland, "Ilha Dinâmica (áudio)", &ISLAND_NAMES));
             }
             v.push(("", bar));
             v.push(("", vec![Row::Switch(Key::HideTaskbar, "Hide the Windows taskbar")]));
@@ -603,9 +638,10 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Choice(Key::MenuPosIsland, "Dynamic Island position", &BAR_SIDE_NAMES),
                 Row::Choice(Key::MenuPosStatus, "Status icons position", &BAR_SIDE_NAMES),
                 Row::Choice(Key::MenuPosClock, "Clock position", &BAR_SIDE_NAMES),
+                Row::Dropdown(Key::MenuClockFormat),
             ]));
             v.push(("", vec![
-                Row::Note("Dica: clique com o botão direito na barra superior para entrar no Modo Edição e arrastar ícones individualmente."),
+                Row::Note("Clique em ‹ ou › nos chips abaixo (ou arraste) para reordenar os ícones de status com transição suave."),
             ]));
         }
         // 5: Monitores
@@ -624,9 +660,6 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
         // 6: Área de Trabalho
         6 => {
             v.push(("", vec![Row::Switch(Key::Widgets, "Desktop widgets")]));
-            let mut xmas = vec![Row::Choice(Key::Seasonal, "Christmas theme", &SEASON_NAMES)];
-            if c.seasonal != "off" { xmas.push(Row::Switch(Key::Snow, "Snow in the menu bar")); }
-            v.push(("Sazonal", xmas));
         }
         // 7: Atalhos e Busca
         7 => {
@@ -659,6 +692,12 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Switch(Key::ReduceMotion, "Reduce motion"),
                 Row::Note("Reduce motion snaps the dock instead of animating it. Turn the Genie effect off to minimize with the Windows animation."),
             ]));
+            let mut xmas = vec![
+                Row::Choice(Key::Seasonal, "Tema sazonal (na Dock)", &SEASON_NAMES),
+                Row::Note("O tema sazonal aparece na borda superior da Dock (ex.: neve no Natal, confete no Ano Novo, detalhes na Páscoa, Gatos e Robôs)."),
+            ];
+            if c.seasonal != "off" { xmas.insert(1, Row::Switch(Key::Snow, "Efeito animado no topo da barra")); }
+            v.push(("Sazonal", xmas));
         }
         // 9: Geral
         _ => v.push(("", vec![Row::Dropdown(Key::Language)])),
@@ -701,6 +740,10 @@ pub struct Settings {
     /// vertical scroll offset inside the right pane
     scroll: f32,
     max_scroll: f32,
+    /// transient status reorder highlight (index, timestamp) for smooth transition feedback
+    status_flash: Option<(usize, std::time::Instant)>,
+    /// brief feedback message after export/import config
+    status_msg: Option<String>,
 }
 
 impl Settings {
@@ -716,6 +759,8 @@ impl Settings {
             search_focus: false,
             scroll: 0.0,
             max_scroll: 0.0,
+            status_flash: None,
+            status_msg: None,
         }
     }
 
@@ -854,6 +899,8 @@ impl Settings {
                     let selected = self.value(key) as usize;
                     let (id, caption, name) = if key == Key::InterfaceFont {
                         (ID_FONT, "Interface font", font_name(selected))
+                    } else if key == Key::MenuClockFormat {
+                        (ID_CLOCK_FMT, "Formato do relógio", CLOCK_FMT_NAMES[selected.min(CLOCK_FMT_NAMES.len() - 1)])
                     } else {
                         (ID_LANGUAGE, "Language", t(LANGUAGES[selected].1))
                     };
@@ -861,6 +908,8 @@ impl Settings {
                     ui.text_mid(x + INSET, cy, t(caption), 13.0, 400, fg(0xF5), 0.0);
                     let width = if key == Key::InterfaceFont {
                         w - 2.0 * INSET - ui.text_w(t(caption), 13.0, 400) - 12.0
+                    } else if key == Key::MenuClockFormat {
+                        178.0
                     } else { 132.0 };
                     let left = x + w - INSET - width;
                     let hover = ui.hit(id, left, cy - 13.0, width, 26.0);
@@ -968,7 +1017,8 @@ fn value_of(c: &Config, k: Key) -> f64 {
         Key::Appearance => config::APPEARANCES.iter().position(|l| *l == c.appearance).unwrap_or(0) as f64,
         Key::ControlCenterScale => c.cc_scale,
         Key::MenuTaskMgr => b(c.menu_task_mgr),
-        Key::DynamicIsland => b(c.dynamic_island),
+        Key::DynamicIsland => ISLAND_MODES.iter().position(|l| *l == c.dynamic_island_mode).unwrap_or(0) as f64,
+        Key::MenuClockFormat => config::CLOCK_FORMATS.iter().position(|l| *l == c.menu_clock_format).unwrap_or(0) as f64,
         Key::MenuPosLogo => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_logo).unwrap_or(0) as f64,
         Key::MenuPosApp => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_app).unwrap_or(0) as f64,
         Key::MenuPosMenus => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_menus).unwrap_or(0) as f64,
@@ -976,6 +1026,7 @@ fn value_of(c: &Config, k: Key) -> f64 {
         Key::MenuPosClock => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_clock).unwrap_or(2) as f64,
         Key::MenuPosIsland => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_island).unwrap_or(1) as f64,
         Key::DockClock => config::DOCK_CLOCKS.iter().position(|l| *l == c.dock_clock).unwrap_or(0) as f64,
+        Key::DockClockShowText => b(c.dock_clock_show_text),
         Key::DockNotes => b(c.dock_notes),
         Key::DockTasks => b(c.dock_tasks),
         Key::DockTaskMgr => b(c.dock_taskmgr),
@@ -1021,16 +1072,16 @@ fn note_h(ui: &Ui, s: &str, w: f32) -> f32 {
     lines.len() as f32 * ui.line_h(11.5, 400) + 16.0
 }
 
-const ALL: [Key; 67] = [
+const ALL: [Key; 69] = [
     Key::IconSize, Key::Magnify, Key::AutoHide, Key::Recents, Key::WindowFan, Key::Downloads, Key::Batteries, Key::Tiles, Key::Badges,
     Key::HideTaskbar, Key::MenuBar, Key::MenuBarAllMonitors, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::UseArke, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
     Key::TrayIcons, Key::SecondaryDocks, Key::Genie, Key::GenieMs, Key::MagnifySpeed, Key::HideDelay, Key::HideSpeed, Key::ReduceMotion,
     Key::Language, Key::InterfaceFont, Key::LaunchpadStyle, Key::Seasonal, Key::Snow, Key::LiveGlass, Key::LaunchBounce, Key::BounceUntilOpened,
     Key::DockTint, Key::DockTintColor, Key::DockTintStrength, Key::DockGap, Key::DockPosition, Key::MenuBarSolid,
     Key::FullscreenReveal, Key::WindowPreview, Key::WindowDots, Key::ClickCycles, Key::MenuBarFullscreen,
-    Key::Appearance, Key::ControlCenterScale, Key::MenuTaskMgr, Key::DynamicIsland,
+    Key::Appearance, Key::ControlCenterScale, Key::MenuTaskMgr, Key::DynamicIsland, Key::MenuClockFormat,
     Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
-    Key::DockClock, Key::DockNotes, Key::DockTasks, Key::DockTaskMgr, Key::DockCalc, Key::DockTerminal, Key::DockSnip,
+    Key::DockClock, Key::DockClockShowText, Key::DockNotes, Key::DockTasks, Key::DockTaskMgr, Key::DockCalc, Key::DockTerminal, Key::DockSnip,
 ];
 
 fn id_of(k: Key) -> u32 {
@@ -1327,25 +1378,28 @@ impl Content for Settings {
                 let px0 = x + pw - 16.0 - 216.0;
                 let py0 = y + 104.0;
                 let pbw = 216.0;
-                let pbh = 80.0;
+                let pbh = 68.0;
                 ui.fill(px0, py0, pbw, pbh, 12.0, (0x5A, 0x9E, 0xDF, 0xFF));
-                ui.fill(px0, py0 + 44.0, pbw, pbh - 44.0, 8.0, (0x3D, 0x7A, 0x42, 0xFF));
-                ui.fill(px0 + 110.0, py0 + 16.0, 94.0, 40.0, 18.0, (0xE8, 0xEE, 0xF5, 0xD8));
+                ui.fill(px0, py0 + 40.0, pbw, pbh - 40.0, 10.0, (0x3D, 0x7A, 0x42, 0xFF));
                 let ga = (0x55 as f32 + self.cfg.dock_tint_strength as f32 * 130.0).clamp(60.0, 220.0) as u8;
                 let glass_pill = if dark { (0x1C, 0x1E, 0x24, ga) } else { (255, 255, 255, ga) };
-                ui.fill(px0 + 10.0, py0 + 10.0, 62.0, 26.0, 13.0, glass_pill);
-                ui.glyph(px0 + 26.0, py0 + 23.0, '\u{E72D}', 11.0, fg(0xE0));
-                ui.glyph(px0 + 52.0, py0 + 23.0, '\u{E712}', 11.0, fg(0xE0));
-                ui.fill(px0 + 82.0, py0 + 10.0, 28.0, 26.0, 13.0, glass_pill);
-                ui.glyph(px0 + 96.0, py0 + 23.0, '\u{E8C8}', 10.5, fg(0xE0));
-                ui.fill(px0 + 118.0, py0 + 10.0, 88.0, 26.0, 13.0, glass_pill);
-                ui.glyph(px0 + 132.0, py0 + 23.0, '\u{E721}', 10.0, fg_muted(0xE0));
-                ui.text_mid(px0 + 144.0, py0 + 23.0, "Buscar", 10.5, 400, fg_muted(0xE0), 50.0);
+                let bar_y = py0 + 13.0;
+                ui.fill(px0 + 10.0, bar_y + 1.5, 62.0, 26.0, 13.0, (0, 0, 0, 0x18));
+                ui.fill(px0 + 10.0, bar_y, 62.0, 26.0, 13.0, glass_pill);
+                ui.glyph(px0 + 26.0, bar_y + 13.0, '\u{E72D}', 11.0, fg(0xE0));
+                ui.glyph(px0 + 52.0, bar_y + 13.0, '\u{E712}', 11.0, fg(0xE0));
+                ui.fill(px0 + 80.0, bar_y + 1.5, 28.0, 26.0, 13.0, (0, 0, 0, 0x18));
+                ui.fill(px0 + 80.0, bar_y, 28.0, 26.0, 13.0, glass_pill);
+                ui.glyph(px0 + 94.0, bar_y + 13.0, '\u{E8C8}', 10.5, fg(0xE0));
+                ui.fill(px0 + 116.0, bar_y + 1.5, 90.0, 26.0, 13.0, (0, 0, 0, 0x18));
+                ui.fill(px0 + 116.0, bar_y, 90.0, 26.0, 13.0, glass_pill);
+                ui.glyph(px0 + 130.0, bar_y + 13.0, '\u{E721}', 10.0, fg_muted(0xE0));
+                ui.text_mid(px0 + 142.0, bar_y + 13.0, "Buscar", 10.5, 400, fg_muted(0xE0), 54.0);
 
                 let frac = self.cfg.dock_tint_strength.clamp(0.0, 1.0) as f32;
-                ui.fill(px0 - 18.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x26) } else { (0, 0, 0, 0x16) });
-                ui.fill(px0 + pbw + 6.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x62) } else { (0, 0, 0, 0x42) });
-                slider(ui, id_of(Key::DockTintStrength), px0, py0 + pbh + 14.0, pbw, frac);
+                ui.fill(px0 - 18.0, py0 + pbh + 22.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x26) } else { (0, 0, 0, 0x16) });
+                ui.fill(px0 + pbw + 6.0, py0 + pbh + 22.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x62) } else { (0, 0, 0, 0x42) });
+                slider(ui, id_of(Key::DockTintStrength), px0, py0 + pbh + 18.0, pbw, frac);
 
                 y += ch + 16.0;
             }
@@ -1427,6 +1481,53 @@ impl Content for Settings {
             }
             let bw = (pw - 10.0) / 2.0;
             match self.pane {
+                4 => {
+                    // Interactive status icon reorder list with smooth visual transition flash
+                    ui.text(x + 4.0, y, "ORDEM DOS ÍCONES DE STATUS", 11.0, 600, fg_muted(0xD8), pw - 8.0);
+                    y += 20.0;
+                    let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
+                    let sep_col = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0A) };
+                    let rh = 30.0;
+                    let order = self.cfg.menu_status_order.clone();
+                    let ch = order.len() as f32 * rh;
+                    ui.fill(x, y, pw, ch, 12.0, card_bg);
+                    let flash_idx = self.status_flash.and_then(|(idx, at)| if at.elapsed().as_millis() < 420 { Some(idx) } else { None });
+                    for (idx, key) in order.iter().enumerate() {
+                        let ry = y + idx as f32 * rh;
+                        if flash_idx == Some(idx) {
+                            ui.fill(x + 4.0, ry + 2.0, pw - 8.0, rh - 4.0, 7.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0x2E));
+                        }
+                        let lbl = match key.as_str() {
+                            "chevron" => "Bandeja (^)",
+                            "ai" => "Uso de IA",
+                            "battery" => "Bateria",
+                            "net" => "Wi-Fi / Rede",
+                            "apps" => "Apps",
+                            "search" => "Spotlight (Busca)",
+                            "cc" => "Central de Controle",
+                            "update" => "Atualização",
+                            "clock" => "Relógio",
+                            "notif" => "Notificações",
+                            other => other,
+                        };
+                        ui.text_mid(x + 14.0, ry + rh / 2.0, lbl, 12.5, if flash_idx == Some(idx) { 600 } else { 400 }, fg(0xF0), pw - 110.0);
+                        // Up / Down reorder buttons
+                        let bx_down = x + pw - 34.0;
+                        let bx_up = x + pw - 62.0;
+                        if idx > 0 && ui.hit(ID_STATUS_ITEM + idx as u32, bx_up, ry + 4.0, 24.0, rh - 8.0) {
+                            ui.fill(bx_up, ry + 4.0, 24.0, rh - 8.0, 6.0, if dark { white(0x1E) } else { (0, 0, 0, 0x0E) });
+                        }
+                        ui.text_mid(bx_up + 8.0, ry + rh / 2.0 - 0.5, "‹", 15.0, 600, if idx > 0 { fg(0xE0) } else { fg_muted(0x40) }, 0.0);
+                        if idx + 1 < order.len() && ui.hit(ID_STATUS_ITEM + 10 + idx as u32, bx_down, ry + 4.0, 24.0, rh - 8.0) {
+                            ui.fill(bx_down, ry + 4.0, 24.0, rh - 8.0, 6.0, if dark { white(0x1E) } else { (0, 0, 0, 0x0E) });
+                        }
+                        ui.text_mid(bx_down + 8.0, ry + rh / 2.0 - 0.5, "›", 15.0, 600, if idx + 1 < order.len() { fg(0xE0) } else { fg_muted(0x40) }, 0.0);
+                        if idx + 1 < order.len() {
+                            ui.fill(x + 12.0, ry + rh - 0.5, pw - 24.0, 1.0, 0.0, sep_col);
+                        }
+                    }
+                    y += ch + 14.0;
+                }
                 6 => {
                     button(ui, ID_WIDGETS, x, y, pw, t("Edit Widgets…"), false);
                     y += 40.0;
@@ -1437,9 +1538,15 @@ impl Content for Settings {
                 }
                 9 => {
                     y += ui.text_wrap(x + 4.0, y, t("Changes apply right away and are saved to config.json."), 11.5, 400, fg_muted(0xD8), pw - 8.0) + 10.0;
-                    button(ui, ID_RESTART, x, y, bw, t("Restart MacDock"), due);
+                    button(ui, ID_RESTART, x, y, bw, "Reiniciar Golden Glass", due);
                     button(ui, ID_CONFIG, x + bw + 10.0, y, bw, t("Open config.json"), false);
                     y += 40.0;
+                    button(ui, ID_EXPORT, x, y, bw, "Exportar config…", false);
+                    button(ui, ID_IMPORT, x + bw + 10.0, y, bw, "Importar config…", false);
+                    y += 40.0;
+                    if let Some(msg) = &self.status_msg {
+                        y += ui.text_wrap(x + 4.0, y, msg, 11.5, 500, (ACCENT.0, ACCENT.1, ACCENT.2, 255), pw - 8.0) + 8.0;
+                    }
                     if self.confirm_reset {
                         button_red(ui, ID_RESET_ALL, x, y, bw, t("Click again to reset"));
                     } else {
@@ -1484,6 +1591,30 @@ impl Content for Settings {
             ID_LANGUAGE => (Key::Language, LANGUAGES.iter().map(|&(_, name)| t(name)).collect()),
             ID_DOCK_POS => (Key::DockPosition, POS_NAMES.iter().copied().map(t).collect()),
             ID_FONT => (Key::InterfaceFont, (0..crate::gfx::interface_fonts().len()).map(font_name).collect()),
+            ID_CLOCK_FMT => (Key::MenuClockFormat, CLOCK_FMT_NAMES.to_vec()),
+            ID_EXPORT => {
+                if let Some(path) = pick_config_file(owner, true) {
+                    self.status_msg = Some(match self.cfg.export_to(&path) {
+                        Ok(()) => format!("Backup salvo em {path}"),
+                        Err(e) => format!("Erro ao exportar: {e}"),
+                    });
+                }
+                return Cmd::None;
+            }
+            ID_IMPORT => {
+                if let Some(path) = pick_config_file(owner, false) {
+                    match Config::import_from(&path) {
+                        Some(new_cfg) => {
+                            self.cfg = new_cfg;
+                            self.status_msg = Some("Configuração importada! Clique em Reiniciar Golden Glass para aplicar tudo.".into());
+                        }
+                        None => {
+                            self.status_msg = Some("Arquivo inválido ou ilegível.".into());
+                        }
+                    }
+                }
+                return Cmd::None;
+            }
             _ if id == ID_CHOICE + 10 * CHOICES.iter().position(|&k| k == Key::DockTintColor).unwrap() as u32 + TINT_CUSTOM as u32 => {
                 if let Some(rgb) = pick_colour(owner, config::tint_rgb(&self.cfg.dock_tint_color).unwrap_or((10, 132, 255))) {
                     self.set(Key::DockTintColor, CUSTOM_RGB + ((rgb.0 as u32) << 16 | (rgb.1 as u32) << 8 | rgb.2 as u32) as f64, true);
@@ -1569,6 +1700,15 @@ impl Content for Settings {
                 }
             }
             ID_RESTART => push(Ev::Settings(Change::Restart)),
+            id if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) => {
+                let raw = (id - ID_STATUS_ITEM) as usize;
+                let (idx, target) = if raw < 10 { (raw, raw.saturating_sub(1)) } else { (raw - 10, (raw - 10 + 1).min(self.cfg.menu_status_order.len().saturating_sub(1))) };
+                if idx < self.cfg.menu_status_order.len() && target != idx {
+                    self.cfg.menu_status_order.swap(idx, target);
+                    self.cfg.save();
+                    self.status_flash = Some((target, std::time::Instant::now()));
+                }
+            }
             _ if (ID_PANE..ID_PANE + PANES.len() as u32).contains(&id) => {
                 let next = (id - ID_PANE) as usize;
                 if next != self.pane {
@@ -1598,6 +1738,33 @@ impl Content for Settings {
         }
         Cmd::None
     }
+}
+
+/// Native Windows file dialog to export (save=true) or import (save=false) config.json.
+fn pick_config_file(owner: HWND, save: bool) -> Option<String> {
+    use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let filter: Vec<u16> = "JSON (*.json)\0*.json\0All Files (*.*)\0*.*\0\0".encode_utf16().collect();
+    let mut buf = vec![0u16; 1024];
+    if save {
+        let def: Vec<u16> = "golden-glass-config.json".encode_utf16().collect();
+        buf[..def.len()].copy_from_slice(&def);
+    }
+    let ext: Vec<u16> = "json\0".encode_utf16().collect();
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: windows::core::PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrDefExt: PCWSTR(ext.as_ptr()),
+        Flags: if save { OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST } else { OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST },
+        ..Default::default()
+    };
+    let ok = unsafe { if save { GetSaveFileNameW(&mut ofn) } else { GetOpenFileNameW(&mut ofn) } };
+    ok.as_bool().then(|| {
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    })
 }
 
 /// The Windows colour picker, opened on `start`; the picked colour, or None when cancelled.

@@ -917,6 +917,10 @@ impl Dock {
                 b.clear();
             }
             self.behind = None;
+            self.wall_strip = None;
+            self.glass_layer = None;
+            self.over = None;
+            self.plate_base = None;
             self.backdrop_gen += 1;
             self.drawn.clear();
             self.wake();
@@ -961,6 +965,7 @@ impl Dock {
             || old.downloads_stack != self.cfg.downloads_stack
             || old.dock_batteries != self.cfg.dock_batteries
             || old.dock_clock != self.cfg.dock_clock
+            || old.dock_clock_show_text != self.cfg.dock_clock_show_text
             || old.dock_notes != self.cfg.dock_notes
             || old.dock_tasks != self.cfg.dock_tasks
             || old.dock_taskmgr != self.cfg.dock_taskmgr
@@ -1518,7 +1523,7 @@ impl Dock {
                 c.launch = Some("ms-clock:".into());
                 c
             });
-            clk.icon = crate::dock_extras::clock_icon(px, &self.cfg.dock_clock, dark).map(Rc::new);
+            clk.icon = crate::dock_extras::clock_icon_ex(px, &self.cfg.dock_clock, dark, self.cfg.dock_clock_show_text).map(Rc::new);
             next.push(clk);
         }
         let quick_defs: [(bool, &str, &str, &str); 6] = [
@@ -2014,6 +2019,8 @@ impl Dock {
             ToggleBatteries,
             HideBatteries,
             BtSettings,
+            ClockStyle(&'static str),
+            ClockToggleText,
         }
         let mut entries: Vec<Entry> = Vec::new();
         let mut acts: Vec<Option<Do>> = Vec::new();
@@ -2041,7 +2048,19 @@ impl Dock {
             }
             Some(i) => {
                 let it = &self.items[i];
-                if it.stack {
+                if it.key == "dock_clock" {
+                    add(Entry::item("Abrir Relógio"), Some(Do::Launch));
+                    add(Entry::Sep, None);
+                    add(Entry::item("Exibir dia/data").checked(self.cfg.dock_clock_show_text), Some(Do::ClockToggleText));
+                    add(Entry::Sep, None);
+                    add(Entry::item("Analógico").checked(self.cfg.dock_clock == "analog"), Some(Do::ClockStyle("analog")));
+                    add(Entry::item("Digital (mínimo)").checked(self.cfg.dock_clock == "digital_minimal"), Some(Do::ClockStyle("digital_minimal")));
+                    add(Entry::item("Digital (hh:mm)").checked(self.cfg.dock_clock == "digital_inline"), Some(Do::ClockStyle("digital_inline")));
+                    add(Entry::item("Digital (flip)").checked(self.cfg.dock_clock == "digital_flip"), Some(Do::ClockStyle("digital_flip")));
+                    add(Entry::item("Digital (neon)").checked(self.cfg.dock_clock == "digital_neon"), Some(Do::ClockStyle("digital_neon")));
+                    add(Entry::Sep, None);
+                    add(Entry::item("Remover da Dock"), Some(Do::ClockStyle("off")));
+                } else if it.stack {
                     add(Entry::item("Open Downloads"), Some(Do::Launch));
                     add(Entry::item("Remove from Dock"), Some(Do::HideStack));
                 } else if it.batteries {
@@ -2224,6 +2243,20 @@ impl Dock {
                 self.refresh(false);
             }
             Do::BtSettings => shell::launch("ms-settings:bluetooth"),
+            Do::ClockStyle(style) => {
+                self.cfg.dock_clock = style.into();
+                self.cfg.save();
+                self.refresh();
+                self.drawn.clear();
+                self.wake();
+            }
+            Do::ClockToggleText => {
+                self.cfg.dock_clock_show_text = !self.cfg.dock_clock_show_text;
+                self.cfg.save();
+                self.refresh();
+                self.drawn.clear();
+                self.wake();
+            }
             Do::ForgetRecent => {
                 let key = self.items[i].key.clone();
                 self.cfg.recent.retain(|r| r["Key"] != key.as_str());

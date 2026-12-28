@@ -551,6 +551,9 @@ pub trait Content {
     fn click(&mut self, _id: u32, _fx: f32) -> Cmd {
         Cmd::None
     }
+    fn right_click_at(&mut self, id: u32, _owner: HWND, _anchor: (i32, i32)) -> Cmd {
+        self.right_click(id)
+    }
     fn right_click(&mut self, _id: u32) -> Cmd {
         Cmd::None
     }
@@ -558,6 +561,10 @@ pub trait Content {
     fn press(&mut self, _id: u32, _fx: f32) {}
     fn drag(&mut self, _id: u32, _fx: f32) {}
     fn release(&mut self, _id: u32, _fx: f32) {}
+    /// Optional command when a press is released outside its starting spot (e.g. drag-to-Dock pin).
+    fn drop_at(&mut self, _id: u32, _x: f32, _y: f32, _sh: f32) -> Cmd {
+        Cmd::None
+    }
     /// Mouse over a spot changed (the tray forwards it to the app).
     fn hover(&mut self, _id: Option<u32>) {}
     fn wheel(&mut self, _delta: i32) {}
@@ -906,12 +913,19 @@ impl Flyout {
                         let anchor = (self.pos.0 + ((ox + s.x) * scale).round() as i32,
                                       self.pos.1 + ((oy + s.y + s.h) * scale).round() as i32);
                         cmd = self.content.click_at(id, Self::frac(&s, p), self.hwnd, anchor);
+                    } else {
+                        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) } as f32 / self.dpi;
+                        cmd = self.content.drop_at(id, p.0, p.1, sh);
                     }
                 }
             }
             FlyEv::RightUp(x, y) => {
-                if let Some(s) = self.spot_at(self.to_content(x, y)) {
-                    cmd = self.content.right_click(s.id);
+                let p = self.to_content(x, y);
+                if let Some(s) = self.spot_at(p) {
+                    let (scale, ox, oy) = self.view;
+                    let anchor = (self.pos.0 + ((ox + p.0) * scale).round() as i32,
+                                  self.pos.1 + ((oy + p.1) * scale).round() as i32);
+                    cmd = self.content.right_click_at(s.id, self.hwnd, anchor);
                 }
             }
             FlyEv::Wheel(d) if self.overflow > 0.0 && !self.stage && self.content.glass().is_none() => {

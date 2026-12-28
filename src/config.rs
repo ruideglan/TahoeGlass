@@ -126,8 +126,12 @@ pub struct Config {
     pub cc_scale: f64,
     /// Show "Task Manager" shortcut in the Finder/desktop menu bar.
     pub menu_task_mgr: bool,
-    /// Show the audio Dynamic Island pill in the menu bar when media is active.
+    /// Show the audio Dynamic Island pill in the menu bar when media is active (legacy bool, kept in sync).
     pub dynamic_island: bool,
+    /// Audio Dynamic Island visibility mode: "media" (only with media), "always", or "never".
+    pub dynamic_island_mode: String,
+    /// Menu bar clock format: "weekday_date_time", "weekday_time", "date_time", "time_only", "time_seconds", "full_seconds".
+    pub menu_clock_format: String,
     /// Menu bar zone placements ("left", "center", or "right").
     pub menu_pos_logo: String,
     pub menu_pos_app: String,
@@ -137,8 +141,10 @@ pub struct Config {
     pub menu_pos_island: String,
     /// Order of status and clock items in the menu bar.
     pub menu_status_order: Vec<String>,
-    /// Optional live clock tile in the Dock: "off", "analog", "digital_minimal", "digital_flip", "digital_neon".
+    /// Optional live clock tile in the Dock: "off", "analog", "digital_minimal", "digital_inline", "digital_flip", "digital_neon".
     pub dock_clock: String,
+    /// Show day/date text on the live Dock clock tile.
+    pub dock_clock_show_text: bool,
     /// Optional quick-action tiles in the Dock.
     pub dock_notes: bool,
     pub dock_tasks: bool,
@@ -169,7 +175,20 @@ pub const DEFAULT_STATUS_ORDER: [&str; 10] = [
     "chevron", "ai", "battery", "net", "apps", "search", "cc", "update", "clock", "notif",
 ];
 /// Live Dock clock styles, in the order Settings shows them.
-pub const DOCK_CLOCKS: [&str; 5] = ["off", "analog", "digital_minimal", "digital_flip", "digital_neon"];
+pub const DOCK_CLOCKS: [&str; 6] = ["off", "analog", "digital_minimal", "digital_inline", "digital_flip", "digital_neon"];
+/// Dynamic Island visibility modes.
+pub const ISLAND_MODES: [&str; 3] = ["media", "always", "never"];
+/// Menu bar clock format presets.
+pub const CLOCK_FORMATS: [&str; 6] = [
+    "weekday_date_time",
+    "weekday_time",
+    "date_time",
+    "time_only",
+    "time_seconds",
+    "full_seconds",
+];
+/// Seasonal Dock themes.
+pub const SEASON_THEMES: [&str; 7] = ["auto", "christmas", "newyear", "easter", "cats", "robots", "off"];
 
 /// `DockPosition` values, in the order Settings shows them.
 pub const POSITIONS: [&str; 3] = ["left", "bottom", "right"];
@@ -245,10 +264,10 @@ impl Config {
     }
 
     /// Genie length in seconds for a minimize (false) or a restore (true).
-    /// The Christmas theme is on now: always, never, or (auto) through December.
+    /// The seasonal theme is active now: always for explicit themes, never for "off", or (auto) through December.
     pub fn festive(&self) -> bool {
         match self.seasonal.as_str() {
-            "on" => true,
+            "on" | "christmas" | "newyear" | "easter" | "cats" | "robots" => true,
             "off" => false,
             _ => unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wMonth == 12,
         }
@@ -428,6 +447,8 @@ impl Default for Config {
             cc_scale: 1.0,
             menu_task_mgr: true,
             dynamic_island: true,
+            dynamic_island_mode: "media".into(),
+            menu_clock_format: "weekday_date_time".into(),
             menu_pos_logo: "left".into(),
             menu_pos_app: "left".into(),
             menu_pos_menus: "left".into(),
@@ -436,6 +457,7 @@ impl Default for Config {
             menu_pos_island: "center".into(),
             menu_status_order: DEFAULT_STATUS_ORDER.iter().map(|s| (*s).to_string()).collect(),
             dock_clock: "off".into(),
+            dock_clock_show_text: true,
             dock_notes: false,
             dock_tasks: false,
             dock_taskmgr: false,
@@ -522,14 +544,28 @@ impl Config {
         b("MenuBarFullscreen", &mut c.menu_bar_fullscreen);
         b("MenuTaskManager", &mut c.menu_task_mgr);
         b("DynamicIsland", &mut c.dynamic_island);
+        c.dynamic_island_mode = if c.dynamic_island { "media".into() } else { "never".into() };
+        if let Some(s) = v.remove("DynamicIslandMode").and_then(|x| x.as_str().map(String::from)) {
+            if ISLAND_MODES.contains(&s.as_str()) {
+                c.dynamic_island = s != "never";
+                c.dynamic_island_mode = s;
+            }
+        }
+        if let Some(s) = v.remove("MenuClockFormat").and_then(|x| x.as_str().map(String::from)) {
+            if CLOCK_FORMATS.contains(&s.as_str()) {
+                c.menu_clock_format = s;
+            }
+        }
+        b("DockClockShowText", &mut c.dock_clock_show_text);
         if let Some(s) = v.remove("DockClock").and_then(|x| x.as_str().map(String::from)) {
             if DOCK_CLOCKS.contains(&s.as_str()) {
                 c.dock_clock = s;
             }
         }
         if let Some(s) = v.remove("Seasonal").and_then(|x| x.as_str().map(String::from)) {
-            if ["auto", "on", "off"].contains(&s.as_str()) {
-                c.seasonal = s;
+            let mapped = if s == "on" { "christmas" } else { s.as_str() };
+            if SEASON_THEMES.contains(&mapped) {
+                c.seasonal = mapped.into();
             }
         }
         let mut f = |k: &str, d: &mut f64, lo: f64, hi: f64| {
@@ -713,7 +749,9 @@ impl Config {
         m.insert("Appearance".into(), json!(self.appearance));
         m.insert("ControlCenterScale".into(), json!(self.cc_scale));
         m.insert("MenuTaskManager".into(), json!(self.menu_task_mgr));
-        m.insert("DynamicIsland".into(), json!(self.dynamic_island));
+        m.insert("DynamicIsland".into(), json!(self.dynamic_island_mode != "never"));
+        m.insert("DynamicIslandMode".into(), json!(self.dynamic_island_mode));
+        m.insert("MenuClockFormat".into(), json!(self.menu_clock_format));
         m.insert("MenuPosLogo".into(), json!(self.menu_pos_logo));
         m.insert("MenuPosApp".into(), json!(self.menu_pos_app));
         m.insert("MenuPosMenus".into(), json!(self.menu_pos_menus));
@@ -722,6 +760,7 @@ impl Config {
         m.insert("MenuPosIsland".into(), json!(self.menu_pos_island));
         m.insert("MenuStatusOrder".into(), json!(self.menu_status_order));
         m.insert("DockClock".into(), json!(self.dock_clock));
+        m.insert("DockClockShowText".into(), json!(self.dock_clock_show_text));
         m.insert("DockNotes".into(), json!(self.dock_notes));
         m.insert("DockTasks".into(), json!(self.dock_tasks));
         m.insert("DockTaskMgr".into(), json!(self.dock_taskmgr));
@@ -749,6 +788,20 @@ impl Config {
         if let Ok(s) = serde_json::to_string_pretty(&val) {
             write_atomic(&s);
         }
+    }
+
+    pub fn export_to(&self, dest: &str) -> std::io::Result<()> {
+        let val = self.to_value();
+        let s = serde_json::to_string_pretty(&val).map_err(std::io::Error::other)?;
+        std::fs::write(dest, s)
+    }
+
+    pub fn import_from(src: &str) -> Option<Config> {
+        let text = std::fs::read_to_string(src).ok()?;
+        let val: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        let cfg = Self::from_value(Some(val))?;
+        cfg.save();
+        Some(cfg)
     }
 
 }
