@@ -500,6 +500,9 @@ impl App {
             }
         }
         self.dock.settings_changed(&old, done);
+        if let Some(b) = self.bar.as_mut() {
+            b.sync_cfg(&self.dock.cfg);
+        }
         if old.secondary_docks != self.dock.cfg.secondary_docks || old.dock_position != self.dock.cfg.dock_position {
             self.reconcile_displays();
         }

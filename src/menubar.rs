@@ -540,6 +540,8 @@ pub struct MenuBar {
     island: Option<IslandMedia>,
     edit_mode: bool,
     drag_item: Option<Item>,
+    drag_start_x: i32,
+    cfg: crate::config::Config,
     tracking: bool,
     dirty: bool,
     pub auto_hide_dock: bool,
@@ -565,6 +567,8 @@ impl MenuBar {
             island: island_now(),
             edit_mode: false,
             drag_item: None,
+            drag_start_x: 0,
+            cfg: crate::config::Config::load(),
             tracking: false, dirty: true, auto_hide_dock: false,
             solid_opt: false, covered: false, solid_mix: 0.0, solid_dark: false, reduce_motion: false,
         }
@@ -578,6 +582,11 @@ impl MenuBar {
         }
         self.place();
         self.on_foreground(unsafe { GetForegroundWindow() });
+    }
+
+    pub fn sync_cfg(&mut self, cfg: &crate::config::Config) {
+        self.cfg = cfg.clone();
+        self.dirty = true;
         self.render();
     }
 
@@ -788,6 +797,7 @@ impl MenuBar {
                 if self.edit_mode {
                     if let Some(i) = self.slot_at(x) {
                         self.drag_item = Some(self.slots[i].item);
+                        self.drag_start_x = x;
                         self.dirty = true;
                         self.render();
                     }
@@ -817,18 +827,24 @@ impl MenuBar {
             BarEv::Up(x) => {
                 if self.edit_mode {
                     if let Some(it) = self.drag_item.take() {
+                        if (x - self.drag_start_x).abs() < 12 {
+                            // Short click exits Edit Mode immediately so menus never feel stuck/frozen
+                            self.edit_mode = false;
+                            self.dirty = true;
+                            self.render();
+                            return None;
+                        }
                         let frac = (x as f64 / self.dpi) / self.screen_w.max(1.0);
                         let zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
-                        let mut cfg = crate::config::Config::load();
                         match it {
-                            Item::Logo => cfg.menu_pos_logo = zone.into(),
-                            Item::App => cfg.menu_pos_app = zone.into(),
-                            Item::Menu(_) => cfg.menu_pos_menus = zone.into(),
-                            Item::Island => cfg.menu_pos_island = zone.into(),
-                            Item::Clock | Item::Notif => cfg.menu_pos_clock = zone.into(),
-                            _ => cfg.menu_pos_status = zone.into(),
+                            Item::Logo => self.cfg.menu_pos_logo = zone.into(),
+                            Item::App => self.cfg.menu_pos_app = zone.into(),
+                            Item::Menu(_) => self.cfg.menu_pos_menus = zone.into(),
+                            Item::Island => self.cfg.menu_pos_island = zone.into(),
+                            Item::Clock | Item::Notif => self.cfg.menu_pos_clock = zone.into(),
+                            _ => self.cfg.menu_pos_status = zone.into(),
                         }
-                        cfg.save();
+                        self.cfg.save();
                         self.dirty = true;
                         self.render();
                         return None;
@@ -1107,7 +1123,7 @@ impl MenuBar {
                 let is_shell_app = ["Finder", "Explorer", "Explorador de Arquivos", "Arke", "Área de Trabalho", "Desktop"]
                     .iter()
                     .any(|n| app.eq_ignore_ascii_case(n));
-                if is_shell_app && crate::config::Config::load().menu_task_mgr {
+                if is_shell_app && self.cfg.menu_task_mgr {
                     rows.push((Entry::Sep, Do::None));
                     rows.push((Entry::item("Gerenciador de Tarefas").icon('\u{E9D9}').gesture("Ctrl+Shift+Esc"), Do::Launch("taskmgr.exe")));
                 }
@@ -1404,7 +1420,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
     }
 
     fn layout(&mut self) {
-        let cfg = crate::config::Config::load();
+        let cfg = &self.cfg;
         let mut left_items = Vec::new();
         let mut center_items = Vec::new();
         let mut right_items = Vec::new();

@@ -1260,7 +1260,7 @@ impl Flyout {
             if let Some(path) = gfx::rrect(gx, gy, gw, gh, gr) {
                 let mut paint = Paint::default();
                 paint.anti_alias = true;
-                paint.set_color(if dark { rgba((0x1B, 0x1C, 0x21, 0xEE)) } else { rgba((0xF6, 0xF6, 0xF8, 0xF4)) });
+                paint.set_color(if dark { rgba((0x1C, 0x1D, 0x22, 0xF2)) } else { rgba((0xFF, 0xFF, 0xFF, 0xFD)) });
                 pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
                 if let Some((side_w, side_bg)) = self.content.left_sidebar() {
                     if let Some(mut mask) = tiny_skia::Mask::new(pw, total_h) {

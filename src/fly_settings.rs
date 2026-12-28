@@ -413,18 +413,17 @@ const TITLE_H: f32 = 22.0;
 
 /// The sidebar's pages: title, icon (Segoe Fluent glyph) and its tile colour.
 const PANES: [(&str, char, (u8, u8, u8)); 6] = [
-    ("Dock", '\u{E75B}', (10, 132, 255)),
-    ("Appearance", '\u{E790}', (191, 90, 242)),
-    ("Menu Bar", '\u{E700}', (90, 96, 110)),
-    ("Desktop", '\u{E7F4}', (48, 176, 199)),
+    ("Dock", '\u{E75B}', (28, 28, 32)),
+    ("Appearance", '\u{E790}', (16, 16, 20)),
+    ("Menu Bar", '\u{E700}', (132, 134, 142)),
+    ("Desktop", '\u{E7F4}', (10, 132, 255)),
     ("Animation", '\u{E945}', (255, 149, 0)),
     ("General", '\u{E713}', (142, 142, 147)),
 ];
 const ID_PANE: u32 = 120; // 120 + page
-const SIDE_W: f32 = 168.0;
-/// every page gets the same height, so the window doesn't jump when switching: the tallest, the Dock page with
-/// "Windows on hover" showing, fits
-const PANE_H: f32 = 648.0;
+const SIDE_W: f32 = 172.0;
+/// Tall enough so Dock extras don't clip at the bottom.
+const PANE_H: f32 = 720.0;
 
 /// A page's groups: (title, rows); rows that do nothing in the current setup are left out.
 fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
@@ -450,6 +449,7 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Switch(Key::Downloads, "Show Downloads stack"),
                 Row::Switch(Key::Batteries, "Wireless device batteries"),
                 Row::Switch(Key::Badges, "Notification badges"),
+                Row::Switch(Key::SecondaryDocks, "Mostrar Dock em todos os monitores"),
             ]);
             v.push(("", dock));
             v.push(("Extras na Dock", vec![
@@ -641,9 +641,9 @@ impl Settings {
         let dark = self.cfg.is_dark(crate::sysctl::dark());
         let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (24u8, 26u8, 32u8, a) };
         let fg_muted = |a: u8| if dark { (175u8, 180u8, 192u8, a) } else { (98u8, 102u8, 114u8, a) };
-        let card_bg = if dark { (0x29, 0x2A, 0x30, 0xEE) } else { (255, 255, 255, 0xFF) };
-        let card_border = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
-        let sep_col = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x10) };
+        let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
+        let card_border = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0B) };
+        let sep_col = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0C) };
         let ctrl_bg = if dark { (255, 255, 255, 0x18) } else { (0, 0, 0, 0x0B) };
         let ctrl_hov = if dark { (255, 255, 255, 0x28) } else { (0, 0, 0, 0x14) };
         let seg_active = if dark { (255, 255, 255, 0x46) } else { (255, 255, 255, 0xFF) };
@@ -969,7 +969,7 @@ impl Content for Settings {
 
     fn left_sidebar(&self) -> Option<(f32, (u8, u8, u8, u8))> {
         let dark = self.cfg.is_dark(crate::sysctl::dark());
-        let side_bg = if dark { (0x22, 0x23, 0x28, 0xEE) } else { (0xEE, 0xEF, 0xF2, 0xF4) };
+        let side_bg = if dark { (0x21, 0x22, 0x27, 0xF2) } else { (0xEF, 0xEF, 0xED, 0xF7) };
         Some((SIDE_W + 32.0, side_bg))
     }
 
@@ -1022,14 +1022,16 @@ impl Content for Settings {
         let vw = ui.text_w(&ver, 11.0, 500);
         ui.text_mid(cw - vw, TITLE_H / 2.0, &ver, 11.0, 500, fg_muted(0xD0), 0.0);
 
-        // Functional live Search pill inside sidebar
+        // Functional live Search pill inside sidebar (pure white pill like macOS reference)
         let sby = TITLE_H + 8.0;
-        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 26.0);
+        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 27.0);
         if self.search_focus {
-            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 29.0, 14.5, (ACCENT.0, ACCENT.1, ACCENT.2, 0xB8));
+            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 30.0, 15.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xC0));
+        } else {
+            ui.fill(-0.8, sby - 0.8, SIDE_W + 1.6, 28.6, 14.3, if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x14) });
         }
-        ui.fill(0.0, sby, SIDE_W, 26.0, 13.0, if self.search_focus { if dark { (0x1D, 0x1E, 0x24, 0xFF) } else { (255, 255, 255, 0xFF) } } else { pill_bg });
-        ui.glyph(12.0, sby + 13.0, '\u{E721}', 11.0, fg_muted(0xD0));
+        ui.fill(0.0, sby, SIDE_W, 27.0, 13.5, if dark { (0x2B, 0x2C, 0x33, 0xFF) } else { (255, 255, 255, 0xFF) });
+        ui.glyph(12.0, sby + 13.5, '\u{E721}', 11.0, fg_muted(0xD0));
         let query_show = if self.search.is_empty() {
             if self.search_focus { "|" } else { "Buscar" }
         } else {
@@ -1052,24 +1054,17 @@ impl Content for Settings {
         let top = TITLE_H + 14.0;
         let bottom = top + PANE_H;
         let mut sy = py + 44.0;
-        for (i, &(name, icon, (_r, _g, _b))) in PANES.iter().enumerate() {
+        for (i, &(name, icon, (r, g, b))) in PANES.iter().enumerate() {
             let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 30.0);
             if i == self.pane {
                 ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
             } else if hov {
                 ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, pill_bg);
             }
-            // Exact macOS Golden Gate sidebar icons: subtle neutral grey circles in rest state, crisp white when active
-            let badge_bg = if i == self.pane {
-                (255, 255, 255, 0x38)
-            } else if dark {
-                (255, 255, 255, 0x22)
-            } else {
-                (0x8E, 0x8E, 0x93, 0xFF)
-            };
-            ui.circle(16.0, sy + 15.0, 10.0, badge_bg);
-            ui.glyph(16.0, sy + 15.0, icon, 10.5, white(0xFF));
-            ui.text_mid(34.0, sy + 15.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 40.0);
+            // Exact macOS reference sidebar icons: colored rounded-square tiles
+            ui.fill(7.0, sy + 5.0, 20.0, 20.0, 5.5, (r, g, b, 255));
+            ui.glyph(17.0, sy + 15.0, icon, 11.0, white(0xFF));
+            ui.text_mid(35.0, sy + 15.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 41.0);
             sy += 33.0;
         }
         let due = self.restart_due();
@@ -1093,8 +1088,8 @@ impl Content for Settings {
 
         // Exact macOS Golden Gate Appearance hero card (Appearance thumbnails + Liquid Glass preview + real Tint Strength slider)
         if self.pane == 1 {
-            let card_bg = if dark { (0x26, 0x27, 0x2D, 0xF2) } else { (255, 255, 255, 0xFF) };
-            let card_border = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x10) };
+            let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
+            let card_border = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0B) };
             let inner_div = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x0C) };
             let ch = 228.0;
             ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 13.0, card_border);
