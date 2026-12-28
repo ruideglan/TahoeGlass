@@ -16,7 +16,7 @@ const W_DIP: f32 = 344.0;
 const H_DIP: f32 = 420.0;
 
 const ID_CLOSE: u32 = 1;
-const ID_OPEN_WIN: u32 = 2;
+const ID_CLEAR: u32 = 2;
 
 #[derive(Clone)]
 struct NotifCard {
@@ -68,9 +68,17 @@ fn format_filetime_local(ft_100ns: i64) -> String {
     String::new()
 }
 
+fn notif_cleared_at() -> i64 {
+    crate::config::read_disk()
+        .and_then(|v| v.get("NotifClearedAt").and_then(|x| x.as_i64()))
+        .unwrap_or(0)
+}
+
 fn load_real_notifications() -> Vec<NotifCard> {
+    let cleared_at = notif_cleared_at();
     crate::badges::toast_details(12)
         .into_iter()
+        .filter(|(_, _, _, ft)| *ft > cleared_at)
         .map(|(app, title, body, ft)| NotifCard {
             app,
             title,
@@ -223,14 +231,24 @@ fn render() {
             draw_text(&mut pm, &sub_cnt, 10.5, 600, (255, 255, 255), 136.0, 20.0);
         }
 
-        // Open Windows Action Center button
-        let open_hov = st.hover == Some(ID_OPEN_WIN);
-        fill_rr(&mut pm, W_DIP - 134.0, 16.0, 116.0, 22.0, 11.0, if open_hov { (0x0A, 0x84, 0xFF, 0xE8) } else if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x10) });
-        draw_text(&mut pm, "Central Windows", 10.5, 500, if open_hov { (255, 255, 255) } else { fg }, W_DIP - 120.0, 20.0);
-        spots.push((ID_OPEN_WIN, W_DIP - 134.0, 16.0, 116.0, 22.0));
+        // Clear button
+        if !st.items.is_empty() {
+            let clr_hov = st.hover == Some(ID_CLEAR);
+            fill_rr(
+                &mut pm,
+                W_DIP - 84.0,
+                16.0,
+                68.0,
+                22.0,
+                11.0,
+                if clr_hov { (0x0A, 0x84, 0xFF, 0xE8) } else if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x10) },
+            );
+            draw_text(&mut pm, "Limpar", 10.5, 500, if clr_hov { (255, 255, 255) } else { fg }, W_DIP - 67.0, 20.0);
+            spots.push((ID_CLEAR, W_DIP - 84.0, 16.0, 68.0, 22.0));
+        }
 
         if st.items.is_empty() {
-            draw_text(&mut pm, "Nenhuma notificação na Central do Windows.", 12.5, 400, muted, 32.0, 186.0);
+            draw_text(&mut pm, "Nenhuma notificação.", 12.5, 400, muted, 102.0, 186.0);
         } else {
             let mut cy = 54.0;
             for item in &st.items {
@@ -296,9 +314,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 let dy = y / st.dpi as f32 - MARGIN;
                 st.spots.iter().find(|&&(_, sx, sy, sw, sh)| sw > 0.0 && dx >= sx && dx <= sx + sw && dy >= sy && dy <= sy + sh).map(|t| t.0)
             });
-            if hit == Some(ID_OPEN_WIN) {
-                close_window();
-                crate::shell::launch("ms-actioncenter:");
+            if hit == Some(ID_CLEAR) {
+                crate::config::save_key("NotifClearedAt", serde_json::json!(crate::badges::now_filetime()));
+                STATE.with(|s| {
+                    if let Some(st) = s.borrow_mut().as_mut() {
+                        st.items.clear();
+                        st.hover = None;
+                    }
+                });
+                render();
             }
             LRESULT(0)
         }

@@ -133,6 +133,8 @@ pub struct Config {
     pub menu_pos_status: String,
     pub menu_pos_clock: String,
     pub menu_pos_island: String,
+    /// Order of status and clock items in the menu bar.
+    pub menu_status_order: Vec<String>,
     /// Optional live clock tile in the Dock: "off", "analog", "digital_minimal", "digital_flip", "digital_neon".
     pub dock_clock: String,
     /// Optional quick-action tiles in the Dock.
@@ -160,6 +162,10 @@ pub const CC_SCALE: (f64, f64) = (0.85, 1.25);
 pub const APPEARANCES: [&str; 3] = ["auto", "light", "dark"];
 /// Menu bar section placement values, in the order Settings shows them.
 pub const BAR_SIDES: [&str; 3] = ["left", "center", "right"];
+/// Default order of status and clock items in the menu bar.
+pub const DEFAULT_STATUS_ORDER: [&str; 10] = [
+    "chevron", "ai", "battery", "net", "apps", "search", "cc", "update", "clock", "notif",
+];
 /// Live Dock clock styles, in the order Settings shows them.
 pub const DOCK_CLOCKS: [&str; 5] = ["off", "analog", "digital_minimal", "digital_flip", "digital_neon"];
 
@@ -425,6 +431,7 @@ impl Default for Config {
             menu_pos_status: "right".into(),
             menu_pos_clock: "right".into(),
             menu_pos_island: "center".into(),
+            menu_status_order: DEFAULT_STATUS_ORDER.iter().map(|s| (*s).to_string()).collect(),
             dock_clock: "off".into(),
             dock_notes: false,
             dock_tasks: false,
@@ -550,6 +557,22 @@ impl Config {
         bar_pos("MenuPosStatus", &mut c.menu_pos_status);
         bar_pos("MenuPosClock", &mut c.menu_pos_clock);
         bar_pos("MenuPosIsland", &mut c.menu_pos_island);
+        if let Some(Value::Array(arr)) = v.remove("MenuStatusOrder") {
+            let mut order: Vec<String> = Vec::new();
+            for x in arr {
+                if let Some(s) = x.as_str() {
+                    if DEFAULT_STATUS_ORDER.contains(&s) && !order.iter().any(|k| k == s) {
+                        order.push(s.to_string());
+                    }
+                }
+            }
+            for &def in &DEFAULT_STATUS_ORDER {
+                if !order.iter().any(|k| k == def) {
+                    order.push(def.to_string());
+                }
+            }
+            c.menu_status_order = order;
+        }
         if let Some(Value::String(face)) = v.remove("InterfaceFont") {
             c.interface_font = face;
         }
@@ -692,6 +715,7 @@ impl Config {
         m.insert("MenuPosStatus".into(), json!(self.menu_pos_status));
         m.insert("MenuPosClock".into(), json!(self.menu_pos_clock));
         m.insert("MenuPosIsland".into(), json!(self.menu_pos_island));
+        m.insert("MenuStatusOrder".into(), json!(self.menu_status_order));
         m.insert("DockClock".into(), json!(self.dock_clock));
         m.insert("DockNotes".into(), json!(self.dock_notes));
         m.insert("DockTasks".into(), json!(self.dock_tasks));

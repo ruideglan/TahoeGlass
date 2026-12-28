@@ -125,6 +125,38 @@ enum Item {
     Island,
 }
 
+fn status_key(it: Item) -> Option<&'static str> {
+    match it {
+        Item::Chevron => Some("chevron"),
+        Item::Ai => Some("ai"),
+        Item::Battery => Some("battery"),
+        Item::Net => Some("net"),
+        Item::Apps => Some("apps"),
+        Item::Search => Some("search"),
+        Item::Cc => Some("cc"),
+        Item::Update => Some("update"),
+        Item::Clock => Some("clock"),
+        Item::Notif => Some("notif"),
+        _ => None,
+    }
+}
+
+fn status_item(key: &str) -> Option<Item> {
+    match key {
+        "chevron" => Some(Item::Chevron),
+        "ai" => Some(Item::Ai),
+        "battery" => Some(Item::Battery),
+        "net" => Some(Item::Net),
+        "apps" => Some(Item::Apps),
+        "search" => Some(Item::Search),
+        "cc" => Some(Item::Cc),
+        "update" => Some(Item::Update),
+        "clock" => Some(Item::Clock),
+        "notif" => Some(Item::Notif),
+        _ => None,
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct IslandMedia {
     title: String,
@@ -834,6 +866,54 @@ impl MenuBar {
                             self.render();
                             return None;
                         }
+                        if let Some(src_key) = status_key(it) {
+                            let xd = x as f64 / self.dpi;
+                            // Find the nearest status/clock slot to reorder relative to it
+                            let target = self
+                                .slots
+                                .iter()
+                                .filter(|s| status_key(s.item).is_some() && s.item != it)
+                                .min_by(|a, b| {
+                                    let da = ((a.x + a.w / 2.0) - xd).abs();
+                                    let db = ((b.x + b.w / 2.0) - xd).abs();
+                                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                                });
+                            if let Some(t) = target {
+                                if let Some(dst_key) = status_key(t.item) {
+                                    let target_zone = match t.item {
+                                        Item::Clock | Item::Notif => self.cfg.menu_pos_clock.clone(),
+                                        _ => self.cfg.menu_pos_status.clone(),
+                                    };
+                                    let frac = xd / self.screen_w.max(1.0);
+                                    let drop_zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
+                                    if drop_zone == target_zone || (t.x - 24.0..=t.x + t.w + 24.0).contains(&xd) {
+                                        let mut order = self.cfg.menu_status_order.clone();
+                                        for &def in &crate::config::DEFAULT_STATUS_ORDER {
+                                            if !order.iter().any(|k| k == def) {
+                                                order.push(def.to_string());
+                                            }
+                                        }
+                                        order.retain(|k| k != src_key);
+                                        if let Some(pos) = order.iter().position(|k| k == dst_key) {
+                                            let after = xd > t.x + t.w / 2.0;
+                                            let idx = if after { pos + 1 } else { pos };
+                                            order.insert(idx, src_key.to_string());
+                                        } else {
+                                            order.push(src_key.to_string());
+                                        }
+                                        self.cfg.menu_status_order = order;
+                                        match it {
+                                            Item::Clock | Item::Notif => self.cfg.menu_pos_clock = target_zone,
+                                            _ => self.cfg.menu_pos_status = target_zone,
+                                        }
+                                        self.cfg.save();
+                                        self.dirty = true;
+                                        self.render();
+                                        return None;
+                                    }
+                                }
+                            }
+                        }
                         let frac = (x as f64 / self.dpi) / self.screen_w.max(1.0);
                         let zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
                         match it {
@@ -1105,7 +1185,18 @@ impl MenuBar {
             }
             self.render();
             return match result {
-                menu::MenuResult::Chosen(row) => self.run(acts.into_iter().nth(row)?),
+                menu::MenuResult::Chosen(row) => {
+                    let act = acts.into_iter().nth(row)?;
+                    if matches!(act, Do::GoldenGlassMenu) {
+                        let (gg_entries, gg_acts) = self.golden_glass_menu();
+                        let gg_res = menu::bar_popup(self.hwnd, &gg_entries, self.px(self.slots[i].x), self.px(H) + 1, self.dpi);
+                        return match gg_res {
+                            menu::MenuResult::Chosen(r) => self.run(gg_acts.into_iter().nth(r)?),
+                            _ => None,
+                        };
+                    }
+                    self.run(act)
+                }
                 _ => None,
             };
         }
@@ -1182,10 +1273,7 @@ impl MenuBar {
     fn system_menu(&self) -> (Vec<Entry>, Vec<Do>) {
         split(vec![
             (Entry::item("About This PC").icon('\u{E946}'), Do::Launch("ms-settings:about")),
-            match crate::update::available() {
-                Some((v, _)) => (Entry::item(crate::i18n::fill("Update Available: MacDock {}…", &v.to_string())).icon('\u{E895}'), Do::OpenUpdate),
-                None => (Entry::item("Check for MacDock Updates…").icon('\u{E895}'), Do::CheckUpdate),
-            },
+            (Entry::item("Golden Glass ▸").icon('\u{E713}'), Do::GoldenGlassMenu),
             (Entry::Sep, Do::None),
             (Entry::item("System Settings…").icon('\u{E713}'), Do::Launch("ms-settings:")),
             (Entry::item("Microsoft Store…").icon('\u{E719}'), Do::Launch("ms-windows-store:")),
@@ -1198,14 +1286,26 @@ impl MenuBar {
             (Entry::Sep, Do::None),
             (Entry::item("Lock Screen").icon('\u{E72E}').gesture("Win+L"), Do::Lock),
             (Entry::Sep, Do::None),
+            (Entry::item("Sair do Golden Glass").icon('\u{E8BB}'), Do::Quit),
+        ])
+    }
+
+    fn golden_glass_menu(&self) -> (Vec<Entry>, Vec<Do>) {
+        split(vec![
+            match crate::update::available() {
+                Some((v, _)) => (Entry::item(crate::i18n::fill("Atualização Disponível: Golden Glass {}…", &v.to_string())).icon('\u{E895}'), Do::OpenUpdate),
+                None => (Entry::item("Verificar Atualizações…").icon('\u{E895}'), Do::CheckUpdate),
+            },
+            (Entry::Sep, Do::None),
             (Entry::item("Show Battery Percentage").icon('\u{E83F}').checked(self.battery_pct), Do::Opt(BarOpt::BatteryPercent)),
             (Entry::item("Show AI Usage").icon('\u{E99A}').checked(self.ai), Do::Opt(BarOpt::AiUsage)),
             (Entry::item("Show Tray Icons").icon('\u{E74C}').checked(self.tray), Do::Opt(BarOpt::TrayIcons)),
             (Entry::Sep, Do::None),
             (Entry::item("Automatically Hide Dock").icon('\u{E741}').checked(self.auto_hide_dock), Do::AutoHide),
-            (Entry::item("Open MacDock at Login").icon('\u{E7B5}').checked(at_login()), Do::Login),
-            (Entry::item("MacDock Settings…").icon('\u{E713}'), Do::Settings),
-            (Entry::item("Quit MacDock").icon('\u{E8BB}'), Do::Quit),
+            (Entry::item("Abrir Golden Glass ao Iniciar").icon('\u{E7B5}').checked(at_login()), Do::Login),
+            (Entry::item("Organizar Barra Superior").icon('\u{E70F}').checked(self.edit_mode), Do::ToggleEditBar),
+            (Entry::Sep, Do::None),
+            (Entry::item("Configurações do Golden Glass…").icon('\u{E713}'), Do::Settings),
         ])
     }
 
@@ -1290,6 +1390,13 @@ impl MenuBar {
                 return Some(BarAct::Option(o, on));
             }
             Do::Login => toggle_login(),
+            Do::ToggleEditBar => {
+                self.edit_mode = !self.edit_mode;
+                self.drag_item = None;
+                self.dirty = true;
+                self.render();
+            }
+            Do::GoldenGlassMenu => {}
             Do::Settings => return Some(BarAct::OpenSettings),
             Do::OpenUpdate => {
                 if let Some((v, url)) = crate::update::available() {
@@ -1438,22 +1545,30 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
             push_zone(&cfg.menu_pos_island, &[Item::Island]);
         }
 
-        let mut status = Vec::new();
-        if self.tray {
-            status.push(Item::Chevron);
+        let mut order: Vec<String> = cfg.menu_status_order.clone();
+        for &def in &crate::config::DEFAULT_STATUS_ORDER {
+            if !order.iter().any(|k| k == def) {
+                order.push(def.to_string());
+            }
         }
-        if self.ai && self.ai_available {
-            status.push(Item::Ai);
+        for key in order {
+            let Some(it) = status_item(&key) else { continue };
+            let visible = match it {
+                Item::Chevron => self.tray,
+                Item::Ai => self.ai && self.ai_available,
+                Item::Battery => self.battery.is_some(),
+                Item::Update => self.update,
+                _ => true,
+            };
+            if !visible {
+                continue;
+            }
+            let zone = match it {
+                Item::Clock | Item::Notif => &cfg.menu_pos_clock,
+                _ => &cfg.menu_pos_status,
+            };
+            push_zone(zone, &[it]);
         }
-        if self.battery.is_some() {
-            status.push(Item::Battery);
-        }
-        status.extend([Item::Net, Item::Apps, Item::Search, Item::Cc]);
-        if self.update {
-            status.push(Item::Update);
-        }
-        push_zone(&cfg.menu_pos_status, &status);
-        push_zone(&cfg.menu_pos_clock, &[Item::Clock, Item::Notif]);
 
         let mut slots = Vec::new();
 
@@ -1710,6 +1825,8 @@ enum Do {
     AutoHide,
     Opt(BarOpt),
     Login,
+    ToggleEditBar,
+    GoldenGlassMenu,
     Settings,
     OpenUpdate,
     CheckUpdate,
