@@ -418,23 +418,23 @@ const TITLE_H: f32 = 30.0;
 
 /// 10 focused macOS-style sidebar menus: (title, vector_icon_id, tile_rgb).
 const PANES: [(&str, u8, (u8, u8, u8)); 10] = [
-    ("Dock", 0, (28, 28, 32)),
-    ("Extras da Dock", 1, (88, 86, 214)),
-    ("Appearance", 2, (20, 20, 24)),
-    ("Menu Bar", 3, (124, 128, 138)),
-    ("Layout do Menu", 4, (50, 173, 230)),
+    ("Dock", 0, (24, 24, 28)),
+    ("Extras da Dock", 1, (50, 173, 230)),
+    ("Appearance", 2, (16, 16, 20)),
+    ("Menu Bar", 3, (142, 142, 147)),
+    ("Layout do Menu", 4, (104, 112, 128)),
     ("Monitores", 5, (10, 132, 255)),
-    ("Desktop", 6, (48, 209, 88)),
+    ("Desktop", 6, (50, 173, 230)),
     ("Atalhos e Busca", 7, (142, 142, 147)),
     ("Animation", 8, (255, 149, 0)),
-    ("General", 9, (132, 132, 138)),
+    ("General", 9, (142, 142, 147)),
 ];
 const ID_PANE: u32 = 120; // 120 + page
 const SIDE_W: f32 = 198.0;
 /// Exact 1:1 square height so visible panel is 680 × 680 DIP.
 const PANE_H: f32 = 608.0;
 
-/// Custom vector macOS-style rounded-square icons (no Windows Segoe MDL2 glyphs).
+/// Custom vector icons matching the macOS 27 System Settings sidebar screenshot.
 fn draw_macos_icon(ui: &mut Ui, id: u8, x: f32, y: f32, sz: f32, (r, g, b): (u8, u8, u8)) {
     let rad = sz * 0.26;
     ui.fill(x, y, sz, sz, rad, (r, g, b, 255));
@@ -442,77 +442,83 @@ fn draw_macos_icon(ui: &mut Ui, id: u8, x: f32, y: f32, sz: f32, (r, g, b): (u8,
     let cy = y + sz / 2.0;
     match id {
         0 => {
-            // Dock: frosted white pill at bottom with 3 tiny colored app dots
-            ui.fill(x + 2.8, y + sz - 6.8, sz - 5.6, 4.2, 2.0, (255, 255, 255, 0xE8));
-            ui.circle(x + 5.7, y + sz - 4.7, 1.05, (0x0A, 0x84, 0xFF, 255));
-            ui.circle(cx, y + sz - 4.7, 1.05, (0x34, 0xC7, 0x59, 255));
-            ui.circle(x + sz - 5.7, y + sz - 4.7, 1.05, (0xFF, 0x9F, 0x0A, 255));
+            // Desktop & Dock: outlined screen box, thin top menu strip, solid bottom dock strip
+            ui.fill(x + 3.0, y + 4.0, sz - 6.0, sz - 8.0, 2.2, white(0xF0));
+            ui.fill(x + 4.1, y + 5.1, sz - 8.2, sz - 10.2, 1.3, (r, g, b, 255));
+            ui.fill(x + 4.2, y + 5.2, sz - 8.4, 1.5, 0.5, white(0xF0));
+            ui.fill(x + 5.2, y + sz - 6.8, sz - 10.4, 1.9, 0.9, white(0xF5));
         }
         1 => {
-            // Extras da Dock: 2×2 white rounded tiles
-            let tsz = 4.6;
-            ui.fill(cx - tsz - 1.0, cy - tsz - 1.0, tsz, tsz, 1.2, white(0xF5));
-            ui.fill(cx + 1.0, cy - tsz - 1.0, tsz, tsz, 1.2, white(0xC8));
-            ui.fill(cx - tsz - 1.0, cy + 1.0, tsz, tsz, 1.2, white(0xC8));
-            ui.fill(cx + 1.0, cy + 1.0, tsz, tsz, 1.2, white(0xF5));
+            // Extras / Wallpaper: delicate 6-petal white flower rosette
+            for i in 0..6 {
+                let a = i as f32 * std::f32::consts::TAU / 6.0;
+                ui.circle(cx + a.cos() * 3.1, cy + a.sin() * 3.1, 2.6, white(0xDC));
+            }
+            ui.circle(cx, cy, 2.0, (r, g, b, 255));
+            ui.circle(cx, cy, 1.1, white(0xF5));
         }
         2 => {
-            // Aparência: macOS half-light / half-dark circle
-            ui.circle(cx, cy, 6.2, white(0xF2));
-            ui.circle(cx, cy, 4.9, (38, 38, 42, 255));
-            ui.fill(cx, cy - 4.9, 4.9, 9.8, 4.0, white(0xF5));
-            ui.fill(cx, cy - 4.8, 2.0, 9.6, 0.0, white(0xF5));
+            // Appearance: crisp macOS half-light / half-dark circle inside black squircle
+            ui.circle(cx, cy, 6.0, white(0xF5));
+            ui.circle(cx, cy, 4.9, (r, g, b, 255));
+            ui.fill(cx - 4.9, cy - 4.9, 4.9, 9.8, 3.8, white(0xF5));
+            ui.fill(cx - 1.6, cy - 4.8, 1.6, 9.6, 0.0, white(0xF5));
         }
         3 => {
-            // Barra de Menus: white strip at top + subtle window outline
-            ui.fill(x + 2.8, y + 3.4, sz - 5.6, 3.0, 1.2, white(0xF5));
-            ui.fill(x + 3.6, y + 8.6, sz - 7.2, 6.8, 1.6, (255, 255, 255, 0x38));
-            ui.circle(x + 5.6, y + 4.9, 0.9, (0x0A, 0x84, 0xFF, 255));
+            // Menu Bar: two stacked macOS toggle pills (exact reference icon)
+            let pw = 11.4;
+            let ph = 4.6;
+            ui.fill(cx - pw / 2.0, cy - ph - 0.8, pw, ph, ph / 2.0, white(0xA8));
+            ui.circle(cx + pw / 2.0 - ph / 2.0, cy - ph / 2.0 - 0.8, ph / 2.0 - 0.5, white(0xFF));
+            ui.fill(cx - pw / 2.0, cy + 0.8, pw, ph, ph / 2.0, white(0x70));
+            ui.circle(cx - pw / 2.0 + ph / 2.0, cy + ph / 2.0 + 0.8, ph / 2.0 - 0.5, white(0xFF));
         }
         4 => {
-            // Layout do Menu: 3 crisp pill segments (left / center / right)
-            ui.fill(x + 3.0, cy - 4.2, 5.8, 2.4, 1.2, white(0xF5));
-            ui.fill(cx - 2.6, cy - 0.8, 5.2, 2.4, 1.2, white(0xD8));
-            ui.fill(x + sz - 8.8, cy + 2.6, 5.8, 2.4, 1.2, white(0xF5));
+            // Layout do Menu: 3 crisp horizontal pill bars (left / center / right)
+            ui.fill(x + 3.0, cy - 4.1, 5.2, 2.1, 1.0, white(0xF5));
+            ui.fill(cx - 2.6, cy - 1.0, 5.2, 2.1, 1.0, white(0xDC));
+            ui.fill(x + sz - 8.2, cy + 2.1, 5.2, 2.1, 1.0, white(0xF5));
         }
         5 => {
-            // Monitores (Displays): macOS bright sun with rays
-            ui.circle(cx, cy, 3.0, white(0xFF));
+            // Displays: bright white sun dot + 8 fine crisp rays
+            ui.circle(cx, cy, 2.8, white(0xFF));
             for i in 0..8 {
                 let a = i as f32 * std::f32::consts::FRAC_PI_4;
                 let (dx, dy) = (a.cos(), a.sin());
-                ui.line(cx + dx * 4.5, cy + dy * 4.5, cx + dx * 6.3, cy + dy * 6.3, 1.35, white(0xF5));
+                ui.line(cx + dx * 4.3, cy + dy * 4.3, cx + dx * 6.3, cy + dy * 6.3, 1.25, white(0xF5));
             }
         }
         6 => {
-            // Área de Trabalho: crisp monitor screen + stand
-            ui.fill(cx - 6.0, cy - 4.8, 12.0, 8.2, 1.6, white(0xF5));
-            ui.fill(cx - 4.6, cy - 3.4, 9.2, 5.4, 0.9, (48, 209, 88, 255));
-            ui.fill(cx - 1.2, cy + 3.4, 2.4, 2.2, 0.4, white(0xF0));
-            ui.fill(cx - 3.8, cy + 5.2, 7.6, 1.4, 0.7, white(0xF0));
+            // Desktop: crisp wallpaper frame + cyan horizon circle
+            ui.fill(x + 3.0, y + 4.0, sz - 6.0, sz - 8.0, 2.0, white(0xF5));
+            ui.fill(x + 4.2, y + 5.2, sz - 8.4, sz - 10.4, 1.2, (r, g, b, 255));
+            ui.circle(cx - 2.0, cy - 1.0, 1.4, white(0xE8));
+            ui.fill(x + 4.2, y + sz - 7.8, sz - 8.4, 2.6, 0.8, white(0xC8));
         }
         7 => {
-            // Atalhos e Busca (Spotlight): crisp white magnifying glass
-            ui.circle(cx - 1.2, cy - 1.2, 4.3, white(0xF5));
-            ui.circle(cx - 1.2, cy - 1.2, 2.8, (r, g, b, 255));
-            ui.line(cx + 1.8, cy + 1.8, cx + 5.2, cy + 5.2, 1.9, white(0xF5));
+            // Spotlight: thin crisp white magnifying glass ring + diagonal handle
+            ui.circle(cx - 1.1, cy - 1.1, 4.2, white(0xF5));
+            ui.circle(cx - 1.1, cy - 1.1, 3.0, (r, g, b, 255));
+            ui.line(cx + 2.0, cy + 2.0, cx + 5.3, cy + 5.3, 1.4, white(0xF5));
         }
         8 => {
-            // Animação: sleek motion arcs + leading dot
-            ui.circle(cx + 3.0, cy - 2.6, 2.5, white(0xFF));
-            ui.line(cx - 5.2, cy + 4.4, cx + 1.4, cy - 1.4, 1.9, (255, 255, 255, 0xCC));
-            ui.line(cx - 5.4, cy + 0.6, cx - 1.0, cy - 2.8, 1.3, (255, 255, 255, 0x90));
-            ui.line(cx - 1.4, cy + 5.2, cx + 3.0, cy + 1.8, 1.3, (255, 255, 255, 0x90));
+            // Animation: sleek orange motion trail + leading spark
+            ui.circle(cx + 2.8, cy - 2.5, 2.2, white(0xFF));
+            ui.line(cx - 5.0, cy + 4.2, cx + 1.4, cy - 1.2, 1.6, white(0xE0));
+            ui.line(cx - 5.2, cy + 0.5, cx - 1.2, cy - 2.6, 1.1, white(0xA0));
+            ui.line(cx - 1.2, cy + 5.0, cx + 2.8, cy + 1.8, 1.1, white(0xA0));
         }
         _ => {
-            // Geral: crisp macOS gear
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+            // General: exact macOS hollow gear with fine radial spokes & concentric rings
+            ui.circle(cx, cy, 6.2, white(0xE6));
+            ui.circle(cx, cy, 5.2, (r, g, b, 255));
+            for i in 0..6 {
+                let a = i as f32 * std::f32::consts::TAU / 6.0;
                 let (dx, dy) = (a.cos(), a.sin());
-                ui.line(cx + dx * 3.8, cy + dy * 3.8, cx + dx * 6.0, cy + dy * 6.0, 2.0, white(0xF5));
+                ui.line(cx + dx * 2.1, cy + dy * 2.1, cx + dx * 5.6, cy + dy * 5.6, 1.1, white(0xF0));
             }
-            ui.circle(cx, cy, 4.5, white(0xF5));
-            ui.circle(cx, cy, 2.1, (r, g, b, 255));
+            ui.circle(cx, cy, 2.4, white(0xF0));
+            ui.circle(cx, cy, 1.4, (r, g, b, 255));
         }
     }
 }
