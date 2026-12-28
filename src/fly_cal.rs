@@ -3,7 +3,7 @@
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-use crate::flyout::{white, Cmd, Content, Ui, ACCENT4};
+use crate::flyout::{ink, white, Cmd, Content, Ui, ACCENT4};
 
 const CELL: f32 = 36.0;
 const ID_PREV: u32 = 1;
@@ -101,7 +101,7 @@ impl Content for CalFly {
         let chinese = crate::i18n::lang() == crate::i18n::Lang::ZhCn;
         let heads = if chinese { ["日", "一", "二", "三", "四", "五", "六"] } else { ["S", "M", "T", "W", "T", "F", "S"] };
         let date = if chinese { format!("{ty}年{tm}月{td}日 星期{}", heads[weekday_index]) } else { format!("{wd}, {td} {} {ty}", MONTHS[(tm - 1) as usize]) };
-        ui.text_mid(2.0, 9.0, &date, 13.0, 600, white(0xF2), w - 4.0);
+        ui.text_mid(2.0, 9.0, &date, 13.0, 600, ink(0xF2), w - 4.0);
         let mut y = 26.0;
         if self.festive {
             ui.text_mid(2.0, y + 2.0, &christmas_line(ty, tm, td), 12.0, 500, XMAS_RED, w - 4.0);
@@ -115,21 +115,21 @@ impl Content for CalFly {
         let tw = ui.text_w(&title, 14.0, 600);
         let away = (self.year, self.month) != (ty, tm);
         if ui.hit(ID_TITLE, 0.0, y, tw + 12.0, 26.0) && away {
-            ui.fill(0.0, y, tw + 12.0, 26.0, 7.0, white(0x1E));
+            ui.fill(0.0, y, tw + 12.0, 26.0, 7.0, ink(0x14));
         }
-        ui.text_mid(6.0, y + 13.0, &title, 14.0, 600, if away { ACCENT4 } else { white(0xF2) }, 0.0);
+        ui.text_mid(6.0, y + 13.0, &title, 14.0, 600, if away { ACCENT4 } else { ink(0xF2) }, 0.0);
         for (id, x, g) in [(ID_PREV, w - 56.0, '\u{E76B}'), (ID_NEXT, w - 28.0, '\u{E76C}')] {
             if ui.hit(id, x, y, 26.0, 26.0) {
-                ui.fill(x, y, 26.0, 26.0, 7.0, white(0x1E));
+                ui.fill(x, y, 26.0, 26.0, 7.0, ink(0x14));
             }
-            ui.glyph(x + 13.0, y + 13.0, g, 11.0, white(0xC8));
+            ui.glyph(x + 13.0, y + 13.0, g, 11.0, ink(0xD8));
         }
         y += 32.0;
 
         // weekday heads
         for (i, d) in heads.iter().enumerate() {
             let cw = ui.text_w(d, 11.0, 600);
-            ui.text_mid(i as f32 * CELL + (CELL - cw) / 2.0, y + 8.0, d, 11.0, 600, white(0x70), 0.0);
+            ui.text_mid(i as f32 * CELL + (CELL - cw) / 2.0, y + 8.0, d, 11.0, 600, ink(0xA8), 0.0);
         }
         y += 20.0;
 
@@ -160,11 +160,11 @@ impl Content for CalFly {
             let c = if is_today || (self.festive && inside && self.month == 12 && d == 25) {
                 white(0xFF)
             } else if !inside {
-                white(0x48)
+                ink(0x55)
             } else if col == 0 || col == 6 {
-                white(0x98)
+                ink(0xA8)
             } else {
-                white(0xE6)
+                ink(0xF0)
             };
             let sw = ui.text_w(&s, 12.5, if is_today { 600 } else { 400 });
             ui.text_mid(cx - sw / 2.0, cy, &s, 12.5, if is_today { 600 } else { 400 }, c, 0.0);
@@ -175,7 +175,7 @@ impl Content for CalFly {
         y += 6.0;
         for (id, label) in [(ID_NOTIF, "Notifications"), (ID_SETTINGS, "Date & Time Settings…")] {
             ui.row(id, 0.0, y, w, 28.0);
-            ui.text_mid(8.0, y + 14.0, crate::i18n::t(label), 13.0, 400, white(0xE6), w - 16.0);
+            ui.text_mid(8.0, y + 14.0, crate::i18n::t(label), 13.0, 400, ink(0xEE), w - 16.0);
             y += 28.0;
         }
         y

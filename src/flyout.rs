@@ -97,6 +97,11 @@ pub fn white(a: u8) -> (u8, u8, u8, u8) {
     (255, 255, 255, a)
 }
 
+/// Crisp dark ink for status flyout text/icons over bright Liquid Glass.
+pub fn ink(a: u8) -> (u8, u8, u8, u8) {
+    (18, 20, 26, a)
+}
+
 pub enum FlyEv {
     Move(i32, i32),
     Leave,

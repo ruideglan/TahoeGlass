@@ -12,7 +12,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use crate::flyout::{white, Cmd, Content, Ui, ACCENT4, WM_FLY_DATA};
+use crate::flyout::{ink, white, Cmd, Content, Ui, ACCENT4, WM_FLY_DATA};
 use crate::i18n::t;
 use crate::menubar::net;
 
@@ -422,7 +422,7 @@ impl Content for WifiFly {
         let w = ui.w;
         let st = self.st.lock().unwrap();
         // header
-        ui.text_mid(8.0, 10.0, "Wi-Fi", 13.5, 600, white(0xF2), 0.0);
+        ui.text_mid(8.0, 10.0, "Wi-Fi", 13.5, 600, ink(0xF2), 0.0);
         if let Some(on) = st.on {
             ui.switch(ID_SWITCH, w - 4.0 - 36.0, 0.0, on);
         }
@@ -433,16 +433,16 @@ impl Content for WifiFly {
                 spinner(ui, cx, cy, self.born.elapsed().as_secs_f32());
             } else {
                 if ui.hit(ID_REFRESH, cx - r, cy - r, 2.0 * r, 2.0 * r) {
-                    ui.circle(cx, cy, r, white(0x1F));
+                    ui.circle(cx, cy, r, ink(0x16));
                 }
-                ui.glyph(cx, cy, '\u{E72C}', 12.0, white(0xA0));
+                ui.glyph(cx, cy, '\u{E72C}', 12.0, ink(0xC8));
             }
         }
         let mut y = 26.0;
         if !st.loaded {
-            y += ui.text_wrap(8.0, y, crate::i18n::t("Checking Wi-Fi…"), 11.5, 400, white(0x80), w - 16.0) + 4.0;
+            y += ui.text_wrap(8.0, y, crate::i18n::t("Checking Wi-Fi…"), 11.5, 400, ink(0xB8), w - 16.0) + 4.0;
         } else if !st.status.is_empty() {
-            y += ui.text_wrap(8.0, y, crate::i18n::t(&st.status), 11.5, 400, white(0x80), w - 16.0) + 4.0;
+            y += ui.text_wrap(8.0, y, crate::i18n::t(&st.status), 11.5, 400, ink(0xB8), w - 16.0) + 4.0;
         }
         // the joined network
         if st.on == Some(true) {
@@ -461,7 +461,7 @@ impl Content for WifiFly {
         // other networks
         if st.on == Some(true) && !st.nets.is_empty() {
             y += 4.0;
-            ui.text(8.0, y, t("Other Networks"), 11.5, 600, white(0x80), 0.0);
+            ui.text(8.0, y, t("Other Networks"), 11.5, 600, ink(0xB8), 0.0);
             y += ui.line_h(11.5, 600) + 2.0;
             let visible = (LIST_MAX / ROW_H) as usize;
             let mut shown = 0.0;
@@ -475,16 +475,16 @@ impl Content for WifiFly {
                     let (fx, fw) = (44.0, w - 44.0 - 8.0 - 56.0 - 6.0);
                     let fy = y + 2.0;
                     ui.hit(ID_FIELD, fx, fy, fw, 28.0);
-                    ui.fill(fx, fy, fw, 28.0, 6.0, white(0x1A));
+                    ui.fill(fx, fy, fw, 28.0, 6.0, ink(0x14));
                     ui.outline(fx, fy, fw, 28.0, 6.0, 1.0, ACCENT4);
                     let dots: String = "•".repeat(self.password.chars().count());
                     let tw = if dots.is_empty() {
-                        ui.text_mid(fx + 8.0, fy + 14.0, t("Password"), 13.0, 400, white(0x60), fw - 16.0);
+                        ui.text_mid(fx + 8.0, fy + 14.0, t("Password"), 13.0, 400, ink(0x88), fw - 16.0);
                         0.0
                     } else {
-                        ui.text_mid(fx + 8.0, fy + 14.0, &dots, 13.0, 400, white(0xF2), fw - 16.0)
+                        ui.text_mid(fx + 8.0, fy + 14.0, &dots, 13.0, 400, ink(0xF2), fw - 16.0)
                     };
-                    ui.fill(fx + 8.0 + tw + 1.0, fy + 7.0, 1.0, 14.0, 0.0, white(0xE0)); // caret
+                    ui.fill(fx + 8.0 + tw + 1.0, fy + 7.0, 1.0, 14.0, 0.0, ink(0xE0)); // caret
                     let jx = w - 8.0 - 56.0;
                     let hov = ui.hit(ID_JOIN, jx, fy, 56.0, 28.0);
                     ui.fill(jx, fy, 56.0, 28.0, 6.0, if hov { (0x30, 0x98, 0xFF, 255) } else { ACCENT4 });
@@ -501,15 +501,15 @@ impl Content for WifiFly {
                 let top = y - list_h;
                 let th = (list_h * visible as f32 / total).max(20.0);
                 let ty = top + (list_h - th) * self.scroll as f32 / (total - visible as f32);
-                ui.fill(w - 3.0, ty, 2.0, th, 1.0, white(0x40));
+                ui.fill(w - 3.0, ty, 2.0, th, 1.0, ink(0x40));
             }
         }
         // settings
         y += 8.0;
-        ui.fill(8.0, y, w - 16.0, 1.0, 0.0, white(0x1A));
+        ui.fill(8.0, y, w - 16.0, 1.0, 0.0, ink(0x1A));
         y += 1.0 + 8.0;
         ui.row(ID_SETTINGS, 0.0, y, w, 30.0);
-        ui.text_mid(8.0, y + 15.0, crate::i18n::t(if st.on.is_some() { "Wi-Fi Settings…" } else { "Network Settings…" }), 13.0, 400, white(0xF2), 0.0);
+        ui.text_mid(8.0, y + 15.0, crate::i18n::t(if st.on.is_some() { "Wi-Fi Settings…" } else { "Network Settings…" }), 13.0, 400, ink(0xF2), 0.0);
         y + 30.0 - 3.0
     }
 }
@@ -523,27 +523,27 @@ fn spinner(ui: &mut Ui, cx: f32, cy: f32, secs: f32) {
         let (s, c) = a.sin_cos();
         let age = (head + N - i) % N; // 0 = the brightest
         let alpha = (0xE0 as f32 * (1.0 - age as f32 / N as f32)).max(0x30 as f32) as u8;
-        ui.line(cx + c * 3.5, cy + s * 3.5, cx + c * 7.0, cy + s * 7.0, 1.6, white(alpha));
+        ui.line(cx + c * 3.5, cy + s * 3.5, cx + c * 7.0, cy + s * 7.0, 1.6, ink(alpha));
     }
 }
 
 /// Bubble with bars, name (and "Connected"), lock on the right.
 fn net_row(ui: &mut Ui, y: f32, w: f32, ssid: &str, bars: u8, secured: bool, connected: bool) {
     let cy = y + ROW_H / 2.0;
-    ui.circle(8.0 + 13.0, cy, 13.0, if connected { ACCENT4 } else { white(0x26) });
+    ui.circle(8.0 + 13.0, cy, 13.0, if connected { ACCENT4 } else { ink(0x26) });
     ui.wifi(8.0 + 13.0 - 7.5, cy - 6.0, 15.0, 11.0, bars, false);
     let tx = 8.0 + 26.0 + 10.0;
     let right = if secured { 24.0 } else { 8.0 };
     if connected {
         let (h1, h2) = (ui.line_h(13.0, 600), ui.line_h(11.0, 400));
         let top = cy - (h1 + h2) / 2.0;
-        ui.text(tx, top, ssid, 13.0, 600, white(0xF2), w - tx - right);
-        ui.text(tx, top + h1, t("Connected"), 11.0, 400, white(0x80), 0.0);
+        ui.text(tx, top, ssid, 13.0, 600, ink(0xF2), w - tx - right);
+        ui.text(tx, top + h1, t("Connected"), 11.0, 400, ink(0xB8), 0.0);
     } else {
-        ui.text_mid(tx, cy, ssid, 13.0, 400, white(0xF2), w - tx - right);
+        ui.text_mid(tx, cy, ssid, 13.0, 400, ink(0xF2), w - tx - right);
     }
     if secured {
-        ui.glyph(w - 8.0 - 6.0, cy, '\u{E72E}', 11.0, white(0x80));
+        ui.glyph(w - 8.0 - 6.0, cy, '\u{E72E}', 11.0, ink(0xB8));
     }
 }
 

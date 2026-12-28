@@ -10,7 +10,7 @@ use windows::Media::Control::{
 use windows::Storage::Streams::DataReader;
 
 use crate::fly_wifi::{self, spawn};
-use crate::flyout::{white, Cmd, Content, Ui, ACCENT4};
+use crate::flyout::{ink, white, Cmd, Content, Ui, ACCENT4};
 use crate::menubar::net;
 use crate::sysctl;
 
@@ -716,7 +716,7 @@ impl ControlCenter {
         }
         if st.saver.unwrap_or(self.saver) {
             y += 6.0;
-            y += ui.text_wrap(10.0, y, crate::i18n::t("Energy Saver is on, so Windows runs at Efficiency until it turns off."), 11.5, 400, white(0x99), w - 20.0);
+            y += ui.text_wrap(10.0, y, crate::i18n::t("Energy Saver is on, so Windows runs at Efficiency until it turns off."), 11.5, 400, ink(0xB8), w - 20.0);
         }
         footer(ui, y, w, crate::i18n::t("Power Settings…"))
     }
@@ -749,7 +749,7 @@ impl ControlCenter {
         let mut any = false;
         if let Some(b) = st.brightness {
             any = true;
-            ui.text(10.0, y, crate::i18n::t("Built-in Display"), 11.5, 600, white(0x99), w - 20.0);
+            ui.text(10.0, y, crate::i18n::t("Built-in Display"), 11.5, 600, ink(0xB8), w - 20.0);
             y += lh + 4.0;
             let v = self.drag.filter(|d| d.0 == ID_BRIGHT).map(|d| d.1).unwrap_or(b);
             slider(ui, ID_BRIGHT, 10.0, y, SUB_SLIDER_W, v, '\u{E706}');
@@ -758,7 +758,7 @@ impl ControlCenter {
         for (i, m) in st.monitors.iter().flatten().take(MAX_ROWS).enumerate() {
             any = true;
             let id = ID_MON + i as u32;
-            ui.text(10.0, y, &m.name, 11.5, 600, white(0x99), w - 20.0);
+            ui.text(10.0, y, &m.name, 11.5, 600, ink(0xB8), w - 20.0);
             y += lh + 4.0;
             let v = self.drag.filter(|d| d.0 == id).map(|d| d.1).unwrap_or(m.level as f32 / 100.0);
             slider(ui, id, 10.0, y, SUB_SLIDER_W, v, '\u{E706}');
@@ -772,8 +772,8 @@ impl ControlCenter {
         y += 2.0;
         let rh = 32.0;
         ui.row(ID_DARK, 0.0, y, w, rh);
-        ui.glyph(22.0, y + rh / 2.0, '\u{E708}', 13.0, white(0xF2));
-        ui.text_mid(42.0, y + rh / 2.0, crate::i18n::t("Dark Mode"), 12.5, 500, white(0xF2), w - 42.0 - 52.0);
+        ui.glyph(22.0, y + rh / 2.0, '\u{E708}', 13.0, ink(0xF2));
+        ui.text_mid(42.0, y + rh / 2.0, crate::i18n::t("Dark Mode"), 12.5, 500, ink(0xF2), w - 42.0 - 52.0);
         ui.switch(ID_DARK, w - 10.0 - 36.0, y + (rh - 20.0) / 2.0, self.dark);
         y += rh;
         footer(ui, y, w, crate::i18n::t("Display Settings…"))
@@ -838,20 +838,20 @@ fn vol_glyph(v: f32) -> char {
 /// Back chevron and the page title; returns where the page's content starts.
 fn header(ui: &mut Ui, title: &str) -> f32 {
     if ui.hit(ID_BACK, 0.0, 0.0, 28.0, 28.0) {
-        ui.circle(14.0, 14.0, 14.0, white(0x1C));
+        ui.circle(14.0, 14.0, 14.0, ink(0x16));
     }
-    ui.glyph(14.0, 14.0, '\u{E76B}', 11.0, white(0xF2));
-    ui.text_mid(32.0, 14.0, title, 13.5, 600, white(0xF2), 0.0);
+    ui.glyph(14.0, 14.0, '\u{E76B}', 11.0, ink(0xF2));
+    ui.text_mid(32.0, 14.0, title, 13.5, 600, ink(0xF2), 0.0);
     36.0
 }
 
 fn section(ui: &mut Ui, y: f32, label: &str) -> f32 {
-    ui.text(10.0, y, label, 11.5, 600, white(0x80), 0.0);
+    ui.text(10.0, y, label, 11.5, 600, ink(0xB0), 0.0);
     y + ui.line_h(11.5, 600) + 4.0
 }
 
 fn note(ui: &mut Ui, y: f32, w: f32, msg: &str) -> f32 {
-    ui.text_wrap(10.0, y, msg, 11.5, 400, white(0x99), w - 20.0) + 6.0
+    ui.text_wrap(10.0, y, msg, 11.5, 400, ink(0xB8), w - 20.0) + 6.0
 }
 
 /// A row with a round icon (blue when chosen or connected), a name, an optional status line and a check.
@@ -868,25 +868,25 @@ fn choice_row(ui: &mut Ui, id: u32, y: f32, w: f32, g: char, title: &str, sub: O
         Some(s) => {
             let (h1, h2) = (ui.line_h(12.5, 500), ui.line_h(11.0, 400));
             let ty = cy - (h1 + h2) / 2.0;
-            ui.text(tx, ty, title, 12.5, 500, white(0xF2), tw);
-            ui.text(tx, ty + h1, s, 11.0, 400, white(0x99), tw);
+            ui.text(tx, ty, title, 12.5, 500, ink(0xF2), tw);
+            ui.text(tx, ty + h1, s, 11.0, 400, ink(0xB8), tw);
         }
         None => {
-            ui.text_mid(tx, cy, title, 12.5, 500, white(0xF2), tw);
+            ui.text_mid(tx, cy, title, 12.5, 500, ink(0xF2), tw);
         }
     }
     if on && sub.is_none() {
-        ui.glyph(w - 16.0, cy, '\u{E73E}', 11.0, white(0xF2));
+        ui.glyph(w - 16.0, cy, '\u{E73E}', 11.0, ink(0xF2));
     }
     h
 }
 
 /// Divider and the "X Settings…" link at the bottom of a page; returns the content height.
 fn footer(ui: &mut Ui, y: f32, w: f32, label: &str) -> f32 {
-    ui.fill(6.0, y + 5.0, w - 12.0, 1.0, 0.0, white(0x1A));
+    ui.fill(6.0, y + 5.0, w - 12.0, 1.0, 0.0, ink(0x1A));
     let ry = y + 10.0;
     ui.row(ID_FOOTER, 0.0, ry, w, 28.0);
-    ui.text_mid(10.0, ry + 14.0, label, 12.5, 400, white(0xE6), w - 20.0);
+    ui.text_mid(10.0, ry + 14.0, label, 12.5, 400, ink(0xF0), w - 20.0);
     ry + 28.0
 }
 

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use crate::flyout::{white, Content, Ui, WM_FLY_DATA};
+use crate::flyout::{ink, Content, Ui, WM_FLY_DATA};
 use crate::power::{PowerMeter, Sample};
 
 const GREEN: (u8, u8, u8) = (0x34, 0xC7, 0x59);
@@ -137,7 +137,7 @@ impl Content for BatteryFly {
             Some(r) if r.percent <= 20 => ("Low", AMBER),
             _ => ("On battery", GREY),
         };
-        ui.text_mid(0.0, 10.0, crate::i18n::t("Battery"), 13.5, 600, white(0xF2), 0.0);
+        ui.text_mid(0.0, 10.0, crate::i18n::t("Battery"), 13.5, 600, ink(0xF2), 0.0);
         if !status.is_empty() {
             let status = crate::i18n::t(status);
             let tw = ui.text_w(status, 11.0, 600);
@@ -156,11 +156,11 @@ impl Content for BatteryFly {
         }
         let tx = 2.0 + 46.0 + 14.0;
         let pct = r.filter(|r| r.present).map(|r| r.percent.to_string()).unwrap_or_else(|| "—".into());
-        let pw = ui.text(tx, y, &pct, 34.0, 600, white(255), 0.0);
+        let pw = ui.text(tx, y, &pct, 34.0, 600, ink(255), 0.0);
         let small_h = ui.line_h(16.0, 500);
-        ui.text(tx + pw + 2.0, y + big_h - 7.0 - small_h, "%", 16.0, 500, white(0x8C), 0.0);
+        ui.text(tx + pw + 2.0, y + big_h - 7.0 - small_h, "%", 16.0, 500, ink(0xB0), 0.0);
         if let Some(s) = s.as_ref() {
-            ui.text(tx, y + big_h - 3.0, &time_line(s), 12.0, 400, white(0x99), 0.0);
+            ui.text(tx, y + big_h - 3.0, &time_line(s), 12.0, 400, ink(0xB8), 0.0);
         }
         y += hero_h + 14.0;
 
@@ -171,7 +171,7 @@ impl Content for BatteryFly {
         let est = if s.is_some_and(|s| !s.total_measured) { "≈" } else { "" };
         let tiles: [(String, String, String, (u8, u8, u8, u8)); 3] = match s {
             None => std::array::from_fn(|i| {
-                (["DC in", "Total draw", "From battery"][i].to_string(), "—".to_string(), String::new(), white(0xF2))
+                (["DC in", "Total draw", "From battery"][i].to_string(), "—".to_string(), String::new(), ink(0xF2))
             }),
             Some(s) => {
                 let b = s.battery;
@@ -184,24 +184,24 @@ impl Content for BatteryFly {
                     ("Into battery", watts(s.flow_w), "charging", (GREEN.0, GREEN.1, GREEN.2, 255))
                 } else {
                     let sub = if b.discharging { "discharging" } else if b.on_ac { "idle" } else { "—" };
-                    ("From battery", watts((-s.flow_w).max(0.0)), sub, white(0xF2))
+                    ("From battery", watts((-s.flow_w).max(0.0)), sub, ink(0xF2))
                 };
                 [
-                    ("DC in".into(), dc.0, dc.1, white(0xF2)),
-                    ("Total draw".into(), format!("{est}{}", watts(s.total_w)), if s.total_measured { "measured" } else { "estimated" }.into(), white(0xF2)),
+                    ("DC in".into(), dc.0, dc.1, ink(0xF2)),
+                    ("Total draw".into(), format!("{est}{}", watts(s.total_w)), if s.total_measured { "measured" } else { "estimated" }.into(), ink(0xF2)),
                     (batt.0.into(), batt.1, batt.2.into(), batt.3),
                 ]
             }
         };
         for (i, (label, value, sub, vc)) in tiles.iter().enumerate() {
             let x = i as f32 * (tile_w + 6.0);
-            ui.fill(x, y, tile_w, tile_h, 10.0, white(0x10));
+            ui.fill(x, y, tile_w, tile_h, 10.0, ink(0x0E));
             let mut ty = y + 8.0;
-            ui.text(x + 10.0, ty, crate::i18n::t(label), 11.0, 500, white(0x99), tile_w - 20.0);
+            ui.text(x + 10.0, ty, crate::i18n::t(label), 11.0, 500, ink(0xB8), tile_w - 20.0);
             ty += lab_h + 3.0;
             ui.text(x + 10.0, ty, value, 19.0, 600, *vc, tile_w - 16.0);
             ty += val_h;
-            ui.text(x + 10.0, ty, crate::i18n::t(sub), 10.5, 400, white(0x80), tile_w - 20.0);
+            ui.text(x + 10.0, ty, crate::i18n::t(sub), 10.5, 400, ink(0xA0), tile_w - 20.0);
         }
         y += tile_h + 14.0;
 
@@ -215,7 +215,7 @@ impl Content for BatteryFly {
             None => (0.0, 0.0, 0.0),
         };
         let sum = (cpu + gpu + rest).max(0.1);
-        ui.fill(0.0, y, w, 6.0, 3.0, white(0x10));
+        ui.fill(0.0, y, w, 6.0, 3.0, ink(0x14));
         let mut x = 0.0;
         let segs = [(cpu, CPU), (gpu, GPU), (rest, REST)];
         let last = segs.iter().rposition(|(v, _)| *v > 0.0);
@@ -242,7 +242,7 @@ impl Content for BatteryFly {
         for (i, t) in legend.iter().enumerate() {
             ui.circle(lx + 3.5, y + lh / 2.0 + 0.5, 3.5, [CPU, GPU, REST][i]);
             lx += 12.0;
-            lx += ui.text(lx, y, t, 10.5, 400, white(0x80), 0.0) + 14.0;
+            lx += ui.text(lx, y, t, 10.5, 400, ink(0xA8), 0.0) + 14.0;
         }
         y += lh + 12.0;
         ui.divider(y);
@@ -259,7 +259,7 @@ impl Content for BatteryFly {
                 if b.cycles > 0 {
                     cap += &crate::i18n::fmt!("  ·  {} cycles", " · 循环 {} 次", b.cycles);
                 }
-                ui.text(0.0, y, &cap, 11.5, 400, white(0x80), w);
+                ui.text(0.0, y, &cap, 11.5, 400, ink(0xB0), w);
                 y += ui.line_h(11.5, 400);
             }
             let note = if s.total_measured {
@@ -270,9 +270,9 @@ impl Content for BatteryFly {
                 "Estimated: CPU + GPU sensors plus a default for the rest. Run on battery with this open for a minute to calibrate."
             };
             y += 6.0;
-            y += ui.text_wrap(0.0, y, crate::i18n::t(note), 10.5, 400, white(0x66), w);
+            y += ui.text_wrap(0.0, y, crate::i18n::t(note), 10.5, 400, ink(0x98), w);
         } else {
-            y += ui.text(0.0, y, crate::i18n::t("Reading sensors…"), 11.5, 400, white(0x80), 0.0).min(0.0) + ui.line_h(11.5, 400);
+            y += ui.text(0.0, y, crate::i18n::t("Reading sensors…"), 11.5, 400, ink(0xB0), 0.0).min(0.0) + ui.line_h(11.5, 400);
         }
         y
     }
