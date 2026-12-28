@@ -621,6 +621,19 @@ impl Content for Apps {
         }
     }
 
+    fn drop_at(&mut self, id: u32, x: f32, y: f32, _sh: f32) -> Cmd {
+        // Dragging an app tile out of the Drawer (below/outside its bounds) pins it onto the Dock
+        if y > DEFAULT_H - 12.0 || y < -12.0 || x < -12.0 || x > DEFAULT_W + 12.0 {
+            if let Some(ai) = id.checked_sub(ID_APP).filter(|_| id >= ID_APP).and_then(|i| self.app_of(i as usize)) {
+                let spec = self.apps[ai].spec.clone();
+                if spec != "macdock:settings" {
+                    return Cmd::Pin(spec);
+                }
+            }
+        }
+        Cmd::None
+    }
+
     fn wheel(&mut self, delta: i32) {
         let touch = delta % 120 != 0 || self.touch.is_some();
         if self.over_chips && self.chip_max > 0.0 {
