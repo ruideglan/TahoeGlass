@@ -1258,25 +1258,33 @@ impl Flyout {
                 }
             }
             if let Some(path) = gfx::rrect(gx, gy, gw, gh, gr) {
-                let mut paint = Paint::default();
-                paint.anti_alias = true;
-                paint.set_color(if dark { rgba((0x1C, 0x1D, 0x22, 0xF2)) } else { rgba((0xFF, 0xFF, 0xFF, 0xFD)) });
-                pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
                 if let Some((side_w, side_bg)) = self.content.left_sidebar() {
                     if let Some(mut mask) = tiny_skia::Mask::new(pw, total_h) {
                         mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+                        // Frosted translucent sidebar over the blurred Liquid Glass backdrop
                         if let Some(sp) = gfx::rrect(gx, gy, side_w * s, gh, 0.0) {
                             let mut spaint = Paint::default();
                             spaint.set_color(rgba(side_bg));
                             pm.fill_path(&sp, &spaint, FillRule::Winding, Transform::identity(), Some(&mask));
                         }
+                        // Crisp pure white (or dark) right content pane
+                        if let Some(rp) = gfx::rrect(gx + side_w * s, gy, gw - side_w * s, gh, 0.0) {
+                            let mut rpaint = Paint::default();
+                            rpaint.set_color(if dark { rgba((0x1E, 0x1F, 0x24, 0xFA)) } else { rgba((0xFF, 0xFF, 0xFF, 0xFB)) });
+                            pm.fill_path(&rp, &rpaint, FillRule::Winding, Transform::identity(), Some(&mask));
+                        }
                     }
-                    let div_col = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
+                    let div_col = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x14) };
                     if let Some(dp) = gfx::rrect(gx + side_w * s, gy, 1.0 * s, gh, 0.0) {
                         let mut dpaint = Paint::default();
                         dpaint.set_color(rgba(div_col));
                         pm.fill_path(&dp, &dpaint, FillRule::Winding, Transform::identity(), None);
                     }
+                } else {
+                    let mut paint = Paint::default();
+                    paint.anti_alias = true;
+                    paint.set_color(if dark { rgba((0x1C, 0x1D, 0x22, 0xF2)) } else { rgba((0xFF, 0xFF, 0xFF, 0xFD)) });
+                    pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
                 }
             }
             gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.2 * s, if dark { 0x92 } else { 0xE2 }, if dark { 0x3C } else { 0x7A });

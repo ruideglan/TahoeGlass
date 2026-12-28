@@ -558,7 +558,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
                 Some(ID_SEARCH) => {
                     close_window();
-                    crate::push(crate::Ev::Bar(crate::menubar::BarEv::SpotlightShortcut));
+                    crate::push(crate::Ev::Bar(HWND::default(), crate::menubar::BarEv::SpotlightShortcut));
                 }
                 _ => {}
             }

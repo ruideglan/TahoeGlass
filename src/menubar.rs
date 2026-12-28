@@ -498,21 +498,21 @@ pub fn heal_login() {
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let x = (l.0 & 0xFFFF) as i16 as i32;
     match msg {
-        WM_LBUTTONDOWN => push(Ev::Bar(BarEv::Down(x))),
-        WM_MOUSEMOVE => push(Ev::Bar(BarEv::Move(x))),
-        WM_MOUSELEAVE => push(Ev::Bar(BarEv::Leave)),
-        WM_LBUTTONUP => push(Ev::Bar(BarEv::Up(x))),
-        WM_RBUTTONUP => push(Ev::Bar(BarEv::RightUp(x))),
-        WM_TIMER => push(Ev::Bar(BarEv::Timer(w.0))),
+        WM_LBUTTONDOWN => push(Ev::Bar(h, BarEv::Down(x))),
+        WM_MOUSEMOVE => push(Ev::Bar(h, BarEv::Move(x))),
+        WM_MOUSELEAVE => push(Ev::Bar(h, BarEv::Leave)),
+        WM_LBUTTONUP => push(Ev::Bar(h, BarEv::Up(x))),
+        WM_RBUTTONUP => push(Ev::Bar(h, BarEv::RightUp(x))),
+        WM_TIMER => push(Ev::Bar(h, BarEv::Timer(w.0))),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-        WM_DISPLAYCHANGE => push(Ev::Bar(BarEv::Display)),
-        WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => push(Ev::Bar(BarEv::Wallpaper)),
+        WM_DISPLAYCHANGE => push(Ev::Bar(h, BarEv::Display)),
+        WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => push(Ev::Bar(h, BarEv::Wallpaper)),
         WM_DPICHANGED => {
-            push(Ev::Bar(BarEv::Display));
+            push(Ev::Bar(h, BarEv::Display));
             return LRESULT(0); // we place ourselves
         }
-        CB_APPBAR => push(Ev::Bar(BarEv::AppBar(w.0, l.0))),
-        WM_UPDATE_DONE => push(Ev::Bar(BarEv::UpdateDone)),
+        CB_APPBAR => push(Ev::Bar(h, BarEv::AppBar(w.0, l.0))),
+        WM_UPDATE_DONE => push(Ev::Bar(h, BarEv::UpdateDone)),
         _ => {}
     }
     DefWindowProcW(h, msg, w, l)
@@ -541,6 +541,7 @@ pub fn create_window() -> HWND {
 
 pub struct MenuBar {
     pub hwnd: HWND,
+    pub display: crate::display::Display,
     shell: Shell,
     dpi: f64,
     screen_w: f64,
@@ -586,13 +587,17 @@ pub struct MenuBar {
 
 impl MenuBar {
     pub fn new(hwnd: HWND, tray: bool, ai: bool, battery_pct: bool) -> MenuBar {
-        let (sw, sh, dpi) = crate::dock::primary_screen();
+        Self::new_on(hwnd, crate::display::Display::primary(), tray, ai, battery_pct)
+    }
+
+    pub fn new_on(hwnd: HWND, display: crate::display::Display, tray: bool, ai: bool, battery_pct: bool) -> MenuBar {
+        let (sw, sh, dpi) = display.dimensions();
         let b = power();
         let n = read_net();
         watch_net();
         watch_island();
         MenuBar {
-            hwnd, shell: Shell::default(), dpi, screen_w: sw, screen_h: sh, appbar: false, hidden: false, over_app: false, tray, battery_pct,
+            hwnd, display, shell: Shell::default(), dpi, screen_w: sw, screen_h: sh, appbar: false, hidden: false, over_app: false, tray, battery_pct,
             ai, ai_gen: u64::MAX, ai_label: String::new(), ai_pct: None, ai_available: false, ai_active: false,
             surface: None, dark_text: false, slots: Vec::new(), hover: None, open: None, target: HWND::default(),
             app_name: "File Explorer".into(), names: HashMap::new(), clock: clock_text(), update: false, battery: b, net: n,
@@ -633,12 +638,16 @@ impl MenuBar {
         (v * self.dpi).round() as i32
     }
 
-    /// Stretch across the primary screen and reserve the strip.
+    /// Stretch across this monitor and reserve the top strip.
     fn place(&mut self) {
-        let (sw, sh, dpi) = crate::dock::primary_screen();
+        if self.display.primary {
+            self.display = crate::display::Display::primary();
+        }
+        let (sw, sh, dpi) = self.display.dimensions();
         (self.screen_w, self.screen_h, self.dpi) = (sw, sh, dpi);
+        let r = self.display.rect;
         unsafe {
-            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, self.px(sw), self.px(H), SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, r.left, r.top, self.px(sw), self.px(H), SWP_NOACTIVATE);
         }
         self.surface = None;
         self.dirty = true;
@@ -666,7 +675,12 @@ impl MenuBar {
                 }
                 self.appbar = true;
             }
-            d.rc = RECT { left: 0, top: 0, right: self.px(self.screen_w), bottom: self.px(H) };
+            d.rc = RECT {
+                left: self.display.rect.left,
+                top: self.display.rect.top,
+                right: self.display.rect.left + self.px(self.screen_w),
+                bottom: self.display.rect.top + self.px(H),
+            };
             crate::taskbar::appbar_message(ABM_QUERYPOS, &mut d);
             d.rc.bottom = d.rc.top + self.px(H);
             crate::taskbar::appbar_message(ABM_SETPOS, &mut d);
@@ -953,7 +967,7 @@ impl MenuBar {
                 self.render();
             }
             BarEv::SpotlightShortcut => {
-                return Some(BarAct::Flyout(Extra::Spotlight, self.px(self.screen_w / 2.0), self.px(self.screen_w / 2.0)));
+                return Some(BarAct::Flyout(Extra::Spotlight, self.display.rect.left + self.px(self.screen_w / 2.0), self.display.rect.left + self.px(self.screen_w / 2.0)));
             }
             BarEv::Timer(TIMER_TICK) => self.tick(),
             BarEv::Timer(TIMER_DISPLAY) => {
@@ -1099,7 +1113,7 @@ impl MenuBar {
             Extra::Launchpad => Item::Apps,
             Extra::Spotlight => Item::Search,
         };
-        self.slots.iter().find(|s| s.item == item).map(|s| (self.px(s.x), self.px(s.x + s.w)))
+        self.slots.iter().find(|s| s.item == item).map(|s| (self.display.rect.left + self.px(s.x), self.display.rect.left + self.px(s.x + s.w)))
     }
 
     pub fn refresh(&mut self) {
@@ -1122,7 +1136,7 @@ impl MenuBar {
 
     fn click(&mut self, i: usize, x_px: i32) -> Option<BarAct> {
         let s = &self.slots[i];
-        let (l, r) = (self.px(s.x), self.px(s.x + s.w));
+        let (l, r) = (self.display.rect.left + self.px(s.x), self.display.rect.left + self.px(s.x + s.w));
         match s.item {
             Item::Logo | Item::App | Item::Menu(_) => return self.show_menu(i),
             Item::Chevron => return Some(BarAct::Flyout(Extra::Tray, l, r)),
@@ -1141,12 +1155,12 @@ impl MenuBar {
                     }
                     return None;
                 }
-                let cx = self.px(s.x + s.w / 2.0);
-                crate::fly_island::toggle(self.hwnd, cx, self.px(H));
+                let cx = self.display.rect.left + self.px(s.x + s.w / 2.0);
+                crate::fly_island::toggle(self.hwnd, cx, self.display.rect.top + self.px(H));
                 return None;
             }
             Item::Notif => {
-                crate::fly_notif::toggle(self.hwnd, r, self.px(H));
+                crate::fly_notif::toggle(self.hwnd, r, self.display.rect.top + self.px(H));
                 return None;
             }
             Item::Update => {
@@ -1782,7 +1796,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
             // replace, not blend: the surface still holds the last frame
             let copy = PixmapPaint { blend_mode: tiny_skia::BlendMode::Source, ..Default::default() };
             sf.pixmap().draw_pixmap(0, 0, pm.as_ref(), &copy, Transform::identity(), None);
-            sf.present(self.hwnd, 0, 0);
+            sf.present(self.hwnd, self.display.rect.left, self.display.rect.top);
         }
     }
 

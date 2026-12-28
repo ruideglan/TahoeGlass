@@ -13,6 +13,8 @@ pub struct Config {
     pub dock_position: String,
     pub hide_taskbar: bool,
     pub menu_bar: bool,
+    /// Show the top menu bar on secondary monitors too, in addition to the primary monitor.
+    pub menu_bar_all_monitors: bool,
     pub genie: bool,
     /// Put every app icon on a macOS-style squircle tile.
     pub icon_tiles: bool,
@@ -372,6 +374,7 @@ impl Default for Config {
             dock_position: "bottom".into(),
             hide_taskbar: true,
             menu_bar: true,
+            menu_bar_all_monitors: true,
             genie: true,
             icon_tiles: true,
             auto_hide: false,
@@ -475,6 +478,7 @@ impl Config {
         };
         b("HideTaskbar", &mut c.hide_taskbar);
         b("MenuBar", &mut c.menu_bar);
+        b("MenuBarAllMonitors", &mut c.menu_bar_all_monitors);
         b("Genie", &mut c.genie);
         b("IconTiles", &mut c.icon_tiles);
         b("AutoHide", &mut c.auto_hide);
@@ -651,6 +655,7 @@ impl Config {
             "Magnify": self.magnify,
             "HideTaskbar": self.hide_taskbar,
             "MenuBar": self.menu_bar,
+            "MenuBarAllMonitors": self.menu_bar_all_monitors,
             "Genie": self.genie,
             "IconTiles": self.icon_tiles,
             "AutoHide": self.auto_hide,

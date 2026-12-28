@@ -75,7 +75,7 @@ use dock::{Act, Dock, DockEv};
 pub enum Ev {
     Dock(HWND, DockEv),
     Genie(genie::GenieEv),
-    Bar(menubar::BarEv),
+    Bar(HWND, menubar::BarEv),
     /// the flyout window it came from (a closing one still sends a deactivate)
     Fly(isize, flyout::FlyEv),
     Foreground(isize),
@@ -99,7 +99,7 @@ fn ev_kind(e: &Ev) -> u32 {
     match e {
         Ev::Dock(..) => 1,
         Ev::Genie(_) => 2,
-        Ev::Bar(_) => 3,
+        Ev::Bar(..) => 3,
         Ev::Fly(..) => 4,
         Ev::Foreground(_) => 5,
         Ev::MinimizeStart(_) => 6,
@@ -147,6 +147,7 @@ struct App {
     secondary: Vec<Dock>,
     genie: Option<genie::Genie>,
     bar: Option<menubar::MenuBar>,
+    secondary_bars: Vec<menubar::MenuBar>,
     fly: Option<flyout::Flyout>,
     /// the Settings window, which lives beside the drop-down flyouts
     win: Option<flyout::Flyout>,
@@ -194,6 +195,9 @@ impl App {
                     let _ = SetWindowPos(d.hwnd, HWND_TOPMOST, 0, 0, 0, 0, f);
                 }
                 if let Some(b) = self.bar.as_ref() {
+                    let _ = SetWindowPos(b.hwnd, HWND_TOPMOST, 0, 0, 0, 0, f);
+                }
+                for b in &self.secondary_bars {
                     let _ = SetWindowPos(b.hwnd, HWND_TOPMOST, 0, 0, 0, 0, f);
                 }
             }
@@ -259,6 +263,9 @@ impl App {
             if let Some(b) = self.bar.as_mut() {
                 b.set_hidden(bar_away);
             }
+            for b in &mut self.secondary_bars {
+                b.set_hidden(bar_away);
+            }
         }
         if let Some(b) = self.bar.as_mut() {
             b.set_over_app(on && !bar_away);
@@ -269,8 +276,19 @@ impl App {
                 }
             }
         }
+        for b in &mut self.secondary_bars {
+            b.set_over_app(on && !bar_away);
+            if on && !bar_away {
+                unsafe {
+                    let _ = SetWindowPos(b.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
         // the same refresh asks whether a maximized window sits under the bar (its solid mode, if on)
         if let Some(b) = self.bar.as_mut() {
+            b.poll_covered();
+        }
+        for b in &mut self.secondary_bars {
             b.poll_covered();
         }
     }
@@ -280,6 +298,9 @@ impl App {
             f.close();
         }
         if let Some(b) = self.bar.as_mut() {
+            b.set_open_extra(None);
+        }
+        for b in &mut self.secondary_bars {
             b.set_open_extra(None);
         }
     }
@@ -504,7 +525,13 @@ impl App {
         if let Some(b) = self.bar.as_mut() {
             b.sync_cfg(&self.dock.cfg);
         }
-        if old.secondary_docks != self.dock.cfg.secondary_docks || old.dock_position != self.dock.cfg.dock_position {
+        for b in &mut self.secondary_bars {
+            b.sync_cfg(&self.dock.cfg);
+        }
+        if old.secondary_docks != self.dock.cfg.secondary_docks
+            || old.dock_position != self.dock.cfg.dock_position
+            || old.menu_bar_all_monitors != self.dock.cfg.menu_bar_all_monitors
+        {
             self.reconcile_displays();
         }
         self.sync_config(self.dock.hwnd, done);
@@ -535,6 +562,39 @@ impl App {
             let mut dock = Dock::new(hwnd, self.dock.cfg.clone(), d);
             dock.start();
             self.secondary.push(dock);
+        }
+        // Secondary top menu bars (one per non-primary monitor when enabled)
+        let wanted_bars = if self.bar.is_some() && self.dock.cfg.menu_bar_all_monitors {
+            display::secondary()
+        } else {
+            Vec::new()
+        };
+        self.secondary_bars.retain_mut(|b| {
+            if let Some(d) = wanted_bars.iter().find(|d| d.id == b.display.id) {
+                if *d != b.display {
+                    b.display = *d;
+                    b.sync_cfg(&self.dock.cfg);
+                }
+                true
+            } else {
+                b.shutdown();
+                false
+            }
+        });
+        for d in wanted_bars {
+            if self.secondary_bars.iter().any(|b| b.display.id == d.id) { continue; }
+            let mut b = menubar::MenuBar::new_on(
+                menubar::create_window(),
+                d,
+                self.dock.cfg.tray_icons,
+                self.dock.cfg.ai_usage,
+                self.dock.cfg.battery_percent,
+            );
+            b.set_solid_option(self.dock.cfg.menu_bar_solid);
+            b.set_reduce_motion(self.dock.cfg.reduce_motion);
+            b.sync_cfg(&self.dock.cfg);
+            b.start();
+            self.secondary_bars.push(b);
         }
     }
 
@@ -581,10 +641,16 @@ impl App {
                             if let Some(b) = self.bar.as_mut() {
                                 b.shell_restarted();
                             }
+                            for b in &mut self.secondary_bars {
+                                b.shell_restarted();
+                            }
                             self.dock.shell_restarted();
                             for d in &mut self.secondary { d.shell_restarted(); }
                         }
                         if let Some(b) = self.bar.as_mut() {
+                            b.ensure_reservation();
+                        }
+                        for b in &mut self.secondary_bars {
                             b.ensure_reservation();
                         }
                         self.dock.ensure_reservation();
@@ -612,6 +678,9 @@ impl App {
                 if let Some(b) = self.bar.as_mut() {
                     b.on_foreground(HWND(h as *mut _));
                 }
+                for b in &mut self.secondary_bars {
+                    b.on_foreground(HWND(h as *mut _));
+                }
                 if let Some(g) = self.genie.as_mut() {
                     g.on_foreground_or_moved(HWND(h as *mut _));
                 }
@@ -627,8 +696,13 @@ impl App {
                     self.genie.as_mut().unwrap().on_minimize_start(HWND(h as *mut _), icon, pour);
                 }
             }
-            Ev::Bar(be) => {
-                let Some(b) = self.bar.as_mut() else { return true };
+            Ev::Bar(source, be) => {
+                let is_primary = source == HWND::default() || self.bar.as_ref().is_some_and(|b| b.hwnd == source);
+                let b = if is_primary {
+                    match self.bar.as_mut() { Some(b) => b, None => return true }
+                } else {
+                    match self.secondary_bars.iter_mut().find(|b| b.hwnd == source) { Some(b) => b, None => return true }
+                };
                 b.auto_hide_dock = self.dock.auto_hide();
                 match b.handle(be) {
                     Some(menubar::BarAct::Quit) => return false,
@@ -730,7 +804,7 @@ mod monitor_tests {
         cfg.hide_taskbar = false;
         cfg.badges = false;
         let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(),
-            genie: None, bar: None, fly: None, win: None, win_widgets: false, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: None, started: [false; 4] };
+            genie: None, bar: None, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: None, started: [false; 4] };
         app.reconcile_displays();
         assert_eq!(app.secondary.len(), displays.len());
         let first = app.secondary[0].hwnd;
@@ -967,7 +1041,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     let want_widgets = cfg.desktop_widgets;
     let want_switcher = cfg.app_switcher;
     let started = [cfg.menu_bar, want_widgets, want_switcher, cfg.claude_usage_oauth];
-    let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(), genie, bar, fly: None, win: None, win_widgets: false, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: taskbar::explorer_pid(), started };
+    let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(), genie, bar, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: taskbar::explorer_pid(), started };
     app.apply_genie_timing();
     if app.dock.config().launchpad_style == "classic" {
         flyout::warm_backdrop(); // only the full-screen Launchpad draws over it (~8 MB at 1080p)
@@ -1078,6 +1152,9 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
             g.stop();
         }
         if let Some(b) = app.bar.as_mut() {
+            b.shutdown();
+        }
+        for b in &mut app.secondary_bars {
             b.shutdown();
         }
         for d in &mut app.secondary { destroy_dock(d); }

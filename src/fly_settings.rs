@@ -29,6 +29,7 @@ pub enum Key {
     Badges,
     HideTaskbar,
     MenuBar,
+    MenuBarAllMonitors,
     Widgets,
     Switcher,
     ThisScreen,
@@ -312,6 +313,7 @@ pub fn apply(c: &mut Config, k: Key, v: f64) -> bool {
         Key::Badges => Some(&mut c.badges),
         Key::HideTaskbar => Some(&mut c.hide_taskbar),
         Key::MenuBar => Some(&mut c.menu_bar),
+        Key::MenuBarAllMonitors => Some(&mut c.menu_bar_all_monitors),
         Key::Widgets => Some(&mut c.desktop_widgets),
         Key::Switcher => Some(&mut c.app_switcher),
         Key::ThisScreen => Some(&mut c.switcher_this_screen),
@@ -481,6 +483,7 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
         2 => {
             let mut bar = vec![Row::Switch(Key::MenuBar, "Menu bar")];
             if c.menu_bar {
+                bar.push(Row::Switch(Key::MenuBarAllMonitors, "Mostrar Barra de Menus em todos os monitores"));
                 bar.push(Row::Switch(Key::BatteryPct, "Battery percentage"));
                 bar.push(Row::Switch(Key::TrayIcons, "Tray icons in the menu bar"));
                 bar.push(Row::Switch(Key::AiUsage, "AI usage in the menu bar"));
@@ -852,6 +855,7 @@ fn value_of(c: &Config, k: Key) -> f64 {
         Key::Badges => b(c.badges),
         Key::HideTaskbar => b(c.hide_taskbar),
         Key::MenuBar => b(c.menu_bar),
+        Key::MenuBarAllMonitors => b(c.menu_bar_all_monitors),
         Key::Widgets => b(c.desktop_widgets),
         Key::Switcher => b(c.app_switcher),
         Key::ThisScreen => b(c.switcher_this_screen),
@@ -879,9 +883,9 @@ fn note_h(ui: &Ui, s: &str, w: f32) -> f32 {
     lines.len() as f32 * ui.line_h(11.5, 400) + 16.0
 }
 
-const ALL: [Key; 66] = [
+const ALL: [Key; 67] = [
     Key::IconSize, Key::Magnify, Key::AutoHide, Key::Recents, Key::WindowFan, Key::Downloads, Key::Batteries, Key::Tiles, Key::Badges,
-    Key::HideTaskbar, Key::MenuBar, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::UseArke, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
+    Key::HideTaskbar, Key::MenuBar, Key::MenuBarAllMonitors, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::UseArke, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
     Key::TrayIcons, Key::SecondaryDocks, Key::Genie, Key::GenieMs, Key::MagnifySpeed, Key::HideDelay, Key::HideSpeed, Key::ReduceMotion,
     Key::Language, Key::InterfaceFont, Key::LaunchpadStyle, Key::Seasonal, Key::Snow, Key::LiveGlass, Key::LaunchBounce, Key::BounceUntilOpened,
     Key::DockTint, Key::DockTintColor, Key::DockTintStrength, Key::DockGap, Key::DockPosition, Key::MenuBarSolid,
@@ -986,7 +990,7 @@ impl Content for Settings {
 
     fn left_sidebar(&self) -> Option<(f32, (u8, u8, u8, u8))> {
         let dark = self.cfg.is_dark(crate::sysctl::dark());
-        let side_bg = if dark { (0x22, 0x23, 0x28, 0xEC) } else { (0xF2, 0xF2, 0xF0, 0xF4) };
+        let side_bg = if dark { (0x1E, 0x1F, 0x24, 0xC4) } else { (0xF2, 0xF1, 0xEF, 0xB8) };
         Some((SIDE_W + 36.0, side_bg))
     }
 
@@ -1047,50 +1051,45 @@ impl Content for Settings {
 
         traffic_lights(ui, TITLE_H / 2.0 + 2.0);
 
-        // Translucent macOS-style Search pill inside sidebar
+        // White frosted macOS 27 Search capsule inside sidebar
         let sby = TITLE_H + 14.0;
-        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 30.0);
+        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 29.0);
         if self.search_focus {
-            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 33.0, 16.5, (ACCENT.0, ACCENT.1, ACCENT.2, 0xB8));
+            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 32.0, 16.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xB8));
         } else {
-            ui.fill(-0.6, sby - 0.6, SIDE_W + 1.2, 31.2, 15.6, if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x0A) });
+            ui.fill(-0.6, sby - 0.6, SIDE_W + 1.2, 30.2, 15.1, if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x16) });
         }
-        ui.fill(0.0, sby, SIDE_W, 30.0, 15.0, if dark { (255, 255, 255, 0x0E) } else { (0, 0, 0, 0x08) });
-        ui.glyph(13.0, sby + 15.0, '\u{E721}', 11.5, fg_muted(0xD8));
+        ui.fill(0.0, sby, SIDE_W, 29.0, 14.5, if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xCC) });
+        ui.glyph(12.5, sby + 14.5, '\u{E721}', 11.0, fg_muted(0xCC));
         let query_show = if self.search.is_empty() {
             if self.search_focus { "|" } else { "Buscar" }
         } else {
             self.search.as_str()
         };
-        let qcol = if self.search.is_empty() && !self.search_focus { fg_muted(0xD0) } else { fg(0xFF) };
-        ui.text_mid(29.0, sby + 14.5, query_show, 12.5, 400, qcol, SIDE_W - 50.0);
+        let qcol = if self.search.is_empty() && !self.search_focus { fg_muted(0xC8) } else { fg(0xFF) };
+        ui.text_mid(28.0, sby + 14.0, query_show, 12.5, 400, qcol, SIDE_W - 48.0);
         if !self.search.is_empty() {
-            ui.hit(ID_SEARCH_CLEAR, SIDE_W - 24.0, sby + 4.0, 20.0, 20.0);
-            ui.text_mid(SIDE_W - 16.0, sby + 14.5, "×", 13.5, 600, fg_muted(0xE0), 0.0);
+            ui.hit(ID_SEARCH_CLEAR, SIDE_W - 23.0, sby + 4.0, 20.0, 20.0);
+            ui.text_mid(SIDE_W - 15.0, sby + 14.0, "×", 13.0, 600, fg_muted(0xE0), 0.0);
         }
-
-        // Profile / Golden Glass brand row
-        let py = sby + 42.0;
-        ui.circle(17.0, py + 16.0, 16.0, (0x34, 0xC7, 0x59, 0xFF));
-        ui.glyph(17.0, py + 16.0, '\u{E790}', 14.5, white(0xFF));
-        ui.text(40.0, py + 1.0, "Golden Glass", 13.5, 700, fg(0xFF), SIDE_W - 42.0);
-        ui.text(40.0, py + 18.0, "Personalização", 11.0, 400, fg_muted(0xD0), SIDE_W - 42.0);
 
         let top = TITLE_H + 14.0;
         let bottom = top + PANE_H;
-        let mut sy = py + 48.0;
+        let mut sy = sby + 44.0;
         for (i, &(name, icon, (r, g, b))) in PANES.iter().enumerate() {
-            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 33.0);
-            if i == self.pane {
-                ui.fill(0.0, sy, SIDE_W, 33.0, 8.5, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
-            } else if hov {
-                ui.fill(0.0, sy, SIDE_W, 33.0, 8.5, pill_bg);
+            if i == 3 {
+                sy += 12.0; // clean macOS section spacer
             }
-            // Exact macOS reference sidebar icons: colored rounded-square tiles
-            ui.fill(7.0, sy + 5.5, 22.0, 22.0, 6.0, (r, g, b, 255));
-            ui.glyph(18.0, sy + 16.5, icon, 11.5, white(0xFF));
-            ui.text_mid(37.0, sy + 16.5, t(name), 13.5, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 43.0);
-            sy += 36.0;
+            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 29.0);
+            if i == self.pane {
+                ui.fill(0.0, sy, SIDE_W, 29.0, 7.5, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+            } else if hov {
+                ui.fill(0.0, sy, SIDE_W, 29.0, 7.5, pill_bg);
+            }
+            ui.fill(6.0, sy + 4.5, 20.0, 20.0, 5.5, (r, g, b, 255));
+            ui.glyph(16.0, sy + 14.5, icon, 10.5, white(0xFF));
+            ui.text_mid(34.0, sy + 14.5, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xF0) }, SIDE_W - 40.0);
+            sy += 31.0;
         }
         let due = self.restart_due();
         if due {
@@ -1107,12 +1106,14 @@ impl Content for Settings {
         let nav_border = if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) };
         let nav_bg = if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xFF) };
         let hy = TITLE_H / 2.0 + 2.0;
-        ui.fill(x - 0.8, hy - 15.8, 65.6, 31.6, 15.8, nav_border);
-        ui.fill(x, hy - 15.0, 64.0, 30.0, 15.0, nav_bg);
-        ui.text_mid(x + 11.5, hy - 1.0, "‹", 18.0, 500, fg(0xE6), 0.0);
-        ui.fill(x + 32.0, hy - 8.0, 1.0, 16.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) });
-        ui.text_mid(x + 44.5, hy - 1.0, "›", 18.0, 500, fg_muted(0xA8), 0.0);
-        ui.text_mid(x + 78.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 84.0);
+        // Soft drop shadow + crisp white pill matching macOS Golden Gate
+        ui.fill(x - 0.5, hy - 14.0, 67.0, 31.0, 15.5, (0, 0, 0, if dark { 0x30 } else { 0x0C }));
+        ui.fill(x - 0.8, hy - 15.8, 67.6, 31.6, 15.8, nav_border);
+        ui.fill(x, hy - 15.0, 66.0, 30.0, 15.0, nav_bg);
+        ui.text_mid(x + 12.0, hy - 1.0, "‹", 19.0, 500, fg(0xE8), 0.0);
+        ui.fill(x + 33.0, hy - 8.5, 1.0, 17.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x14) });
+        ui.text_mid(x + 45.5, hy - 1.0, "›", 19.0, 500, fg_muted(0x9C), 0.0);
+        ui.text_mid(x + 80.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 86.0);
 
         // Fixed 1:1 scrollable right viewport
         let view_y = top + 16.0;
@@ -1204,34 +1205,41 @@ impl Content for Settings {
                 y += ch + 16.0;
             }
 
-            // Crisp Live Dock Preview card on the Dock page
+            // Polished mini-desktop Liquid Glass Dock preview card on the Dock page
             if self.pane == 0 {
-                let ch = 68.0;
-                let card_bg = if dark { (0x22, 0x2A, 0x3A, 0xD8) } else { (0xE8, 0xEE, 0xF8, 0xFF) };
-                let card_border = if dark { (255, 255, 255, 0x0E) } else { (0, 0, 0, 0x06) };
-                ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 15.0, card_border);
-                ui.fill(x, y, pw, ch, 14.0, card_bg);
-                let base_sz = (self.cfg.icon_size as f32 * 0.42).clamp(18.0, 34.0);
-                let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.45)).min(42.0);
-                let colors = [
-                    (0x0A, 0x84, 0xFF),
-                    (0x34, 0xC7, 0x59),
-                    (0xFF, 0x9F, 0x0A),
-                    (0xBF, 0x5A, 0xF2),
-                    (0xFF, 0x45, 0x3A),
+                let ch = 82.0;
+                // Sky + horizon desktop wallpaper background
+                ui.fill(x, y, pw, ch, 14.0, if dark { (0x1B, 0x22, 0x36, 0xFF) } else { (0xC6, 0xDC, 0xF5, 0xFF) });
+                ui.fill(x, y + 48.0, pw, ch - 48.0, 10.0, if dark { (0x12, 0x18, 0x27, 0xFF) } else { (0x98, 0xB8, 0xDE, 0xFF) });
+                ui.fill(x, y + 46.0, pw, 6.0, 3.0, if dark { (255, 255, 255, 0x0A) } else { (255, 255, 255, 0x38) });
+                let base_sz = (self.cfg.icon_size as f32 * 0.44).clamp(18.0, 32.0);
+                let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.38)).min(38.0);
+                let icons: [((u8, u8, u8), char); 5] = [
+                    ((0x0A, 0x84, 0xFF), '\u{E774}'),
+                    ((0x34, 0xC7, 0x59), '\u{E8BD}'),
+                    ((0xFF, 0x9F, 0x0A), '\u{E707}'),
+                    ((0xBF, 0x5A, 0xF2), '\u{E771}'),
+                    ((0x8E, 0x8E, 0x93), '\u{E713}'),
                 ];
-                let gap = 8.0;
-                let total_w: f32 = (0..5).map(|i| if i == 2 { mag_sz } else { base_sz }).sum::<f32>() + gap * 4.0 + 24.0;
+                let gap = 9.0;
+                let total_w: f32 = (0..5).map(|i| if i == 2 { mag_sz } else { base_sz }).sum::<f32>() + gap * 4.0 + 26.0;
                 let pill_x = x + (pw - total_w) / 2.0;
-                let pill_h = mag_sz.max(base_sz) + 12.0;
-                let pill_y = y + ch - pill_h - 6.0;
-                let tint = self.cfg.dock_tint_rgba(dark).unwrap_or(if dark { (255, 255, 255, 0x22) } else { (255, 255, 255, 0xC8) });
+                let pill_h = base_sz + 14.0;
+                let pill_y = y + ch - pill_h - 8.0;
+                let glass_rim = if dark { (255, 255, 255, 0x24) } else { (255, 255, 255, 0xCC) };
+                let tint = self.cfg.dock_tint_rgba(dark).unwrap_or(if dark { (255, 255, 255, 0x26) } else { (255, 255, 255, 0x9E) });
+                ui.fill(pill_x - 1.0, pill_y - 1.0, total_w + 2.0, pill_h + 2.0, (pill_h + 2.0) * 0.36, glass_rim);
                 ui.fill(pill_x, pill_y, total_w, pill_h, pill_h * 0.36, tint);
-                let mut ix = pill_x + 12.0;
-                for (i, &(cr, cg, cb)) in colors.iter().enumerate() {
+                let mut ix = pill_x + 13.0;
+                for (i, &((cr, cg, cb), glyph)) in icons.iter().enumerate() {
                     let sz = if i == 2 { mag_sz } else { base_sz };
-                    let iy = pill_y + pill_h - sz - 6.0;
+                    let iy = pill_y + pill_h - sz - 8.0;
+                    ui.fill(ix, iy + 1.5, sz, sz, sz * 0.24, (0, 0, 0, 0x24));
                     ui.fill(ix, iy, sz, sz, sz * 0.24, (cr, cg, cb, 255));
+                    ui.glyph(ix + sz / 2.0, iy + sz / 2.0, glyph, sz * 0.48, white(0xF5));
+                    if i == 0 || i == 2 {
+                        ui.circle(ix + sz / 2.0, pill_y + pill_h - 3.5, 1.5, if dark { white(0xD8) } else { (0, 0, 0, 0x55) });
+                    }
                     ix += sz + gap;
                 }
                 y += ch + 14.0;
@@ -1304,12 +1312,12 @@ impl Content for Settings {
         self.max_scroll = (content_h - view_h).max(0.0);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll);
 
-        // Subtle macOS overlay scrollbar thumb when content exceeds the 1:1 viewport
+        // Ultra-slim macOS overlay scrollbar thumb when content overflows
         if self.max_scroll > 0.0 {
-            let thumb_h = (view_h * (view_h / content_h.max(1.0))).clamp(28.0, view_h - 12.0);
+            let thumb_h = (view_h * (view_h / content_h.max(1.0))).clamp(28.0, view_h - 16.0);
             let frac = (self.scroll / self.max_scroll).clamp(0.0, 1.0);
             let thumb_y = view_y + 4.0 + frac * (view_h - thumb_h - 8.0);
-            ui.fill(x + pw + 6.0, thumb_y, 5.0, thumb_h, 2.5, if dark { (255, 255, 255, 0x45) } else { (0, 0, 0, 0x2E) });
+            ui.fill(x + pw + 7.0, thumb_y, 3.5, thumb_h, 1.75, if dark { (255, 255, 255, 0x36) } else { (0, 0, 0, 0x1E) });
         }
 
         bottom
