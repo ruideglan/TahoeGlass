@@ -372,8 +372,8 @@ fn paint(
     paint.anti_alias = true;
     // Frosted Liquid Glass body with vibrancy and the user's configured DockTint ("Tom do vidro")
     let (tint, a0, a1, fallback) = if let Some(t) = user_tint {
-        let fb = Color::from_rgba8(t.2, t.1, t.0, t.3.max(0xC8));
-        (t, if dark { 0x22u8 } else { 0x52u8 }, if dark { 0x12u8 } else { 0x34u8 }, fb)
+        let fb = Color::from_rgba8(t.0, t.1, t.2, t.3.max(0xC8));
+        (t, if dark { 0x10u8 } else { 0x2Eu8 }, if dark { 0x06u8 } else { 0x1Au8 }, fb)
     } else if dark {
         ((0x18, 0x1E, 0x2A, 0x70), 0x26u8, 0x16u8, Color::from_rgba8(0x22, 0x26, 0x32, 0xEC))
     } else {

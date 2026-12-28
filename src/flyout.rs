@@ -1207,8 +1207,12 @@ impl Flyout {
             }
             if let Some(u) = self.under.as_ref() {
                 let (tint, a0, a1) = match user_tint {
-                    Some(t) => (t, 0x24u8, 0x10u8),
-                    None => ((0x1A, 0x1E, 0x28, 0x78), 0x28u8, 0x14u8),
+                    Some(t) => (t, if dark { 0x12u8 } else { 0x26u8 }, if dark { 0x06u8 } else { 0x12u8 }),
+                    None => if dark {
+                        ((0x1A, 0x1E, 0x28, 0x78), 0x24u8, 0x10u8)
+                    } else {
+                        ((0xF4, 0xF7, 0xFC, 0x92), 0x50u8, 0x32u8)
+                    },
                 };
                 if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, 14.0 * s, (0.0, 0.0), (0.0, 0.0)) {
                     gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, a0, a1);
@@ -1220,7 +1224,7 @@ impl Flyout {
                 paint.anti_alias = true;
                 pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
             }
-            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.15 * s, 0x94, 0x46);
+            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.15 * s, if dark { 0x94 } else { 0xD0 }, if dark { 0x46 } else { 0x78 });
         } else {
             // shadow + panel (for full window panels like Settings)
             if let Some(path) = gfx::rrect(MARGIN * s, MARGIN * s, w * s, panel_h * s, 16.0 * s) {

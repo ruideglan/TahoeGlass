@@ -472,6 +472,9 @@ impl App {
                     Key::MenuBarSolid => {
                         if let Some(b) = self.bar.as_mut() { b.set_solid_option(c.menu_bar_solid); }
                     }
+                    Key::DynamicIsland | Key::MenuPosLogo | Key::MenuPosApp | Key::MenuPosMenus | Key::MenuPosStatus | Key::MenuPosClock | Key::MenuPosIsland | Key::Appearance => {
+                        if let Some(b) = self.bar.as_mut() { b.refresh(); }
+                    }
                     Key::ReduceMotion => {
                         if let Some(b) = self.bar.as_mut() { b.set_reduce_motion(c.reduce_motion); }
                     }

@@ -189,7 +189,7 @@ impl Content for SetupWizard {
         // Step content
         match self.step {
             0 => {
-                ui.text(0.0, y, "Bem-vindo ao TahoeGlass", 20.0, 700, white(0xFF), w);
+                ui.text(0.0, y, "Bem-vindo ao Golden Glass", 20.0, 700, white(0xFF), w);
                 y += 28.0;
                 y += ui.text_wrap(0.0, y, "Configure sua barra de menus Liquid Glass e a dock em poucos segundos.", 12.5, 400, white(0xB8), w);
                 y += 18.0;
@@ -197,13 +197,13 @@ impl Content for SetupWizard {
                 y += self.toggle_card(
                     ui, ID_HIDE_TASKBAR, 0.0, y, w,
                     "Ocultar a barra de tarefas do Windows",
-                    "Substitui a taskbar nativa pela dock e barra superior do TahoeGlass.",
+                    "Substitui a taskbar nativa pela dock e barra superior do Golden Glass.",
                     self.hide_taskbar,
                 ) + 10.0;
                 y += self.toggle_card(
                     ui, ID_AUTOSTART, 0.0, y, w,
                     "Iniciar automaticamente com o Windows",
-                    "Mantém o TahoeGlass ativo ao ligar o computador.",
+                    "Mantém o Golden Glass ativo ao ligar o computador.",
                     self.autostart,
                 ) + 10.0;
             }

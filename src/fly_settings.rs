@@ -85,6 +85,15 @@ pub enum Key {
     ControlCenterScale,
     /// Show Task Manager in the Finder/desktop menu bar
     MenuTaskMgr,
+    /// Show the audio Dynamic Island pill in the menu bar
+    DynamicIsland,
+    /// Menu bar section placement (0 left, 1 center, 2 right)
+    MenuPosLogo,
+    MenuPosApp,
+    MenuPosMenus,
+    MenuPosStatus,
+    MenuPosClock,
+    MenuPosIsland,
 }
 
 pub enum Change {
@@ -108,7 +117,11 @@ const PREVIEWS: [&str; 2] = ["fan", "picker"];
 const PREVIEW_NAMES: [&str; 2] = ["Fan", "Previews"];
 const POS_NAMES: [&str; 3] = ["Left", "Bottom", "Right"];
 /// the choice rows, in the order their option ids are numbered (ID_CHOICE + 10 * row + option)
-const CHOICES: [Key; 6] = [Key::LaunchpadStyle, Key::Seasonal, Key::DockTint, Key::DockTintColor, Key::WindowPreview, Key::Appearance];
+const CHOICES: [Key; 12] = [
+    Key::LaunchpadStyle, Key::Seasonal, Key::DockTint, Key::DockTintColor, Key::WindowPreview, Key::Appearance,
+    Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
+];
+const BAR_SIDE_NAMES: [&str; 3] = ["Left", "Center", "Right"];
 const APPEARANCE_NAMES: [&str; 3] = ["Auto", "Light", "Dark"];
 const TINT_NAMES: [&str; 5] = ["None", "Auto", "Dark", "Light", "Colour"];
 const TINT_COLOR_NAMES: [&str; 6] = ["Blue", "Purple", "Pink", "Orange", "Green", "Custom…"];
@@ -229,6 +242,43 @@ pub fn apply(c: &mut Config, k: Key, v: f64) -> bool {
             return changed;
         }
         Key::MenuTaskMgr => Some(&mut c.menu_task_mgr),
+        Key::DynamicIsland => Some(&mut c.dynamic_island),
+        Key::MenuPosLogo => {
+            let s = config::BAR_SIDES[(v.round() as usize).min(config::BAR_SIDES.len() - 1)];
+            let changed = c.menu_pos_logo != s;
+            c.menu_pos_logo = s.into();
+            return changed;
+        }
+        Key::MenuPosApp => {
+            let s = config::BAR_SIDES[(v.round() as usize).min(config::BAR_SIDES.len() - 1)];
+            let changed = c.menu_pos_app != s;
+            c.menu_pos_app = s.into();
+            return changed;
+        }
+        Key::MenuPosMenus => {
+            let s = config::BAR_SIDES[(v.round() as usize).min(config::BAR_SIDES.len() - 1)];
+            let changed = c.menu_pos_menus != s;
+            c.menu_pos_menus = s.into();
+            return changed;
+        }
+        Key::MenuPosStatus => {
+            let s = config::BAR_SIDES[(v.round() as usize).min(config::BAR_SIDES.len() - 1)];
+            let changed = c.menu_pos_status != s;
+            c.menu_pos_status = s.into();
+            return changed;
+        }
+        Key::MenuPosClock => {
+            let s = config::BAR_SIDES[(v.round() as usize).min(config::BAR_SIDES.len() - 1)];
+            let changed = c.menu_pos_clock != s;
+            c.menu_pos_clock = s.into();
+            return changed;
+        }
+        Key::MenuPosIsland => {
+            let s = config::BAR_SIDES[(v.round() as usize).min(config::BAR_SIDES.len() - 1)];
+            let changed = c.menu_pos_island != s;
+            c.menu_pos_island = s.into();
+            return changed;
+        }
         Key::Snow => Some(&mut c.snow),
         Key::AutoHide => Some(&mut c.auto_hide),
         Key::Recents => Some(&mut c.show_recents),
@@ -404,8 +454,19 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 bar.push(Row::Switch(Key::MenuBarSolid, "Solid menu bar when a window is maximized"));
                 bar.push(Row::Switch(Key::MenuBarFullscreen, "Menu bar over full-screen apps"));
                 bar.push(Row::Switch(Key::MenuTaskMgr, "Task Manager in desktop menu"));
+                bar.push(Row::Switch(Key::DynamicIsland, "Dynamic Island (audio)"));
             }
             v.push(("", bar));
+            if c.menu_bar {
+                v.push(("Menu bar layout", vec![
+                    Row::Choice(Key::MenuPosLogo, "Apple logo position", &BAR_SIDE_NAMES),
+                    Row::Choice(Key::MenuPosApp, "App name position", &BAR_SIDE_NAMES),
+                    Row::Choice(Key::MenuPosMenus, "App menus position", &BAR_SIDE_NAMES),
+                    Row::Choice(Key::MenuPosIsland, "Dynamic Island position", &BAR_SIDE_NAMES),
+                    Row::Choice(Key::MenuPosStatus, "Status icons position", &BAR_SIDE_NAMES),
+                    Row::Choice(Key::MenuPosClock, "Clock position", &BAR_SIDE_NAMES),
+                ]));
+            }
             v.push(("", vec![Row::Switch(Key::HideTaskbar, "Hide the Windows taskbar")]));
         }
         3 => {
@@ -708,6 +769,13 @@ fn value_of(c: &Config, k: Key) -> f64 {
         Key::Appearance => config::APPEARANCES.iter().position(|l| *l == c.appearance).unwrap_or(0) as f64,
         Key::ControlCenterScale => c.cc_scale,
         Key::MenuTaskMgr => b(c.menu_task_mgr),
+        Key::DynamicIsland => b(c.dynamic_island),
+        Key::MenuPosLogo => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_logo).unwrap_or(0) as f64,
+        Key::MenuPosApp => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_app).unwrap_or(0) as f64,
+        Key::MenuPosMenus => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_menus).unwrap_or(0) as f64,
+        Key::MenuPosStatus => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_status).unwrap_or(2) as f64,
+        Key::MenuPosClock => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_clock).unwrap_or(2) as f64,
+        Key::MenuPosIsland => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_island).unwrap_or(1) as f64,
         Key::DockGap => c.dock_gap,
         Key::Snow => b(c.snow),
         Key::AutoHide => b(c.auto_hide),
@@ -746,14 +814,15 @@ fn note_h(ui: &Ui, s: &str, w: f32) -> f32 {
     lines.len() as f32 * ui.line_h(11.5, 400) + 16.0
 }
 
-const ALL: [Key; 52] = [
+const ALL: [Key; 59] = [
     Key::IconSize, Key::Magnify, Key::AutoHide, Key::Recents, Key::WindowFan, Key::Downloads, Key::Batteries, Key::Tiles, Key::Badges,
     Key::HideTaskbar, Key::MenuBar, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::UseArke, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
     Key::TrayIcons, Key::SecondaryDocks, Key::Genie, Key::GenieMs, Key::MagnifySpeed, Key::HideDelay, Key::HideSpeed, Key::ReduceMotion,
     Key::Language, Key::InterfaceFont, Key::LaunchpadStyle, Key::Seasonal, Key::Snow, Key::LiveGlass, Key::LaunchBounce, Key::BounceUntilOpened,
     Key::DockTint, Key::DockTintColor, Key::DockTintStrength, Key::DockGap, Key::DockPosition, Key::MenuBarSolid,
     Key::FullscreenReveal, Key::WindowPreview, Key::WindowDots, Key::ClickCycles, Key::MenuBarFullscreen,
-    Key::Appearance, Key::ControlCenterScale, Key::MenuTaskMgr,
+    Key::Appearance, Key::ControlCenterScale, Key::MenuTaskMgr, Key::DynamicIsland,
+    Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
 ];
 
 fn id_of(k: Key) -> u32 {

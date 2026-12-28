@@ -921,7 +921,7 @@ impl Dock {
             self.drawn.clear();
             self.wake();
         }
-        if (&old.dock_tint, &old.dock_tint_color, old.dock_tint_strength) != (&self.cfg.dock_tint, &self.cfg.dock_tint_color, self.cfg.dock_tint_strength) {
+        if (&old.dock_tint, &old.dock_tint_color, old.dock_tint_strength, &old.appearance) != (&self.cfg.dock_tint, &self.cfg.dock_tint_color, self.cfg.dock_tint_strength, &self.cfg.appearance) {
             self.drawn.clear();
             self.wake();
         }
@@ -2901,8 +2901,8 @@ impl Dock {
                 );
                 pm.fill_path(plate, &paint, FillRule::Winding, base, None);
             }
-            // the tint the user picked (Settings → Dock → Glass tint); none by default: clear glass as in 0.7.0
-            if let Some((r, g, b, a)) = self.cfg.dock_tint_rgba(self.system_dark) {
+            // the tint the user picked (Settings → Appearance → Glass tint); none by default: clear glass
+            if let Some((r, g, b, a)) = self.cfg.dock_tint_rgba(self.cfg.is_dark(self.system_dark)) {
                 let mut paint = Paint::default();
                 paint.anti_alias = true;
                 paint.set_color(Color::from_rgba8(b, g, r, a)); // the surface is BGRA

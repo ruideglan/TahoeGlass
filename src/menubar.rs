@@ -119,6 +119,74 @@ enum Item {
     Cc,
     Update,
     Clock,
+    Island,
+}
+
+#[derive(Clone, PartialEq)]
+struct IslandMedia {
+    title: String,
+    playing: bool,
+}
+
+static ISLAND_MEDIA: std::sync::Mutex<Option<IslandMedia>> = std::sync::Mutex::new(None);
+
+fn island_now() -> Option<IslandMedia> {
+    ISLAND_MEDIA.lock().ok()?.clone()
+}
+
+fn watch_island() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            use windows::Media::Control::{
+                GlobalSystemMediaTransportControlsSessionManager as Manager,
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
+            };
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            let mut mgr = None;
+            loop {
+                if mgr.is_none() {
+                    mgr = Manager::RequestAsync().and_then(|o| o.get()).ok();
+                }
+                let next = mgr.as_ref().and_then(|m| m.GetCurrentSession().ok()).and_then(|s| {
+                    let info = s.GetPlaybackInfo().ok()?;
+                    let status = info.PlaybackStatus().ok()?;
+                    if status != Playback::Playing && status != Playback::Paused {
+                        return None;
+                    }
+                    let props = s.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+                    let title = props.Title().ok()?.to_string();
+                    if title.trim().is_empty() {
+                        return None;
+                    }
+                    Some(IslandMedia {
+                        title,
+                        playing: status == Playback::Playing,
+                    })
+                });
+                if let Ok(mut g) = ISLAND_MEDIA.lock() {
+                    *g = next;
+                }
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+        });
+    });
+}
+
+fn island_toggle_play() {
+    std::thread::spawn(|| {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        if let Some(m) = Manager::RequestAsync().and_then(|o| o.get()).ok() {
+            if let Ok(s) = m.GetCurrentSession() {
+                let _ = s.TryTogglePlayPauseAsync().and_then(|o| o.get());
+            }
+        }
+    });
 }
 
 struct Slot {
@@ -293,14 +361,14 @@ pub fn key(vks: &[u8]) {
 fn confirm(owner: HWND, q: &str) -> bool {
     let t = shell::wide(q);
     unsafe {
-        MessageBoxW(owner, windows::core::PCWSTR(t.as_ptr()), w!("MacDock"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK
+        MessageBoxW(owner, windows::core::PCWSTR(t.as_ptr()), w!("Golden Glass"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK
     }
 }
 
 fn inform(owner: HWND, msg: &str) {
     let t = shell::wide(msg);
     unsafe {
-        MessageBoxW(owner, windows::core::PCWSTR(t.as_ptr()), w!("MacDock"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+        MessageBoxW(owner, windows::core::PCWSTR(t.as_ptr()), w!("Golden Glass"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
     }
 }
 
@@ -465,6 +533,7 @@ pub struct MenuBar {
     update: bool, // a newer release is out: dot on the logo, item in its menu
     battery: Option<(u8, bool, bool)>,
     net: Net,
+    island: Option<IslandMedia>,
     tracking: bool,
     dirty: bool,
     pub auto_hide_dock: bool,
@@ -481,11 +550,13 @@ impl MenuBar {
         let b = power();
         let n = read_net();
         watch_net();
+        watch_island();
         MenuBar {
             hwnd, shell: Shell::default(), dpi, screen_w: sw, screen_h: sh, appbar: false, hidden: false, over_app: false, tray, battery_pct,
             ai, ai_gen: u64::MAX, ai_label: String::new(), ai_pct: None, ai_available: false, ai_active: false,
             surface: None, dark_text: false, slots: Vec::new(), hover: None, open: None, target: HWND::default(),
             app_name: "File Explorer".into(), names: HashMap::new(), clock: clock_text(), update: false, battery: b, net: n,
+            island: island_now(),
             tracking: false, dirty: true, auto_hide_dock: false,
             solid_opt: false, covered: false, solid_mix: 0.0, solid_dark: false, reduce_motion: false,
         }
@@ -671,6 +742,11 @@ impl MenuBar {
             self.net = n;
             self.dirty = true;
         }
+        let isl = island_now();
+        if isl != self.island {
+            self.island = isl;
+            self.dirty = true;
+        }
     }
 
     /// Pick up a new AI usage summary: ring = the limit closest to running out, text = burn rate while busy.
@@ -723,7 +799,7 @@ impl MenuBar {
             }
             BarEv::Up(x) => {
                 let i = self.slot_at(x)?;
-                return self.click(i);
+                return self.click(i, x);
             }
             BarEv::RightUp(x) => {
                 let i = self.slot_at(x)?;
@@ -880,6 +956,11 @@ impl MenuBar {
         self.slots.iter().find(|s| s.item == item).map(|s| (self.px(s.x), self.px(s.x + s.w)))
     }
 
+    pub fn refresh(&mut self) {
+        self.dirty = true;
+        self.render();
+    }
+
     pub fn dpi(&self) -> f64 {
         self.dpi
     }
@@ -893,7 +974,7 @@ impl MenuBar {
         self.slots.iter().position(|s| x >= s.x - GAP && x < s.x + s.w + GAP)
     }
 
-    fn click(&mut self, i: usize) -> Option<BarAct> {
+    fn click(&mut self, i: usize, x_px: i32) -> Option<BarAct> {
         let s = &self.slots[i];
         let (l, r) = (self.px(s.x), self.px(s.x + s.w));
         match s.item {
@@ -903,6 +984,20 @@ impl MenuBar {
             Item::Battery => return Some(BarAct::Flyout(Extra::Battery, l, r)),
             Item::Net => return Some(BarAct::Flyout(Extra::Wifi, l, r)),
             Item::Cc => return Some(BarAct::Flyout(Extra::ControlCenter, l, r)),
+            Item::Island => {
+                // Right 28 DIPs of the Dynamic Island toggle Play/Pause; clicking the rest opens Control Center
+                let rel = x_px as f64 / self.dpi - s.x;
+                if rel >= s.w - 28.0 {
+                    island_toggle_play();
+                    if let Some(m) = self.island.as_mut() {
+                        m.playing = !m.playing;
+                        self.dirty = true;
+                        self.render();
+                    }
+                    return None;
+                }
+                return Some(BarAct::Flyout(Extra::ControlCenter, l, r));
+            }
             Item::Update => {
                 if let Some((v, url)) = crate::update::available() {
                     return self.offer_update(&v, &url);
@@ -934,7 +1029,7 @@ impl MenuBar {
                         continue;
                     }
                     self.render();
-                    return self.click(next);
+                    return self.click(next, x);
                 }
             }
             self.render();
@@ -1134,8 +1229,22 @@ impl MenuBar {
                         self.update = true;
                         return self.offer_update(&v, &url);
                     }
-                    Ok(None) => inform(self.hwnd, &crate::i18n::fmt!("MacDock {cur} is the latest version.", "MacDock {cur} 已是最新版本。")),
-                    Err(e) => inform(self.hwnd, &crate::i18n::fmt!("Could not check for updates: {e}.", "检查更新失败：{e}。")),
+                    Ok(None) => {
+                        let msg = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
+                            format!("Golden Glass {cur} já é a versão mais recente.")
+                        } else {
+                            crate::i18n::fmt!("Golden Glass {cur} is the latest version.", "Golden Glass {cur} 已是最新版本。")
+                        };
+                        inform(self.hwnd, &msg);
+                    }
+                    Err(e) => {
+                        let msg = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
+                            format!("Não foi possível verificar atualizações: {e}.")
+                        } else {
+                            crate::i18n::fmt!("Could not check for updates: {e}.", "检查更新失败：{e}。")
+                        };
+                        inform(self.hwnd, &msg);
+                    }
                 }
                 self.update = crate::update::available().is_some();
                 self.dirty = true;
@@ -1151,23 +1260,23 @@ impl MenuBar {
         let cur = crate::update::CURRENT;
         let q = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
             format!(
-                "TahoeGlass {v} está disponível (versão atual: {cur}).\n\nInstalar agora? O app vai baixar, validar o SHA-256 e reiniciar.\n\nSim: instalar e reiniciar\nNão: abrir página da release"
+                "Golden Glass {v} está disponível (versão atual: {cur}).\n\nInstalar agora? O app vai baixar, validar o SHA-256 e reiniciar.\n\nSim: instalar e reiniciar\nNão: abrir página da release"
             )
         } else {
-            crate::i18n::fmt!("TahoeGlass {v} is available (you have {cur}).
+            crate::i18n::fmt!("Golden Glass {v} is available (you have {cur}).
 
-Install it now? TahoeGlass downloads it, checks it and restarts.
+Install it now? Golden Glass downloads it, checks it and restarts.
 
 Yes: install and restart
-No: open the release page", "发现新版本 TahoeGlass {v}，当前版本为 {cur}。
+No: open the release page", "发现新版本 Golden Glass {v}，当前版本为 {cur}。
 
-是否立即安装？TahoeGlass 将下载并校验更新，然后重新启动。
+是否立即安装？Golden Glass 将下载并校验更新，然后重新启动。
 
 是：安装并重启
 否：打开发布页面")
         };
         let t = shell::wide(&q);
-        let answer = unsafe { MessageBoxW(self.hwnd, windows::core::PCWSTR(t.as_ptr()), w!("TahoeGlass"), MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST) };
+        let answer = unsafe { MessageBoxW(self.hwnd, windows::core::PCWSTR(t.as_ptr()), w!("Golden Glass"), MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST) };
         if answer == IDNO {
             shell::launch(url);
         }
@@ -1193,11 +1302,16 @@ No: open the release page", "发现新版本 TahoeGlass {v}，当前版本为 {c
         match crate::update::take_install()? {
             Ok(_) => Some(BarAct::Restart),
             Err((v, url, e)) => {
-                if confirm(self.hwnd, &crate::i18n::fmt!("Could not install MacDock {v}: {e}.
+                let msg = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
+                    format!("Não foi possível instalar o Golden Glass {v}: {e}.\n\nAbrir a página da release para atualizar manualmente?")
+                } else {
+                    crate::i18n::fmt!("Could not install Golden Glass {v}: {e}.
 
-Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
+Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}。
 
-是否打开发布页面手动更新？")) {
+是否打开发布页面手动更新？")
+                };
+                if confirm(self.hwnd, &msg) {
                     shell::launch(&url);
                 }
                 None
@@ -1224,10 +1338,19 @@ Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
     }
 
     fn battery_text(&self) -> String {
-        match self.battery {
-            // macOS hides the number by default; we still show it when the battery runs low
-            Some((pct, ac, _)) if self.battery_pct || (pct <= 20 && !ac) => format!("{pct}%"),
-            _ => String::new(),
+        // Percentage is rendered cleanly inside the battery capsule icon.
+        String::new()
+    }
+
+    fn island_display_title(&self) -> String {
+        let Some(m) = &self.island else { return String::new() };
+        let t = m.title.trim();
+        let max_chars = 24;
+        if t.chars().count() > max_chars {
+            let cut: String = t.chars().take(max_chars - 1).collect();
+            format!("{cut}…")
+        } else {
+            t.to_string()
         }
     }
 
@@ -1239,14 +1362,17 @@ Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
             Item::Menu(m) => self.text_w(crate::i18n::t(m), self.font(400)),
             Item::Chevron => self.text_w("\u{E70E}", self.glyph_font(11.0)),
             Item::Ai => 14.0 + if self.ai_label.is_empty() { 0.0 } else { 5.0 + self.text_w(&self.ai_label, self.font(400)) },
-            Item::Battery => {
-                let t = self.battery_text();
-                if t.is_empty() { 26.0 } else { self.text_w(&t, self.font(400)) + 6.0 + 26.0 }
-            }
+            Item::Battery => 30.0,
             Item::Net => if matches!(self.net, Net::WifiLimited | Net::WiredLimited) { 17.0 + NET_BANG } else { 17.0 },
             Item::Search => self.text_w("\u{E721}", self.glyph_font(GLYPH_PX)),
             Item::Apps => self.text_w("\u{F0E2}", self.glyph_font(GLYPH_PX)),
             Item::Cc => 17.0,
+            Item::Island => {
+                let title = self.island_display_title();
+                let tw = self.text_w(&title, self.font(500)).min(170.0);
+                // bars (18) + gap (6) + text + gap (8) + play/pause button (18)
+                (18.0 + 6.0 + tw + 8.0 + 18.0).clamp(110.0, 224.0)
+            }
             Item::Update => {
                 let lbl = if crate::i18n::lang() == crate::i18n::Lang::PtBr { "↓ Atualizar" } else { "↓ Update" };
                 self.text_w(lbl, self.font(600)) + 10.0
@@ -1256,35 +1382,73 @@ Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
     }
 
     fn layout(&mut self) {
-        let mut slots = Vec::new();
-        let mut x = SIDE;
-        for it in [Item::Logo, Item::App, Item::Menu("File"), Item::Menu("Edit"), Item::Menu("View"), Item::Menu("Window"), Item::Menu("Help")] {
-            let w = self.content_w(it) + PAD_X * 2.0;
-            slots.push(Slot { item: it, x: x + GAP, w });
-            x += w + GAP * 2.0;
+        let cfg = crate::config::Config::load();
+        let mut left_items = Vec::new();
+        let mut center_items = Vec::new();
+        let mut right_items = Vec::new();
+        let mut push_zone = |zone: &str, items: &[Item]| match zone {
+            "center" => center_items.extend_from_slice(items),
+            "right" => right_items.extend_from_slice(items),
+            _ => left_items.extend_from_slice(items),
+        };
+
+        push_zone(&cfg.menu_pos_logo, &[Item::Logo]);
+        push_zone(&cfg.menu_pos_app, &[Item::App]);
+        push_zone(&cfg.menu_pos_menus, &[Item::Menu("File"), Item::Menu("Edit"), Item::Menu("View"), Item::Menu("Window"), Item::Menu("Help")]);
+
+        if cfg.dynamic_island && self.island.is_some() {
+            push_zone(&cfg.menu_pos_island, &[Item::Island]);
         }
-        let mut right = vec![];
+
+        let mut status = Vec::new();
         if self.tray {
-            right.push(Item::Chevron);
+            status.push(Item::Chevron);
         }
         if self.ai && self.ai_available {
-            right.push(Item::Ai);
+            status.push(Item::Ai);
         }
         if self.battery.is_some() {
-            right.push(Item::Battery);
+            status.push(Item::Battery);
         }
-        right.extend([Item::Net, Item::Apps, Item::Search, Item::Cc]);
+        status.extend([Item::Net, Item::Apps, Item::Search, Item::Cc]);
         if self.update {
-            right.push(Item::Update);
+            status.push(Item::Update);
         }
-        right.push(Item::Clock);
-        let mut x = self.screen_w - SIDE;
-        for it in right.into_iter().rev() {
+        push_zone(&cfg.menu_pos_status, &status);
+        push_zone(&cfg.menu_pos_clock, &[Item::Clock]);
+
+        let mut slots = Vec::new();
+
+        // Left zone
+        let mut lx = SIDE;
+        for it in left_items {
             let w = self.content_w(it) + PAD_X * 2.0;
-            x -= w + GAP;
-            slots.push(Slot { item: it, x, w });
-            x -= GAP;
+            slots.push(Slot { item: it, x: lx + GAP, w });
+            lx += w + GAP * 2.0;
         }
+
+        // Right zone
+        let mut rx = self.screen_w - SIDE;
+        for it in right_items.into_iter().rev() {
+            let w = self.content_w(it) + PAD_X * 2.0;
+            rx -= w + GAP;
+            slots.push(Slot { item: it, x: rx, w });
+            rx -= GAP;
+        }
+
+        // Center zone (clamped between left and right zones to prevent overlap)
+        if !center_items.is_empty() {
+            let widths: Vec<f64> = center_items.iter().map(|&it| self.content_w(it) + PAD_X * 2.0).collect();
+            let total_w: f64 = widths.iter().sum::<f64>() + (center_items.len().saturating_sub(1) as f64) * (GAP * 2.0);
+            let min_x = lx + 6.0;
+            let max_x = (rx - total_w - 6.0).max(min_x);
+            let mut cx = ((self.screen_w - total_w) / 2.0).clamp(min_x, max_x);
+            for (it, w) in center_items.into_iter().zip(widths) {
+                slots.push(Slot { item: it, x: cx, w });
+                cx += w + GAP * 2.0;
+            }
+        }
+
         self.slots = slots;
     }
 
@@ -1357,11 +1521,45 @@ Open the release page to update by hand?", "安装 MacDock {v} 失败：{e}。
                     }
                 }
                 Item::Battery => {
-                    let t = self.battery_text();
-                    self.draw_text(&mut content, &t, self.font(400), cx, mid);
-                    let gx = if t.is_empty() { cx } else { cx + (self.text_w(&t, self.font(400)) as f32 + 6.0) * dpi };
                     if let Some((pct, ac, charging)) = self.battery {
-                        draw_battery(&mut content, gx, mid - 6.25 * dpi + 1.0 * dpi, 26.0 * dpi, 12.5 * dpi, pct, ac, charging);
+                        draw_battery(&mut content, cx, mid - 6.75 * dpi, 30.0 * dpi, 13.5 * dpi, pct, ac, charging);
+                    }
+                }
+                Item::Island => {
+                    if let Some(m) = &self.island {
+                        let pw = (s.w as f32) * dpi;
+                        let ph = 20.0 * dpi;
+                        let px = (s.x as f32) * dpi;
+                        let py = mid - ph / 2.0;
+                        if let Some(p) = gfx::rrect(px, py, pw, ph, ph / 2.0) {
+                            let mut bg = Paint::default();
+                            bg.set_color_rgba8(14, 14, 18, 0xEC); // BGRA dark capsule
+                            bg.anti_alias = true;
+                            pm.fill_path(&p, &bg, FillRule::Winding, Transform::identity(), None);
+                            let mut rim = Paint::default();
+                            rim.set_color_rgba8(255, 255, 255, 0x3A);
+                            rim.anti_alias = true;
+                            pm.stroke_path(&p, &rim, &Stroke { width: 1.0 * dpi, ..Default::default() }, Transform::identity(), None);
+                        }
+                        // Equalizer bars on the left
+                        let bar_color = if m.playing { (0x59, 0xC7, 0x34, 0xFF) } else { (0xAA, 0xAA, 0xAA, 0xD0) }; // BGRA: green / gray
+                        for (bi, bh_f) in [0.45f32, 0.85, 0.60].iter().enumerate() {
+                            let bh = 10.0 * bh_f * dpi;
+                            let bx = px + (10.0 + bi as f32 * 4.0) * dpi;
+                            let by = mid - bh / 2.0;
+                            if let Some(bp) = gfx::rrect(bx, by, 2.2 * dpi, bh, 1.1 * dpi) {
+                                let mut paint = Paint::default();
+                                paint.set_color_rgba8(bar_color.0, bar_color.1, bar_color.2, bar_color.3);
+                                paint.anti_alias = true;
+                                content.fill_path(&bp, &paint, FillRule::Winding, Transform::identity(), None);
+                            }
+                        }
+                        // Track title
+                        let title = self.island_display_title();
+                        self.draw_text(&mut content, &title, self.font(500), px + 26.0 * dpi, mid);
+                        // Play/Pause button on the right
+                        let glyph = if m.playing { "\u{E769}" } else { "\u{E768}" };
+                        self.draw_text(&mut content, glyph, self.glyph_font(9.5), px + pw - 20.0 * dpi, mid);
                     }
                 }
                 Item::Net => match self.net {
@@ -1756,31 +1954,18 @@ pub fn draw_battery(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, pct: u8, pl
             pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
         }
     }
-    if plugged {
-        let (bh, bw) = (h * 0.86, h * 0.86 * 0.56);
-        let (cx, cy) = (x + stroke / 2.0 + (body_w - stroke) / 2.0, y + h / 2.0);
-        let mut pb = PathBuilder::new();
-        pb.move_to(cx + bw * 0.12, cy - bh / 2.0);
-        pb.line_to(cx - bw * 0.50, cy + bh * 0.08);
-        pb.line_to(cx - bw * 0.02, cy + bh * 0.08);
-        pb.line_to(cx - bw * 0.12, cy + bh / 2.0);
-        pb.line_to(cx + bw * 0.50, cy - bh * 0.08);
-        pb.line_to(cx + bw * 0.02, cy - bh * 0.08);
-        pb.close();
-        if let Some(p) = pb.finish() {
-            let mut rim = Paint::default();
-            rim.set_color_rgba8(0, 0, 0, 0xA0);
-            rim.anti_alias = true;
-            let s = Stroke { width: (h * 0.14).max(1.2), line_join: tiny_skia::LineJoin::Round, ..Default::default() };
-            pm.stroke_path(&p, &rim, &s, Transform::identity(), None);
-            pm.fill_path(&p, &white(255), FillRule::Winding, Transform::identity(), None);
-        }
-    } else if body_w >= 18.0 {
-        // macOS Tahoe-style battery percentage drawn right inside the battery capsule
+    if body_w >= 18.0 {
+        // Golden Glass / macOS Tahoe-style battery percentage drawn right inside the battery capsule (even on AC)
         let label = format!("{pct}");
-        let px = ((h * 0.68).round() as i32).max(7);
+        let px = ((h * 0.68).round() as i32).max(8);
         let font = Font { face: gfx::ui_face(), px, weight: 700 };
-        let rgb = if pct >= 55 && !charging { (18, 18, 22) } else { (255, 255, 255) };
+        let rgb = if charging {
+            (255, 255, 255)
+        } else if pct >= 50 {
+            (18, 18, 22)
+        } else {
+            (255, 255, 255)
+        };
         if let Some(t) = gfx::text_ex(&label, font, rgb) {
             let tx = (x + (body_w - t.width() as f32) / 2.0).round();
             let ty = (y + (h - t.height() as f32) / 2.0).round();

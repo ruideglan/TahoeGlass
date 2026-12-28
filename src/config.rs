@@ -124,6 +124,15 @@ pub struct Config {
     pub cc_scale: f64,
     /// Show "Task Manager" shortcut in the Finder/desktop menu bar.
     pub menu_task_mgr: bool,
+    /// Show the audio Dynamic Island pill in the menu bar when media is active.
+    pub dynamic_island: bool,
+    /// Menu bar zone placements ("left", "center", or "right").
+    pub menu_pos_logo: String,
+    pub menu_pos_app: String,
+    pub menu_pos_menus: String,
+    pub menu_pos_status: String,
+    pub menu_pos_clock: String,
+    pub menu_pos_island: String,
     /// Keys we don't know (written by a newer build) survive a save.
     extra: Map<String, Value>,
 }
@@ -140,6 +149,8 @@ pub const DOCK_GAP: (f64, f64) = (0.0, 24.0);
 pub const CC_SCALE: (f64, f64) = (0.85, 1.25);
 /// `Appearance` values, in the order Settings shows them.
 pub const APPEARANCES: [&str; 3] = ["auto", "light", "dark"];
+/// Menu bar section placement values, in the order Settings shows them.
+pub const BAR_SIDES: [&str; 3] = ["left", "center", "right"];
 
 /// `DockPosition` values, in the order Settings shows them.
 pub const POSITIONS: [&str; 3] = ["left", "bottom", "right"];
@@ -396,6 +407,13 @@ impl Default for Config {
             appearance: "auto".into(),
             cc_scale: 1.0,
             menu_task_mgr: true,
+            dynamic_island: true,
+            menu_pos_logo: "left".into(),
+            menu_pos_app: "left".into(),
+            menu_pos_menus: "left".into(),
+            menu_pos_status: "right".into(),
+            menu_pos_clock: "right".into(),
+            menu_pos_island: "center".into(),
             extra: Map::new(),
         }
     }
@@ -468,6 +486,7 @@ impl Config {
         b("ClickCycles", &mut c.click_cycles);
         b("MenuBarFullscreen", &mut c.menu_bar_fullscreen);
         b("MenuTaskManager", &mut c.menu_task_mgr);
+        b("DynamicIsland", &mut c.dynamic_island);
         if let Some(s) = v.remove("Seasonal").and_then(|x| x.as_str().map(String::from)) {
             if ["auto", "on", "off"].contains(&s.as_str()) {
                 c.seasonal = s;
@@ -489,6 +508,19 @@ impl Config {
                 c.appearance = s;
             }
         }
+        let mut bar_pos = |k: &str, d: &mut String| {
+            if let Some(s) = v.remove(k).and_then(|x| x.as_str().map(String::from)) {
+                if BAR_SIDES.contains(&s.as_str()) {
+                    *d = s;
+                }
+            }
+        };
+        bar_pos("MenuPosLogo", &mut c.menu_pos_logo);
+        bar_pos("MenuPosApp", &mut c.menu_pos_app);
+        bar_pos("MenuPosMenus", &mut c.menu_pos_menus);
+        bar_pos("MenuPosStatus", &mut c.menu_pos_status);
+        bar_pos("MenuPosClock", &mut c.menu_pos_clock);
+        bar_pos("MenuPosIsland", &mut c.menu_pos_island);
         if let Some(Value::String(face)) = v.remove("InterfaceFont") {
             c.interface_font = face;
         }
@@ -624,6 +656,13 @@ impl Config {
         m.insert("Appearance".into(), json!(self.appearance));
         m.insert("ControlCenterScale".into(), json!(self.cc_scale));
         m.insert("MenuTaskManager".into(), json!(self.menu_task_mgr));
+        m.insert("DynamicIsland".into(), json!(self.dynamic_island));
+        m.insert("MenuPosLogo".into(), json!(self.menu_pos_logo));
+        m.insert("MenuPosApp".into(), json!(self.menu_pos_app));
+        m.insert("MenuPosMenus".into(), json!(self.menu_pos_menus));
+        m.insert("MenuPosStatus".into(), json!(self.menu_pos_status));
+        m.insert("MenuPosClock".into(), json!(self.menu_pos_clock));
+        m.insert("MenuPosIsland".into(), json!(self.menu_pos_island));
         m.insert("MenuBarSolidWhenMaximized".into(), json!(self.menu_bar_solid));
         Value::Object(m)
     }

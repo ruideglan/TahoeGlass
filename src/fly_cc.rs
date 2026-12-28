@@ -515,8 +515,11 @@ impl ControlCenter {
         // Respect the user's configured "Tom do vidro" and "Appearance" polarity
         let cfg = crate::config::Config::load();
         let dark = cfg.is_dark(crate::sysctl::dark());
-        let tint = cfg.dock_tint_rgba(dark).unwrap_or((0x1C, 0x2E, 0x46, 0x36));
-        let (a0, a1) = (0x24, 0x10);
+        let user_tint = cfg.dock_tint_rgba(dark);
+        let (tint, a0, a1) = match user_tint {
+            Some(t) => (t, 0x12, 0x06),
+            None => if dark { ((0x1C, 0x2E, 0x46, 0x36), 0x24, 0x10) } else { ((0xF4, 0xF7, 0xFC, 0x6E), 0x4A, 0x2E) },
+        };
 
         // Top row:
         // Left: Wi-Fi stadium pill + 2 large floating circular toggles (Bluetooth & Power Mode)
