@@ -2246,14 +2246,14 @@ impl Dock {
             Do::ClockStyle(style) => {
                 self.cfg.dock_clock = style.into();
                 self.cfg.save();
-                self.refresh();
+                self.refresh(false);
                 self.drawn.clear();
                 self.wake();
             }
             Do::ClockToggleText => {
                 self.cfg.dock_clock_show_text = !self.cfg.dock_clock_show_text;
                 self.cfg.save();
-                self.refresh();
+                self.refresh(false);
                 self.drawn.clear();
                 self.wake();
             }

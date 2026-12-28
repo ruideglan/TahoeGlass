@@ -544,6 +544,7 @@ impl Config {
         b("MenuBarFullscreen", &mut c.menu_bar_fullscreen);
         b("MenuTaskManager", &mut c.menu_task_mgr);
         b("DynamicIsland", &mut c.dynamic_island);
+        b("DockClockShowText", &mut c.dock_clock_show_text);
         c.dynamic_island_mode = if c.dynamic_island { "media".into() } else { "never".into() };
         if let Some(s) = v.remove("DynamicIslandMode").and_then(|x| x.as_str().map(String::from)) {
             if ISLAND_MODES.contains(&s.as_str()) {
@@ -556,7 +557,6 @@ impl Config {
                 c.menu_clock_format = s;
             }
         }
-        b("DockClockShowText", &mut c.dock_clock_show_text);
         if let Some(s) = v.remove("DockClock").and_then(|x| x.as_str().map(String::from)) {
             if DOCK_CLOCKS.contains(&s.as_str()) {
                 c.dock_clock = s;
