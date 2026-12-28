@@ -593,22 +593,18 @@ impl Content for Apps {
         if spec == "macdock:settings" {
             return Cmd::Settings;
         }
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD};
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return Cmd::Pin(spec) };
-            let open_lbl = crate::shell::wide("Abrir");
-            let pin_lbl = crate::shell::wide("Fixar na Dock");
-            let _ = AppendMenuW(menu, MF_STRING, 1, PCWSTR(open_lbl.as_ptr()));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, 2, PCWSTR(pin_lbl.as_ptr()));
-            let choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.0, anchor.1, 0, owner, None).0;
-            let _ = DestroyMenu(menu);
-            match choice {
-                1 => Cmd::Launch(spec),
-                2 => Cmd::Pin(spec),
-                _ => Cmd::None,
-            }
+        use crate::menu::{popup, Anchor, Entry};
+        let entries = vec![
+            Entry::item("Abrir"),
+            Entry::Sep,
+            Entry::item("Fixar na Dock"),
+        ];
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(owner) } as f64 / 96.0;
+        let dpi = if dpi > 0.5 { dpi } else { 1.0 };
+        match popup(owner, &entries, Anchor::Point(anchor.0, anchor.1), dpi) {
+            Some(0) => Cmd::Launch(spec),
+            Some(2) => Cmd::Pin(spec),
+            _ => Cmd::None,
         }
     }
 

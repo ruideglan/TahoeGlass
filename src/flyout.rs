@@ -955,7 +955,10 @@ impl Flyout {
                     let (scale, ox, oy) = self.view;
                     let anchor = (self.pos.0 + ((ox + p.0) * scale).round() as i32,
                                   self.pos.1 + ((oy + p.1) * scale).round() as i32);
+                    let prev_stay = self.stay_open;
+                    self.stay_open = true;
                     cmd = self.content.right_click_at(s.id, self.hwnd, anchor);
+                    self.stay_open = prev_stay;
                 }
             }
             FlyEv::Wheel(d) if self.overflow > 0.0 && !self.stage && self.content.glass().is_none() => {
