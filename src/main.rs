@@ -19,6 +19,7 @@ mod ai_usage;
 mod apps;
 mod spotlight;
 mod claude_oauth;
+mod fly_about;
 mod fly_ai;
 mod fly_battery;
 mod fly_cal;

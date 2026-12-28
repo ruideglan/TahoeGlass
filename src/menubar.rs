@@ -1272,7 +1272,7 @@ impl MenuBar {
 
     fn system_menu(&self) -> (Vec<Entry>, Vec<Do>) {
         split(vec![
-            (Entry::item("About This PC").icon('\u{E946}'), Do::Launch("ms-settings:about")),
+            (Entry::item("About This PC").icon('\u{E946}'), Do::AboutPc),
             (Entry::item("Golden Glass ▸").icon('\u{E713}'), Do::GoldenGlassMenu),
             (Entry::Sep, Do::None),
             (Entry::item("System Settings…").icon('\u{E713}'), Do::Launch("ms-settings:")),
@@ -1397,6 +1397,7 @@ impl MenuBar {
                 self.render();
             }
             Do::GoldenGlassMenu => {}
+            Do::AboutPc => crate::fly_about::open(self.hwnd),
             Do::Settings => return Some(BarAct::OpenSettings),
             Do::OpenUpdate => {
                 if let Some((v, url)) = crate::update::available() {
@@ -1827,6 +1828,7 @@ enum Do {
     Login,
     ToggleEditBar,
     GoldenGlassMenu,
+    AboutPc,
     Settings,
     OpenUpdate,
     CheckUpdate,
