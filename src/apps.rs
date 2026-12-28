@@ -585,6 +585,33 @@ impl Content for Apps {
         }
     }
 
+    fn right_click_at(&mut self, id: u32, owner: windows::Win32::Foundation::HWND, anchor: (i32, i32)) -> Cmd {
+        let Some(ai) = id.checked_sub(ID_APP).filter(|_| id >= ID_APP).and_then(|i| self.app_of(i as usize)) else {
+            return Cmd::None;
+        };
+        let spec = self.apps[ai].spec.clone();
+        if spec == "macdock:settings" {
+            return Cmd::Settings;
+        }
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD};
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return Cmd::Pin(spec) };
+            let open_lbl = crate::shell::wide("Abrir");
+            let pin_lbl = crate::shell::wide("Fixar na Dock");
+            let _ = AppendMenuW(menu, MF_STRING, 1, PCWSTR(open_lbl.as_ptr()));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, 2, PCWSTR(pin_lbl.as_ptr()));
+            let choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.0, anchor.1, 0, owner, None).0;
+            let _ = DestroyMenu(menu);
+            match choice {
+                1 => Cmd::Launch(spec),
+                2 => Cmd::Pin(spec),
+                _ => Cmd::None,
+            }
+        }
+    }
+
     fn right_click(&mut self, id: u32) -> Cmd {
         match id.checked_sub(ID_APP).filter(|_| id >= ID_APP).and_then(|i| self.app_of(i as usize)) {
             Some(ai) => {

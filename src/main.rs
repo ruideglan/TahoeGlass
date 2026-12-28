@@ -159,6 +159,8 @@ struct App {
     win: Option<flyout::Flyout>,
     /// the window in win is Edit Widgets, not Settings
     win_widgets: bool,
+    /// Remembered screen origin for Settings / Edit Widgets so they always reopen on the same monitor.
+    settings_pos: Option<(i32, i32)>,
     fullscreen: bool,
     /// the full-screen window found at the last look (see fullscreen_window)
     fs_window: Option<isize>,
@@ -372,17 +374,26 @@ impl App {
             return w.raise();
         }
         if let Some(mut w) = self.win.take() {
+            self.settings_pos = Some(w.pos());
             w.close();
         }
         self.win_widgets = false;
         self.close_flyout();
         let mut s = fly_settings::Settings::new(self.dock.config());
         s.set_started(self.started);
-        let (top, dpi) = match self.bar.as_ref() {
-            Some(b) => (b.bottom_px() + (40.0 * b.dpi()) as i32, b.dpi()),
-            None => ((80.0 * self.dock.dpi) as i32, self.dock.dpi),
+        let (anchor_x, top, dpi) = if let Some((px, py)) = self.settings_pos {
+            (px, py, self.dock.dpi)
+        } else {
+            match self.bar.as_ref() {
+                Some(b) => (0, b.bottom_px() + (40.0 * b.dpi()) as i32, b.dpi()),
+                None => (0, (80.0 * self.dock.dpi) as i32, self.dock.dpi),
+            }
         };
-        self.win = Some(flyout::Flyout::open(menubar::Extra::Settings, Box::new(s), 0, top, dpi));
+        let mut win = flyout::Flyout::open(menubar::Extra::Settings, Box::new(s), anchor_x, top, dpi);
+        if let Some((px, py)) = self.settings_pos {
+            win.set_moved(px, py);
+        }
+        self.win = Some(win);
     }
 
     /// First-run Setup Wizard (onboarding), centred like Settings.
@@ -406,15 +417,24 @@ impl App {
             return w.raise();
         }
         if let Some(mut w) = self.win.take() {
+            self.settings_pos = Some(w.pos());
             w.close();
         }
         self.close_flyout();
-        let (top, dpi) = match self.bar.as_ref() {
-            Some(b) => (b.bottom_px() + (40.0 * b.dpi()) as i32, b.dpi()),
-            None => ((80.0 * self.dock.dpi) as i32, self.dock.dpi),
+        let (anchor_x, top, dpi) = if let Some((px, py)) = self.settings_pos {
+            (px, py, self.dock.dpi)
+        } else {
+            match self.bar.as_ref() {
+                Some(b) => (0, b.bottom_px() + (40.0 * b.dpi()) as i32, b.dpi()),
+                None => (0, (80.0 * self.dock.dpi) as i32, self.dock.dpi),
+            }
         };
         let content = Box::new(fly_widgets::EditWidgets::new(sel));
-        self.win = Some(flyout::Flyout::open(menubar::Extra::Settings, content, 0, top, dpi));
+        let mut win = flyout::Flyout::open(menubar::Extra::Settings, content, anchor_x, top, dpi);
+        if let Some((px, py)) = self.settings_pos {
+            win.set_moved(px, py);
+        }
+        self.win = Some(win);
         self.win_widgets = true;
     }
 
@@ -500,6 +520,10 @@ impl App {
                 let c = self.dock.config().clone();
                 match k {
                     Key::WinSpotlight => winkey::set(c.win_spotlight),
+                    Key::LiveGlass => {
+                        if let Some(w) = self.win.as_mut() { w.invalidate_glass(); }
+                        if let Some(f) = self.fly.as_mut() { f.invalidate_glass(); }
+                    }
                     Key::UseArke => shell::set_use_arke(c.use_arke),
                     Key::SpotlightHotkey => set_spotlight_hotkey(c.spotlight_hotkey),
                     Key::AltBacktick => switcher::set_backtick(c.alt_backtick),
@@ -855,7 +879,7 @@ mod monitor_tests {
         cfg.hide_taskbar = false;
         cfg.badges = false;
         let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(),
-            genie: None, bar: None, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: None, started: [false; 4] };
+            genie: None, bar: None, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, settings_pos: None, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: None, started: [false; 4] };
         app.reconcile_displays();
         assert_eq!(app.secondary.len(), displays.len());
         let first = app.secondary[0].hwnd;
@@ -1092,7 +1116,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     let want_widgets = cfg.desktop_widgets;
     let want_switcher = cfg.app_switcher;
     let started = [cfg.menu_bar, want_widgets, want_switcher, cfg.claude_usage_oauth];
-    let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(), genie, bar, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: taskbar::explorer_pid(), started };
+    let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(), genie, bar, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, settings_pos: None, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: taskbar::explorer_pid(), started };
     app.apply_genie_timing();
     if app.dock.config().launchpad_style == "classic" {
         flyout::warm_backdrop(); // only the full-screen Launchpad draws over it (~8 MB at 1080p)

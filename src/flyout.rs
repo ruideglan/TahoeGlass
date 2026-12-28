@@ -6,7 +6,8 @@
 
 use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -689,12 +690,12 @@ fn create_window(window: bool) -> HWND {
         RegisterClassW(&wc);
         // a window panel (Settings) is a normal app window: in Alt+Tab, minimizable, not always on top
         let settings_title = crate::shell::wide(crate::i18n::t("MacDock Settings"));
-        let (ex, title) = if window {
-            (WS_EX_LAYERED | WS_EX_APPWINDOW, windows::core::PCWSTR(settings_title.as_ptr()))
+        let (ex, style, title) = if window {
+            (WS_EX_LAYERED | WS_EX_APPWINDOW, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, windows::core::PCWSTR(settings_title.as_ptr()))
         } else {
-            (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("MacDock Flyout"))
+            (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP | WS_MINIMIZEBOX, w!("MacDock Flyout"))
         };
-        CreateWindowExW(ex, w!("MacDockFlyout"), title, WS_POPUP | WS_MINIMIZEBOX, 0, 0, 1, 1, HWND::default(), HMENU::default(), hinst, None)
+        CreateWindowExW(ex, w!("MacDockFlyout"), title, style, 0, 0, 1, 1, HWND::default(), HMENU::default(), hinst, None)
         .unwrap()
     }
 }
@@ -757,9 +758,19 @@ impl Flyout {
         let dpi = content.centered_work_area().map_or(dpi, |(_, scale)| scale);
         let window = kind.is_window();
         let hwnd = create_window(window);
-        let screen_w_px = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+        let mon_rect = unsafe {
+            let pt = POINT { x: right_px, y: top_px.max(0) };
+            let hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(hm, &mut mi).as_bool() {
+                mi.rcMonitor
+            } else {
+                RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+            }
+        };
+        let screen_w_px = mon_rect.right - mon_rect.left;
         let mut f = Flyout {
-            hwnd, kind, content, dpi: dpi as f32, right_px, top_px, screen_w_px, pos: (0, 0), mouse: None, hot: None,
+            hwnd, kind, content, dpi: dpi as f32, right_px, top_px, screen_w_px, pos: (mon_rect.left, mon_rect.top), mouse: None, hot: None,
             press: None, spots: Vec::new(), surface: None, stage_pm: None, glass: None, under: None, glass_h: 0.0, tracking: false, stay_open: window, window, moved: None,
             full: false, view: (dpi as f32, 0.0, 0.0), stage: false, born: std::time::Instant::now(), anim_timer: false, last_anim: std::time::Instant::now(),
             scroll: 0.0, overflow: 0.0,
@@ -778,6 +789,25 @@ impl Flyout {
             }
         }
         f
+    }
+
+    /// Position this flyout at an explicit screen origin (and drop cached backdrop so it recaptures cleanly).
+    pub fn set_moved(&mut self, x: i32, y: i32) {
+        self.moved = Some((x, y));
+        self.under = None;
+        self.render();
+    }
+
+    /// Current top-left screen position of this flyout.
+    pub fn pos(&self) -> (i32, i32) {
+        self.pos
+    }
+
+    /// Drop cached backdrop (e.g. when `live_glass` toggles so translucent vs. opaque updates immediately).
+    pub fn invalidate_glass(&mut self) {
+        self.under = None;
+        self.glass = None;
+        self.render();
     }
 
     pub fn close(&mut self) {
@@ -1181,28 +1211,53 @@ impl Flyout {
         let total_h = ((panel_h + 2.0 * MARGIN) * s).ceil() as u32;
         let bare = self.content.bare_glass();
 
-        // right-align under the anchor, inside the screen (compute before capture so `under` aligns)
+        // right-align under the anchor on the anchor's own monitor (never jump back to primary!)
         let win_w = pw as i32;
+        let mon_rect = unsafe {
+            let pt = POINT { x: self.moved.map_or(self.right_px, |m| m.0), y: self.moved.map_or(self.top_px.max(0), |m| m.1) };
+            let hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(hm, &mut mi).as_bool() {
+                mi.rcMonitor
+            } else {
+                RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+            }
+        };
         let x = if self.kind.centred() {
-            (self.screen_w_px - win_w) / 2 // a window of its own, not under a menu bar item
+            mon_rect.left + (mon_rect.right - mon_rect.left - win_w) / 2
         } else {
             self.right_px + (MARGIN * s) as i32 - win_w
         };
-        let x = x.min(self.screen_w_px - win_w - (4.0 * s) as i32).max((8.0 * s) as i32);
+        let x = x
+            .min(mon_rect.right - win_w - (4.0 * s) as i32)
+            .max(mon_rect.left + (8.0 * s) as i32);
         let y = self.top_px - (7.0 * s) as i32;
         let (x, y) = self.moved.unwrap_or((x, y));
 
         let Some(mut pm) = Pixmap::new(pw, total_h) else { return };
+        let live_glass = crate::config::Config::load().live_glass;
         if bare {
-            if self.under.as_ref().is_none_or(|u| u.width() != pw || u.height() != total_h) {
-                let mut u = gfx::capture_screen(x, y, pw, total_h).or_else(|| {
-                    let mut p = Pixmap::new(pw, total_h)?;
-                    p.fill(Color::from_rgba8(0x28, 0x3A, 0x52, 0xFF));
-                    Some(p)
-                });
-                if let Some(ref mut img) = u {
-                    gfx::blur(img, 18.0 * s);
-                    gfx::saturate(img, 1.6);
+            // Capture ONLY once when opening so tooltip/height changes never re-capture the flyout itself
+            // (which previously fed `saturate` back into itself and turned pills neon!).
+            if self.under.is_none() {
+                let dark = crate::config::Config::load().is_dark(crate::sysctl::dark());
+                let mut u = if live_glass {
+                    gfx::capture_screen(x, y, pw, total_h).or_else(|| {
+                        let mut p = Pixmap::new(pw, total_h)?;
+                        p.fill(if dark { Color::from_rgba8(0x20, 0x24, 0x2E, 0xFF) } else { Color::from_rgba8(0xEA, 0xED, 0xF2, 0xFF) });
+                        Some(p)
+                    })
+                } else {
+                    Pixmap::new(pw, total_h).map(|mut p| {
+                        p.fill(if dark { Color::from_rgba8(0x1E, 0x20, 0x28, 0xFF) } else { Color::from_rgba8(0xF0, 0xF2, 0xF6, 0xFF) });
+                        p
+                    })
+                };
+                if live_glass {
+                    if let Some(ref mut img) = u {
+                        gfx::blur(img, 18.0 * s);
+                        gfx::saturate(img, 1.18);
+                    }
                 }
                 self.under = u;
             }
@@ -1212,15 +1267,24 @@ impl Flyout {
             let cfg = crate::config::Config::load();
             let dark = cfg.is_dark(crate::sysctl::dark());
             let user_tint = cfg.dock_tint_rgba(dark);
-            if self.under.as_ref().is_none_or(|u| u.width() != pw || u.height() != total_h) {
-                let mut u = gfx::capture_screen(x, y, pw, total_h).or_else(|| {
-                    let mut p = Pixmap::new(pw, total_h)?;
-                    p.fill(Color::from_rgba8(0x24, 0x2C, 0x3C, 0xFF));
-                    Some(p)
-                });
-                if let Some(ref mut img) = u {
-                    gfx::blur(img, 18.0 * s);
-                    gfx::saturate(img, 1.55);
+            if self.under.is_none() {
+                let mut u = if live_glass {
+                    gfx::capture_screen(x, y, pw, total_h).or_else(|| {
+                        let mut p = Pixmap::new(pw, total_h)?;
+                        p.fill(if dark { Color::from_rgba8(0x20, 0x24, 0x2E, 0xFF) } else { Color::from_rgba8(0xEA, 0xED, 0xF2, 0xFF) });
+                        Some(p)
+                    })
+                } else {
+                    Pixmap::new(pw, total_h).map(|mut p| {
+                        p.fill(if dark { Color::from_rgba8(0x1E, 0x20, 0x28, 0xFF) } else { Color::from_rgba8(0xF0, 0xF2, 0xF6, 0xFF) });
+                        p
+                    })
+                };
+                if live_glass {
+                    if let Some(ref mut img) = u {
+                        gfx::blur(img, 18.0 * s);
+                        gfx::saturate(img, 1.18);
+                    }
                 }
                 self.under = u;
             }
@@ -1257,15 +1321,24 @@ impl Flyout {
             if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 8.0 * s, gw, gh, gr, 14.0 * s, (0, 0, 0, 0x8A)) {
                 gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
             }
-            if self.under.as_ref().is_none_or(|u| u.width() != pw || u.height() != total_h) {
-                let mut u = gfx::capture_screen(x, y, pw, total_h).or_else(|| {
-                    let mut p = Pixmap::new(pw, total_h)?;
-                    p.fill(Color::from_rgba8(0x18, 0x1A, 0x20, 0xFF));
-                    Some(p)
-                });
-                if let Some(ref mut img) = u {
-                    gfx::blur(img, 24.0 * s);
-                    gfx::saturate(img, 1.45);
+            if self.under.is_none() {
+                let mut u = if live_glass {
+                    gfx::capture_screen(x, y, pw, total_h).or_else(|| {
+                        let mut p = Pixmap::new(pw, total_h)?;
+                        p.fill(Color::from_rgba8(0x18, 0x1A, 0x20, 0xFF));
+                        Some(p)
+                    })
+                } else {
+                    Pixmap::new(pw, total_h).map(|mut p| {
+                        p.fill(if dark { Color::from_rgba8(0x18, 0x1A, 0x22, 0xFF) } else { Color::from_rgba8(0xF2, 0xF3, 0xF6, 0xFF) });
+                        p
+                    })
+                };
+                if live_glass {
+                    if let Some(ref mut img) = u {
+                        gfx::blur(img, 24.0 * s);
+                        gfx::saturate(img, 1.15);
+                    }
                 }
                 self.under = u;
             }

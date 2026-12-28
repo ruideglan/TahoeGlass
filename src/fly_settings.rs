@@ -132,12 +132,12 @@ const SEASON_NAMES: [&str; 7] = ["Auto", "Natal", "Ano Novo", "Páscoa", "Gatos"
 const ISLAND_MODES: [&str; 3] = ["media", "always", "never"];
 const ISLAND_NAMES: [&str; 3] = ["Com mídia", "Sempre", "Nunca"];
 const CLOCK_FMT_NAMES: [&str; 6] = [
-    "Dia + Data + Hora",
-    "Dia + Hora",
-    "Data + Hora",
-    "Apenas hora",
-    "Hora + segundos",
-    "Completo + segundos",
+    "seg, 28 dez 15:06",
+    "seg 15:06",
+    "28/12 15:06",
+    "15:06",
+    "15:06:41",
+    "seg, 28 dez 15:06:41",
 ];
 const PREVIEWS: [&str; 2] = ["fan", "picker"];
 const PREVIEW_NAMES: [&str; 2] = ["Fan", "Previews"];
@@ -436,7 +436,9 @@ const ID_FWD: u32 = 119;
 const ID_EXPORT: u32 = 135;
 const ID_IMPORT: u32 = 136;
 const ID_CLOCK_FMT: u32 = 137;
+const ID_SEASONAL: u32 = 138;
 const ID_STATUS_ITEM: u32 = 400; // 400..420: drag/reorder status icons in Layout do Menu
+const ID_DOCK_CLOCK_TILE: u32 = 440; // 440..446: visual preview thumbnails for Dock clock
 const ID_REMAP_ADD: u32 = 500;
 const ID_REMAP_PRESET_ARKE: u32 = 501;
 const ID_REMAP_TOGGLE: u32 = 520; // 520..552
@@ -592,7 +594,7 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
         }
         // 1: Extras da Dock
         1 => {
-            let mut clk = vec![Row::Choice(Key::DockClock, "Relógio na Dock", &DOCK_CLOCK_NAMES)];
+            let mut clk = Vec::new();
             if c.dock_clock != "off" && c.dock_clock != "analog" {
                 clk.push(Row::Switch(Key::DockClockShowText, "Exibir dia/data no relógio"));
             }
@@ -703,8 +705,8 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Note("Reduce motion snaps the dock instead of animating it. Turn the Genie effect off to minimize with the Windows animation."),
             ]));
             let mut xmas = vec![
-                Row::Choice(Key::Seasonal, "Tema sazonal (na Dock)", &SEASON_NAMES),
-                Row::Note("O tema sazonal aparece na borda superior da Dock (ex.: neve no Natal, confete no Ano Novo, detalhes na Páscoa, Gatos e Robôs)."),
+                Row::Dropdown(Key::Seasonal),
+                Row::Note("O tema sazonal aparece na borda superior da Dock."),
             ];
             if c.seasonal != "off" { xmas.insert(1, Row::Switch(Key::Snow, "Efeito animado no topo da barra")); }
             v.push(("Sazonal", xmas));
@@ -752,6 +754,8 @@ pub struct Settings {
     max_scroll: f32,
     /// transient status reorder highlight (index, timestamp) for smooth transition feedback
     status_flash: Option<(usize, std::time::Instant)>,
+    /// index of status icon currently being dragged horizontally
+    status_drag: Option<usize>,
     /// brief feedback message after export/import config
     status_msg: Option<String>,
     /// index of the key remap currently waiting for a key press in `winkey`
@@ -774,6 +778,7 @@ impl Settings {
             scroll: 0.0,
             max_scroll: 0.0,
             status_flash: None,
+            status_drag: None,
             status_msg: None,
             remap_capture: None,
             remap_focus: None,
@@ -917,6 +922,8 @@ impl Settings {
                         (ID_FONT, "Interface font", font_name(selected))
                     } else if key == Key::MenuClockFormat {
                         (ID_CLOCK_FMT, "Formato do relógio", CLOCK_FMT_NAMES[selected.min(CLOCK_FMT_NAMES.len() - 1)])
+                    } else if key == Key::Seasonal {
+                        (ID_SEASONAL, "Tema sazonal (na Dock)", SEASON_NAMES[selected.min(SEASON_NAMES.len() - 1)])
                     } else {
                         (ID_LANGUAGE, "Language", t(LANGUAGES[selected].1))
                     };
@@ -1531,52 +1538,113 @@ impl Content for Settings {
             }
             let bw = (pw - 10.0) / 2.0;
             match self.pane {
-                4 => {
-                    // Interactive status icon reorder list with smooth visual transition flash
-                    ui.text(x + 4.0, y, "ORDEM DOS ÍCONES DE STATUS", 11.0, 600, fg_muted(0xD8), pw - 8.0);
-                    y += 20.0;
-                    let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
-                    let sep_col = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0A) };
-                    let rh = 30.0;
-                    let order = self.cfg.menu_status_order.clone();
-                    let ch = order.len() as f32 * rh;
-                    ui.fill(x, y, pw, ch, 12.0, card_bg);
-                    let flash_idx = self.status_flash.and_then(|(idx, at)| if at.elapsed().as_millis() < 420 { Some(idx) } else { None });
-                    for (idx, key) in order.iter().enumerate() {
-                        let ry = y + idx as f32 * rh;
-                        if flash_idx == Some(idx) {
-                            ui.fill(x + 4.0, ry + 2.0, pw - 8.0, rh - 4.0, 7.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0x2E));
+                1 => {
+                    // Visual miniature previews for the Dock Clock style (instead of text list)
+                    ui.text(x + 4.0, y, "ESTILO DO RELÓGIO NA DOCK", 11.0, 600, fg_muted(0xD8), pw - 8.0);
+                    y += 18.0;
+                    let n = config::DOCK_CLOCKS.len();
+                    let gap = 8.0;
+                    let tw = (pw - gap * (n as f32 - 1.0)) / n as f32;
+                    let th = 54.0;
+                    for (i, &style) in config::DOCK_CLOCKS.iter().enumerate() {
+                        let tx = x + i as f32 * (tw + gap);
+                        let sel = self.cfg.dock_clock == style;
+                        let hov = ui.hit(ID_DOCK_CLOCK_TILE + i as u32, tx, y, tw, th);
+                        let bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF2, 0xF3, 0xF7, 0xFF) };
+                        ui.fill(tx, y, tw, th, 10.0, bg);
+                        if sel {
+                            ui.outline(tx, y, tw, th, 10.0, 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+                        } else if hov {
+                            ui.outline(tx, y, tw, th, 10.0, 1.0, if dark { white(0x38) } else { (0, 0, 0, 0x24) });
                         }
-                        let lbl = match key.as_str() {
-                            "chevron" => "Bandeja (^)",
-                            "ai" => "Uso de IA",
-                            "battery" => "Bateria",
-                            "net" => "Wi-Fi / Rede",
-                            "apps" => "Apps",
-                            "search" => "Spotlight (Busca)",
-                            "cc" => "Central de Controle",
-                            "update" => "Atualização",
-                            "clock" => "Relógio",
-                            "notif" => "Notificações",
-                            other => other,
-                        };
-                        ui.text_mid(x + 14.0, ry + rh / 2.0, lbl, 12.5, if flash_idx == Some(idx) { 600 } else { 400 }, fg(0xF0), pw - 110.0);
-                        // Up / Down reorder buttons
-                        let bx_down = x + pw - 34.0;
-                        let bx_up = x + pw - 62.0;
-                        if idx > 0 && ui.hit(ID_STATUS_ITEM + idx as u32, bx_up, ry + 4.0, 24.0, rh - 8.0) {
-                            ui.fill(bx_up, ry + 4.0, 24.0, rh - 8.0, 6.0, if dark { white(0x1E) } else { (0, 0, 0, 0x0E) });
-                        }
-                        ui.text_mid(bx_up + 8.0, ry + rh / 2.0 - 0.5, "‹", 15.0, 600, if idx > 0 { fg(0xE0) } else { fg_muted(0x40) }, 0.0);
-                        if idx + 1 < order.len() && ui.hit(ID_STATUS_ITEM + 10 + idx as u32, bx_down, ry + 4.0, 24.0, rh - 8.0) {
-                            ui.fill(bx_down, ry + 4.0, 24.0, rh - 8.0, 6.0, if dark { white(0x1E) } else { (0, 0, 0, 0x0E) });
-                        }
-                        ui.text_mid(bx_down + 8.0, ry + rh / 2.0 - 0.5, "›", 15.0, 600, if idx + 1 < order.len() { fg(0xE0) } else { fg_muted(0x40) }, 0.0);
-                        if idx + 1 < order.len() {
-                            ui.fill(x + 12.0, ry + rh - 0.5, pw - 24.0, 1.0, 0.0, sep_col);
+                        let cx = tx + tw / 2.0;
+                        let cy = y + th / 2.0;
+                        match style {
+                            "off" => {
+                                ui.outline(cx - 10.0, cy - 10.0, 20.0, 20.0, 10.0, 1.6, fg_muted(0x88));
+                                ui.line(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0, 1.6, fg_muted(0x88));
+                            }
+                            "analog" => {
+                                ui.circle(cx, cy, 16.0, if dark { white(0x16) } else { (0, 0, 0, 0x08) });
+                                ui.outline(cx - 16.0, cy - 16.0, 32.0, 32.0, 16.0, 1.4, fg(0xE0));
+                                ui.line(cx, cy, cx, cy - 10.0, 1.6, fg(0xF5));
+                                ui.line(cx, cy, cx + 7.5, cy + 3.0, 1.4, fg(0xF5));
+                                ui.line(cx, cy, cx - 5.0, cy + 8.0, 1.0, (0xFF, 0x55, 0x45, 255));
+                            }
+                            "digital_minimal" => {
+                                ui.text_mid(cx - 9.0, cy - 8.0, "15", 13.0, 700, fg(0xF5), 0.0);
+                                ui.text_mid(cx - 9.0, cy + 8.0, "06", 13.0, 400, fg_muted(0xCC), 0.0);
+                            }
+                            "digital_inline" => {
+                                ui.fill(cx - 22.0, cy - 11.0, 44.0, 22.0, 6.0, if dark { white(0x12) } else { (0, 0, 0, 0x07) });
+                                let lbl = "15:06";
+                                let lw = ui.text_w(lbl, 11.5, 700);
+                                ui.text_mid(cx - lw / 2.0, cy, lbl, 11.5, 700, fg(0xF5), 0.0);
+                            }
+                            "digital_flip" => {
+                                ui.fill(cx - 19.0, cy - 10.0, 17.0, 20.0, 4.0, (0x1B, 0x1D, 0x24, 0xFF));
+                                ui.fill(cx + 2.0, cy - 10.0, 17.0, 20.0, 4.0, (0x1B, 0x1D, 0x24, 0xFF));
+                                ui.text_mid(cx - 16.5, cy, "15", 9.5, 700, white(0xF5), 0.0);
+                                ui.text_mid(cx + 4.5, cy, "06", 9.5, 700, white(0xF5), 0.0);
+                                ui.fill(cx - 19.0, cy - 0.4, 38.0, 0.8, 0.0, (0, 0, 0, 0xAA));
+                            }
+                            "digital_neon" => {
+                                ui.fill(cx - 22.0, cy - 12.0, 44.0, 24.0, 6.0, (0x0E, 0x12, 0x1E, 0xFF));
+                                let lbl = "15:06";
+                                let lw = ui.text_w(lbl, 11.0, 700);
+                                ui.text_mid(cx - lw / 2.0, cy, lbl, 11.0, 700, (0x38, 0xE8, 0xFF, 255), 0.0);
+                            }
+                            _ => {}
                         }
                     }
-                    y += ch + 14.0;
+                    y += th + 14.0;
+                }
+                4 => {
+                    // Horizontal icon-only drag & drop strip for Menu Bar status icons
+                    ui.text(x + 4.0, y, "ARRASTE OS ÍCONOS PARA REORDENAR", 11.0, 600, fg_muted(0xD8), pw - 8.0);
+                    y += 18.0;
+                    let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
+                    let order = self.cfg.menu_status_order.clone();
+                    let n = order.len().max(1);
+                    let pad = 8.0;
+                    let chip_gap = 6.0;
+                    let chip_w = ((pw - pad * 2.0 - chip_gap * (n as f32 - 1.0)) / n as f32).max(26.0);
+                    let strip_h = 46.0;
+                    ui.fill(x, y, pw, strip_h, 12.0, card_bg);
+                    let flash_idx = self.status_flash.and_then(|(idx, at)| if at.elapsed().as_millis() < 420 { Some(idx) } else { None });
+                    for (idx, key) in order.iter().enumerate() {
+                        let cx = x + pad + idx as f32 * (chip_w + chip_gap);
+                        let cy = y + 7.0;
+                        let ch = 32.0;
+                        let hov = ui.hit(ID_STATUS_ITEM + idx as u32, cx, cy, chip_w, ch);
+                        let active = flash_idx == Some(idx) || self.status_drag == Some(idx);
+                        let cbg = if active {
+                            (ACCENT.0, ACCENT.1, ACCENT.2, 0x3A)
+                        } else if hov {
+                            if dark { white(0x22) } else { (0, 0, 0, 0x12) }
+                        } else {
+                            if dark { white(0x10) } else { (0, 0, 0, 0x06) }
+                        };
+                        ui.fill(cx, cy, chip_w, ch, 8.0, cbg);
+                        if active {
+                            ui.outline(cx, cy, chip_w, ch, 8.0, 1.4, (ACCENT.0, ACCENT.1, ACCENT.2, 230));
+                        }
+                        let glyph = match key.as_str() {
+                            "chevron" => '\u{E70E}',
+                            "ai" => '\u{E945}',
+                            "battery" => '\u{E83F}',
+                            "net" => '\u{E701}',
+                            "apps" => '\u{E71D}',
+                            "search" => '\u{E721}',
+                            "cc" => '\u{E9E9}',
+                            "update" => '\u{E896}',
+                            "clock" => '\u{E823}',
+                            "notif" => '\u{EA8F}',
+                            _ => '\u{E712}',
+                        };
+                        ui.glyph(cx + chip_w / 2.0, cy + ch / 2.0, glyph, 14.0, fg(0xF5));
+                    }
+                    y += strip_h + 14.0;
                 }
                 6 => {
                     button(ui, ID_WIDGETS, x, y, pw, t("Edit Widgets…"), false);
@@ -1795,14 +1863,45 @@ impl Content for Settings {
     }
 
     fn press(&mut self, id: u32, fx: f32) {
+        if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
+            let idx = (id - ID_STATUS_ITEM) as usize;
+            if idx < self.cfg.menu_status_order.len() {
+                self.status_drag = Some(idx);
+            }
+            return;
+        }
         self.slide(id, fx, false);
     }
 
     fn drag(&mut self, id: u32, fx: f32) {
+        if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
+            if let Some(cur) = self.status_drag {
+                let len = self.cfg.menu_status_order.len();
+                let target = if fx < -0.25 && cur > 0 {
+                    Some(cur - 1)
+                } else if fx > 1.25 && cur + 1 < len {
+                    Some(cur + 1)
+                } else {
+                    None
+                };
+                if let Some(t) = target {
+                    self.cfg.menu_status_order.swap(cur, t);
+                    self.status_drag = Some(t);
+                    self.status_flash = Some((t, std::time::Instant::now()));
+                }
+            }
+            return;
+        }
         self.slide(id, fx, false);
     }
 
     fn release(&mut self, id: u32, fx: f32) {
+        if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
+            if self.status_drag.take().is_some() {
+                self.cfg.save();
+            }
+            return;
+        }
         self.slide(id, fx, true);
     }
 
@@ -1812,6 +1911,7 @@ impl Content for Settings {
             ID_DOCK_POS => (Key::DockPosition, POS_NAMES.iter().copied().map(t).collect()),
             ID_FONT => (Key::InterfaceFont, (0..crate::gfx::interface_fonts().len()).map(font_name).collect()),
             ID_CLOCK_FMT => (Key::MenuClockFormat, CLOCK_FMT_NAMES.to_vec()),
+            ID_SEASONAL => (Key::Seasonal, SEASON_NAMES.to_vec()),
             ID_EXPORT => {
                 if let Some(path) = pick_config_file(owner, true) {
                     self.status_msg = Some(match self.cfg.export_to(&path) {
@@ -2028,10 +2128,16 @@ impl Content for Settings {
                     push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
                 }
             }
+            id if (ID_DOCK_CLOCK_TILE..ID_DOCK_CLOCK_TILE + 6).contains(&id) => {
+                let idx = (id - ID_DOCK_CLOCK_TILE) as usize;
+                self.set(Key::DockClock, idx as f64, true);
+            }
             id if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) => {
-                let raw = (id - ID_STATUS_ITEM) as usize;
-                let (idx, target) = if raw < 10 { (raw, raw.saturating_sub(1)) } else { (raw - 10, (raw - 10 + 1).min(self.cfg.menu_status_order.len().saturating_sub(1))) };
-                if idx < self.cfg.menu_status_order.len() && target != idx {
+                // Click fallback: swap right (wraps to start) so single clicks also work effortlessly
+                let idx = (id - ID_STATUS_ITEM) as usize;
+                let len = self.cfg.menu_status_order.len();
+                if idx < len && len > 1 {
+                    let target = if idx + 1 < len { idx + 1 } else { 0 };
                     self.cfg.menu_status_order.swap(idx, target);
                     self.cfg.save();
                     self.status_flash = Some((target, std::time::Instant::now()));

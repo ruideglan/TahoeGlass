@@ -1,7 +1,7 @@
 //! Expanded Dynamic Island popup for Golden Glass:
-//! Left side: Media artwork, title/artist, live animated waveform, timeline scrubber, Prev/Play-Pause/Next/Collapse.
-//! Right side: "Água" hydration tracker (8 cups/day, persisted in %LOCALAPPDATA%\MacDock\water.json) + "Bebi" button.
-//! Bottom: Clickable Spotlight search pill.
+//! Top: Media artwork, title/artist, live animated waveform, timeline scrubber, Prev/Play-Pause/Next/Collapse.
+//! Bottom: Inline app search right inside the Dynamic Island (no Spotlight popup).
+//! Opens strictly on the monitor where it was clicked.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
@@ -13,15 +13,16 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
 };
 use windows::Storage::Streams::DataReader;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::gfx::{self, Font, Surface};
 
 const MARGIN: f32 = 16.0;
-const W_DIP: f32 = 468.0;
-const H_DIP: f32 = 196.0;
+const W_DIP: f32 = 420.0;
+const H_BASE_DIP: f32 = 186.0;
 const WM_ISLAND_DATA: u32 = WM_APP + 52;
 const TIMER_ANIM: usize = 1;
 
@@ -29,9 +30,8 @@ const ID_PREV: u32 = 1;
 const ID_PLAY: u32 = 2;
 const ID_NEXT: u32 = 3;
 const ID_COLLAPSE: u32 = 4;
-const ID_DRINK: u32 = 5;
-const ID_WATER_RESET: u32 = 6;
 const ID_SEARCH: u32 = 7;
+const ID_RESULT: u32 = 20; // 20..24
 
 #[derive(Default, Clone)]
 struct MediaInfo {
@@ -45,7 +45,6 @@ struct MediaInfo {
 
 struct Shared {
     media: Option<MediaInfo>,
-    cups: u8,
     phase: f32,
 }
 
@@ -54,83 +53,72 @@ struct State {
     dpi: f64,
     x: i32,
     y: i32,
+    mon_left: i32,
+    mon_right: i32,
     shared: Arc<Mutex<Shared>>,
     hover: Option<u32>,
     spots: Vec<(u32, f32, f32, f32, f32)>,
+    query: String,
+    search_focus: bool,
+    results: Vec<(String, String)>,
 }
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-fn water_path() -> String {
-    format!("{}\\MacDock\\water.json", std::env::var("LOCALAPPDATA").unwrap_or_default())
+fn fmt_time(sec: f64) -> String {
+    let s = sec.max(0.0).floor() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
-fn today_key() -> String {
-    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)
-}
-
-pub fn load_water_cups() -> u8 {
-    let Ok(raw) = std::fs::read_to_string(water_path()) else { return 0 };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return 0 };
-    if v["date"].as_str() == Some(&today_key()) {
-        v["cups"].as_u64().unwrap_or(0).min(8) as u8
-    } else {
-        0
-    }
-}
-
-fn save_water_cups(cups: u8) {
-    let path = water_path();
-    if let Some(p) = std::path::Path::new(&path).parent() {
-        let _ = std::fs::create_dir_all(p);
-    }
-    let val = serde_json::json!({ "date": today_key(), "cups": cups.min(8) });
-    let _ = std::fs::write(path, val.to_string());
+fn decode_thumbnail(raw: &[u8]) -> Option<Pixmap> {
+    gfx::image_bytes(raw, 128)
 }
 
 fn read_gsmtc(prev: Option<&MediaInfo>) -> Option<MediaInfo> {
-    let mgr = Manager::RequestAsync().and_then(|o| o.get()).ok()?;
-    let s = mgr.GetCurrentSession().ok()?;
-    let p = s.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-    let title = p.Title().ok()?.to_string();
-    if title.trim().is_empty() {
-        return None;
-    }
-    let mut artist = p.Artist().map(|a| a.to_string()).unwrap_or_default();
-    if artist.is_empty() {
-        let id = s.SourceAppUserModelId().map(|a| a.to_string()).unwrap_or_default();
-        artist = crate::shell::friendly_name(None, Some(&id), &id);
-    }
-    let playing = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|x| x == Playback::Playing);
-    let (pos_sec, dur_sec) = s
+    let mgr = Manager::RequestAsync().ok()?.get().ok()?;
+    let session = mgr.GetCurrentSession().ok()?;
+    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+    let title = props.Title().map(|s| s.to_string_lossy()).unwrap_or_default();
+    let artist = props.Artist().map(|s| s.to_string_lossy()).unwrap_or_default();
+    let playing = session
+        .GetPlaybackInfo()
+        .ok()
+        .and_then(|p| p.PlaybackStatus().ok())
+        .is_some_and(|st| st == Playback::Playing);
+
+    let (pos_sec, dur_sec) = session
         .GetTimelineProperties()
         .ok()
         .map(|tl| {
-            let pos = tl.Position().map(|t| t.Duration as f64 / 10_000_000.0).unwrap_or(0.0).max(0.0);
-            let end = tl.EndTime().map(|t| t.Duration as f64 / 10_000_000.0).unwrap_or(0.0).max(0.0);
-            (pos, end)
+            let p = tl.Position().ok().map(|t| t.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
+            let e = tl.EndTime().ok().map(|t| t.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
+            (p, e)
         })
         .unwrap_or((0.0, 0.0));
-    let same = prev.is_some_and(|m| m.title == title);
-    let art = if same {
-        prev.and_then(|m| m.art.clone())
+
+    let reuse_art = prev.is_some_and(|p| p.title == title && p.artist == artist && p.art.is_some());
+    let art = if reuse_art {
+        prev.and_then(|p| p.art.clone())
     } else {
-        (|| -> Option<Pixmap> {
-            let stream = p.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
-            let size = stream.Size().ok()? as u32;
-            if size == 0 || size > 8 << 20 {
-                return None;
-            }
-            let r = DataReader::CreateDataReader(&stream).ok()?;
-            r.LoadAsync(size).ok()?.get().ok()?;
-            let mut buf = vec![0u8; size as usize];
-            r.ReadBytes(&mut buf).ok()?;
-            gfx::image_bytes(&buf, 128)
-        })()
+        props
+            .Thumbnail()
+            .ok()
+            .and_then(|th| th.OpenReadAsync().ok()?.get().ok())
+            .and_then(|stream| {
+                let sz = stream.Size().ok()? as usize;
+                if sz == 0 || sz > 4_000_000 {
+                    return None;
+                }
+                let reader = DataReader::CreateDataReader(&stream).ok()?;
+                let _ = reader.LoadAsync(sz as u32).ok()?.get().ok()?;
+                let mut buf = vec![0u8; sz];
+                let _ = reader.ReadBytes(&mut buf);
+                decode_thumbnail(&buf)
+            })
     };
+
     Some(MediaInfo { title, artist, playing, pos_sec, dur_sec, art })
 }
 
@@ -162,13 +150,24 @@ pub fn toggle(owner: HWND, center_x_px: i32, top_px: i32) {
 }
 
 fn open(owner: HWND, center_x_px: i32, top_px: i32) {
-    let (sw, _sh, dpi) = crate::dock::primary_screen();
+    let dpi = crate::dock::primary_screen().2;
     let s = dpi as f32;
+    // Pick the exact monitor containing the clicked menu bar / island anchor
+    let (mon_left, mon_right) = unsafe {
+        let hm = MonitorFromPoint(POINT { x: center_x_px, y: top_px.max(0) }, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(hm, &mut mi).as_bool() {
+            (mi.rcMonitor.left, mi.rcMonitor.right)
+        } else {
+            (0, GetSystemMetrics(SM_CXSCREEN))
+        }
+    };
     let pw = ((W_DIP + 2.0 * MARGIN) * s).ceil() as i32;
-    let ph = ((H_DIP + 2.0 * MARGIN) * s).ceil() as i32;
-    let max_x = ((sw * dpi) as i32 - pw - (4.0 * s) as i32).max(0);
-    let x = (center_x_px - pw / 2).clamp(0, max_x);
-    let y = (top_px - (MARGIN * s) as i32 + (2.0 * s) as i32).max(0);
+    let ph = ((H_BASE_DIP + 2.0 * MARGIN) * s).ceil() as i32;
+    let x = (center_x_px - pw / 2)
+        .min(mon_right - pw - (6.0 * s) as i32)
+        .max(mon_left + (6.0 * s) as i32);
+    let y = top_px - (MARGIN * s) as i32 + (2.0 * s) as i32;
 
     let hinst = unsafe { GetModuleHandleW(None).unwrap() };
     let wc = WNDCLASSW {
@@ -200,9 +199,11 @@ fn open(owner: HWND, center_x_px: i32, top_px: i32) {
     };
     let Ok(hwnd) = hwnd else { return };
 
+    // Warm app catalog for instant inline search
+    crate::launchpad::refresh();
+
     let shared = Arc::new(Mutex::new(Shared {
         media: None,
-        cups: load_water_cups(),
         phase: 0.0,
     }));
 
@@ -212,13 +213,17 @@ fn open(owner: HWND, center_x_px: i32, top_px: i32) {
             dpi,
             x,
             y,
+            mon_left,
+            mon_right,
             shared: shared.clone(),
             hover: None,
             spots: Vec::new(),
+            query: String::new(),
+            search_focus: false,
+            results: Vec::new(),
         });
     });
 
-    // Fetch media immediately on background thread
     let h_raw = hwnd.0 as isize;
     std::thread::spawn(move || {
         unsafe {
@@ -251,198 +256,198 @@ fn close_window() {
     }
 }
 
-fn fmt_time(sec: f64) -> String {
-    let total = sec.max(0.0).floor() as u64;
-    let m = total / 60;
-    let s = total % 60;
-    format!("{m}:{s:02}")
-}
-
 fn render() {
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else { return };
         let s = st.dpi as f32;
+        let h_dip = H_BASE_DIP + if st.results.is_empty() { 0.0 } else { st.results.len() as f32 * 30.0 + 10.0 };
         let pw = ((W_DIP + 2.0 * MARGIN) * s).ceil() as u32;
-        let ph = ((H_DIP + 2.0 * MARGIN) * s).ceil() as u32;
+        let ph = ((h_dip + 2.0 * MARGIN) * s).ceil() as u32;
         let Some(mut sf) = Surface::new(pw, ph) else { return };
-        let mut pm = sf.pixmap();
-        pm.fill(Color::TRANSPARENT);
+        let Some(mut pm) = Pixmap::new(pw, ph) else { return };
 
-        let (gx, gy, gw, gh, gr) = (MARGIN * s, MARGIN * s, W_DIP * s, H_DIP * s, 26.0 * s);
-        if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 8.0 * s, gw, gh, gr, 14.0 * s, (0, 0, 0, 0x92)) {
-            gfx::blit_over(&mut pm, &sh, sx.round() as i32, sy.round() as i32);
+        let (ox, oy) = (MARGIN, MARGIN);
+        let (gx, gy, gw, gh, gr) = (ox * s, oy * s, W_DIP * s, h_dip * s, 26.0 * s);
+
+        if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 8.0 * s, gw, gh, gr, 16.0 * s, (0, 0, 0, 0xA0)) {
+            gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
         }
-
-        // Sleek obsidian Dynamic Island body
-        if let Some(path) = gfx::rrect(gx, gy, gw, gh, gr) {
-            let mut p = Paint::default();
-            p.anti_alias = true;
-            p.set_color_rgba8(18, 16, 15, 0xF5); // BGRA deep obsidian
-            pm.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
+        if let Some(body) = gfx::rrect(gx, gy, gw, gh, gr) {
+            let mut paint = Paint::default();
+            paint.set_color(Color::from_rgba8(16, 16, 20, 0xF8));
+            paint.anti_alias = true;
+            pm.fill_path(&body, &paint, FillRule::Winding, Transform::identity(), None);
         }
-        gfx::specular_rim(&mut pm, gx, gy, gw, gh, gr, 1.15 * s, 0x58, 0x26);
+        gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.0 * s, 0x52, 0x20);
 
-        let (media, cups, phase) = {
-            let g = st.shared.lock().unwrap();
-            (g.media.clone(), g.cups, g.phase)
-        };
-
-        let ox = MARGIN;
-        let oy = MARGIN;
-        let mut spots = Vec::new();
-        let draw_text = |pm: &mut tiny_skia::PixmapMut<'_>, text: &str, px: f32, weight: i32, rgb: (u8, u8, u8), x: f32, y: f32| {
-            let f = Font { face: gfx::ui_face(), px: (px * s).round() as i32, weight };
-            if let Some(t) = gfx::text_ex(text, f, rgb) {
-                gfx::blit_over(pm, &t, ((ox + x) * s).round() as i32, ((oy + y) * s).round() as i32);
-            }
-        };
-        let fill_rr = |pm: &mut tiny_skia::PixmapMut<'_>, x: f32, y: f32, w: f32, h: f32, r: f32, bgra: (u8, u8, u8, u8)| {
-            if let Some(p) = gfx::rrect((ox + x) * s, (oy + y) * s, w * s, h * s, r * s) {
+        let fill_rr = |pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: (u8, u8, u8, u8)| {
+            if let Some(path) = gfx::rrect((ox + x) * s, (oy + y) * s, w * s, h * s, r * s) {
                 let mut paint = Paint::default();
+                paint.set_color(Color::from_rgba8(c.0, c.1, c.2, c.3));
                 paint.anti_alias = true;
-                paint.set_color_rgba8(bgra.0, bgra.1, bgra.2, bgra.3);
-                pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+                pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
             }
         };
 
-        // Vertical divider between Media (left) and Água (right)
-        let div_x = 308.0;
-        fill_rr(&mut pm, div_x, 20.0, 1.0, 118.0, 0.5, (255, 255, 255, 0x1E));
+        let draw_text = |pm: &mut Pixmap, txt: &str, size: f32, weight: i32, col: (u8, u8, u8), x: f32, y: f32| {
+            let f = Font { face: gfx::ui_face(), px: (size * s).round() as i32, weight };
+            if let Some(t) = gfx::text_ex(txt, f, col) {
+                gfx::blit_over(&mut pm.as_mut(), &t, ((ox + x) * s).round() as i32, ((oy + y) * s).round() as i32);
+            }
+        };
 
-        // ---- Left: Media artwork + metadata + waveform
-        let (ax, ay, art_sz) = (20.0, 18.0, 56.0);
-        fill_rr(&mut pm, ax, ay, art_sz, art_sz, 13.0, (0x52, 0x42, 0x36, 0xFF));
-        if let Some(m) = &media {
-            if let Some(art) = &m.art {
-                let scale_x = art_sz * s / art.width() as f32;
-                let scale_y = art_sz * s / art.height() as f32;
-                let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
-                let tf = Transform::from_scale(scale_x, scale_y).post_translate((ox + ax) * s, (oy + ay) * s);
-                pm.draw_pixmap(0, 0, art.as_ref(), &paint, tf, None);
+        let (media, phase) = {
+            let sh = st.shared.lock().unwrap();
+            (sh.media.clone(), sh.phase)
+        };
+        let mut spots = Vec::new();
+
+        // Full-width Media player
+        let art_sz = 52.0;
+        let ax = 18.0;
+        let ay = 18.0;
+        if let Some(ref m) = media {
+            if let Some(ref art) = m.art {
+                if let Some(clip) = gfx::rrect((ox + ax) * s, (oy + ay) * s, art_sz * s, art_sz * s, 12.0 * s) {
+                    let mut mask = tiny_skia::Mask::new(pw, ph).unwrap();
+                    mask.fill_path(&clip, FillRule::Winding, true, Transform::identity());
+                    let sc = (art_sz * s / art.width() as f32).max(art_sz * s / art.height() as f32);
+                    let dx = (ox + ax) * s + (art_sz * s - art.width() as f32 * sc) / 2.0;
+                    let dy = (oy + ay) * s + (art_sz * s - art.height() as f32 * sc) / 2.0;
+                    pm.draw_pixmap(0, 0, art.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::from_row(sc, 0.0, 0.0, sc, dx, dy), Some(&mask));
+                }
             } else {
-                let gf = Font { face: gfx::ICONS, px: (24.0 * s).round() as i32, weight: 400 };
-                if let Some(t) = gfx::text_ex("\u{E8D6}", gf, (240, 240, 245)) {
-                    gfx::blit_over(&mut pm, &t, ((ox + ax + art_sz / 2.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + ay + art_sz / 2.0) * s - t.height() as f32 / 2.0).round() as i32);
+                fill_rr(&mut pm, ax, ay, art_sz, art_sz, 12.0, (0x2A, 0x2A, 0x36, 0xFF));
+                let gf = Font { face: gfx::ICONS, px: (22.0 * s).round() as i32, weight: 400 };
+                if let Some(t) = gfx::text_ex("\u{E8D6}", gf, (200, 200, 212)) {
+                    gfx::blit_over(&mut pm.as_mut(), &t, ((ox + ax + art_sz / 2.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + ay + art_sz / 2.0) * s - t.height() as f32 / 2.0).round() as i32);
                 }
             }
-            let title_cut = if m.title.chars().count() > 22 { format!("{}…", m.title.chars().take(21).collect::<String>()) } else { m.title.clone() };
-            let artist_cut = if m.artist.chars().count() > 24 { format!("{}…", m.artist.chars().take(23).collect::<String>()) } else { m.artist.clone() };
-            draw_text(&mut pm, &title_cut, 14.0, 700, (255, 255, 255), 88.0, 27.0);
-            draw_text(&mut pm, &artist_cut, 12.0, 400, (175, 178, 188), 88.0, 48.0);
         } else {
-            let gf = Font { face: gfx::ICONS, px: (24.0 * s).round() as i32, weight: 400 };
-            if let Some(t) = gfx::text_ex("\u{E8D6}", gf, (180, 182, 190)) {
-                gfx::blit_over(&mut pm, &t, ((ox + ax + art_sz / 2.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + ay + art_sz / 2.0) * s - t.height() as f32 / 2.0).round() as i32);
+            fill_rr(&mut pm, ax, ay, art_sz, art_sz, 12.0, (0x24, 0x24, 0x2E, 0xFF));
+            let gf = Font { face: gfx::ICONS, px: (22.0 * s).round() as i32, weight: 400 };
+            if let Some(t) = gfx::text_ex("\u{E8D6}", gf, (160, 160, 175)) {
+                gfx::blit_over(&mut pm.as_mut(), &t, ((ox + ax + art_sz / 2.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + ay + art_sz / 2.0) * s - t.height() as f32 / 2.0).round() as i32);
             }
-            draw_text(&mut pm, "Nada reproduzindo", 14.0, 600, (240, 240, 246), 88.0, 30.0);
-            draw_text(&mut pm, "Abra um player de áudio", 11.5, 400, (150, 154, 166), 88.0, 50.0);
         }
 
-        // Smooth waveform (right of track title)
-        let playing = media.as_ref().is_some_and(|m| m.playing);
-        let mut wave = PathBuilder::new();
-        let (wx, wy, ww) = (242.0, 46.0, 48.0);
-        for i in 0..=24 {
-            let t = i as f32 / 24.0;
-            let amp = if playing { 3.5 * (t * std::f32::consts::PI).sin() } else { 0.4 };
-            let px = (ox + wx + t * ww) * s;
-            let py = (oy + wy + amp * (t * 10.0 + phase).sin()) * s;
-            if i == 0 { wave.move_to(px, py); } else { wave.line_to(px, py); }
-        }
-        if let Some(p) = wave.finish() {
-            let mut paint = Paint::default();
-            paint.anti_alias = true;
-            paint.set_color_rgba8(255, 255, 255, if playing { 0xE8 } else { 0x60 });
-            let stroke = Stroke { width: 1.8 * s, line_cap: LineCap::Round, ..Default::default() };
-            pm.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+        let (title, artist, playing, pos, dur) = media
+            .as_ref()
+            .map(|m| (m.title.as_str(), m.artist.as_str(), m.playing, m.pos_sec, m.dur_sec))
+            .unwrap_or(("Sem mídia reproduzindo", "Reproduza áudio para controlar aqui", false, 0.0, 0.0));
+        let title_trim: String = title.chars().take(32).collect();
+        let artist_trim: String = artist.chars().take(36).collect();
+        draw_text(&mut pm, &title_trim, 14.0, 700, (255, 255, 255), 82.0, 20.0);
+        draw_text(&mut pm, &artist_trim, 12.0, 400, (170, 172, 182), 82.0, 40.0);
+
+        // Live waveform on top-right
+        let bar_colors = [(0x5A, 0x45, 0xFF), (0x6B, 0x4E, 0xFF), (0x85, 0x5C, 0xFF), (0xB0, 0x7A, 0xFF), (0x75, 0x52, 0xFF)];
+        for (i, col) in bar_colors.iter().enumerate() {
+            let amp = if playing { 0.35 + 0.65 * ((phase * 3.8 + i as f32 * 1.1).sin().abs()) } else { 0.28 };
+            let bh = 4.0 + amp * 16.0;
+            let bx = W_DIP - 46.0 + i as f32 * 5.0;
+            let by = 34.0 - bh / 2.0;
+            let mut pb = PathBuilder::new();
+            pb.move_to((ox + bx) * s, (oy + by) * s);
+            pb.line_to((ox + bx) * s, (oy + by + bh) * s);
+            if let Some(p) = pb.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(Color::from_rgba8(col.2, col.1, col.0, 0xFF));
+                paint.anti_alias = true;
+                let stroke = Stroke { width: 2.6 * s, line_cap: LineCap::Round, ..Default::default() };
+                pm.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
         }
 
-        // Timeline scrubber bar
-        let (pos, dur) = media.as_ref().map(|m| (m.pos_sec, m.dur_sec)).unwrap_or((0.0, 0.0));
+        // Timeline scrubber spanning full width
+        let tl_y = 84.0;
+        let tl_x = 56.0;
+        let tl_w = W_DIP - 112.0;
+        draw_text(&mut pm, &fmt_time(pos), 10.5, 500, (160, 162, 174), 18.0, tl_y - 6.0);
+        fill_rr(&mut pm, tl_x, tl_y, tl_w, 4.0, 2.0, (255, 255, 255, 0x26));
         let frac = if dur > 0.5 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        draw_text(&mut pm, &fmt_time(pos), 10.5, 400, (170, 174, 184), 20.0, 86.0);
-        let rem = if dur > pos { format!("-{}", fmt_time(dur - pos)) } else { "-0:00".into() };
-        draw_text(&mut pm, &rem, 10.5, 400, (170, 174, 184), 260.0, 86.0);
+        if frac > 0.005 {
+            fill_rr(&mut pm, tl_x, tl_y, (tl_w * frac).max(4.0), 4.0, 2.0, (255, 255, 255, 0xF0));
+        }
+        draw_text(&mut pm, &fmt_time(dur), 10.5, 500, (160, 162, 174), W_DIP - 46.0, tl_y - 6.0);
 
-        let (sx, sy, sw) = (56.0, 91.0, 196.0);
-        fill_rr(&mut pm, sx, sy, sw, 4.0, 2.0, (255, 255, 255, 0x38));
-        fill_rr(&mut pm, sx, sy, (sw * frac).max(4.0), 4.0, 2.0, (255, 255, 255, 0xF0));
-        let kx = sx + sw * frac;
-        fill_rr(&mut pm, kx - 5.0, sy - 3.0, 10.0, 10.0, 5.0, (255, 255, 255, 0xFF));
-
-        // Large transport buttons: Prev, Play/Pause, Next, Collapse (^)
-        let btn_y = 108.0;
+        // Transport controls centered
+        let btn_y = 100.0;
         let btns = [
-            (ID_PREV, 86.0, '\u{E892}', 18.0),
-            (ID_PLAY, 140.0, if playing { '\u{E769}' } else { '\u{E768}' }, 22.0),
-            (ID_NEXT, 194.0, '\u{E893}', 18.0),
-            (ID_COLLAPSE, 248.0, '\u{E70E}', 13.0),
+            (ID_PREV, 118.0, '\u{E892}', 18.0),
+            (ID_PLAY, 172.0, if playing { '\u{E769}' } else { '\u{E768}' }, 22.0),
+            (ID_NEXT, 226.0, '\u{E893}', 18.0),
+            (ID_COLLAPSE, 280.0, '\u{E70E}', 13.0),
         ];
         for (id, bx, glyph, gsz) in btns {
-            let hov = st.hover == Some(id);
-            if hov {
+            if st.hover == Some(id) {
                 fill_rr(&mut pm, bx, btn_y, 38.0, 32.0, 10.0, (255, 255, 255, 0x24));
             }
             let gf = Font { face: gfx::ICONS, px: (gsz * s).round() as i32, weight: 400 };
             if let Some(t) = gfx::text_ex(&glyph.to_string(), gf, (255, 255, 255)) {
-                gfx::blit_over(&mut pm, &t, ((ox + bx + 19.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + btn_y + 16.0) * s - t.height() as f32 / 2.0).round() as i32);
+                gfx::blit_over(&mut pm.as_mut(), &t, ((ox + bx + 19.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + btn_y + 16.0) * s - t.height() as f32 / 2.0).round() as i32);
             }
             spots.push((id, bx, btn_y, 38.0, 32.0));
         }
 
-        // ---- Right: "Água" hydration tracker (8 cups/day)
-        let rx = 324.0;
-        let drop_f = Font { face: gfx::ICONS, px: (13.0 * s).round() as i32, weight: 400 };
-        if let Some(t) = gfx::text_ex("\u{EB42}", drop_f, (48, 176, 255)) {
-            gfx::blit_over(&mut pm, &t, ((ox + rx) * s).round() as i32, ((oy + 19.0) * s).round() as i32);
-        }
-        draw_text(&mut pm, "Água", 13.0, 600, (255, 255, 255), rx + 18.0, 18.0);
-
-        let cups_lbl = format!("{cups} de 8 copos");
-        draw_text(&mut pm, &cups_lbl, 13.5, 700, (255, 255, 255), rx, 56.0);
-
-        // 8 square water cup blocks
-        for i in 0..8u8 {
-            let filled = i < cups;
-            let bx = rx + i as f32 * 16.0;
-            fill_rr(
-                &mut pm,
-                bx,
-                78.0,
-                12.5,
-                12.5,
-                3.5,
-                if filled { (0xFF, 0xB8, 0x32, 0xFF) } else { (255, 255, 255, 0x24) }, // BGRA bright sky blue
-            );
-        }
-
-        // White rounded "Bebi" button (or "Zerar" when at 8/8)
-        let btn_lbl = if cups >= 8 { "Zerar" } else { "Bebi" };
-        let btn_id = if cups >= 8 { ID_WATER_RESET } else { ID_DRINK };
-        let drink_hov = st.hover == Some(btn_id);
-        fill_rr(&mut pm, rx, 108.0, 126.0, 30.0, 15.0, if drink_hov { (235, 238, 245, 0xFF) } else { (255, 255, 255, 0xFF) });
-        let tw = gfx::smooth_text_width(btn_lbl, Font { face: gfx::ui_face(), px: (12.5 * s).round() as i32, weight: 700 }) / s as f64;
-        draw_text(&mut pm, btn_lbl, 12.5, 700, (18, 18, 24), rx + (126.0 - tw as f32) / 2.0, 115.0);
-        spots.push((btn_id, rx, 108.0, 126.0, 30.0));
-
-        // ---- Bottom Spotlight Search Bar pill
+        // Inline app search bar inside the Dynamic Island
         let sb_x = 18.0;
-        let sb_y = H_DIP - 42.0;
+        let sb_y = 142.0;
         let sb_w = W_DIP - 36.0;
-        let sb_h = 30.0;
+        let sb_h = 32.0;
         let sh_hov = st.hover == Some(ID_SEARCH);
-        fill_rr(&mut pm, sb_x, sb_y, sb_w, sb_h, 15.0, (255, 255, 255, if sh_hov { 0x24 } else { 0x14 }));
-        let sf_icon = Font { face: gfx::ICONS, px: (12.0 * s).round() as i32, weight: 400 };
-        if let Some(t) = gfx::text_ex("\u{E721}", sf_icon, (170, 174, 184)) {
-            gfx::blit_over(&mut pm, &t, ((ox + sb_x + 12.0) * s).round() as i32, ((oy + sb_y + 9.0) * s).round() as i32);
+        fill_rr(&mut pm, sb_x, sb_y, sb_w, sb_h, 16.0, (255, 255, 255, if st.search_focus { 0x28 } else if sh_hov { 0x20 } else { 0x14 }));
+        if st.search_focus {
+            if let Some(p) = gfx::rrect((ox + sb_x) * s, (oy + sb_y) * s, sb_w * s, sb_h * s, 16.0 * s) {
+                let mut paint = Paint::default();
+                paint.set_color(Color::from_rgba8(0xFF, 0x84, 0x0A, 0xD0)); // BGRA accent blue
+                paint.anti_alias = true;
+                let stroke = Stroke { width: 1.2 * s, ..Default::default() };
+                pm.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
         }
-        draw_text(&mut pm, "Pesquisar apps, arquivos ou comandos…", 12.0, 400, (165, 169, 180), sb_x + 32.0, sb_y + 7.0);
+        let sf_icon = Font { face: gfx::ICONS, px: (12.0 * s).round() as i32, weight: 400 };
+        if let Some(t) = gfx::text_ex("\u{E721}", sf_icon, (180, 184, 194)) {
+            gfx::blit_over(&mut pm.as_mut(), &t, ((ox + sb_x + 12.0) * s).round() as i32, ((oy + sb_y + 10.0) * s).round() as i32);
+        }
+        if st.query.is_empty() && !st.search_focus {
+            draw_text(&mut pm, "Pesquisar apps aqui…", 12.0, 400, (165, 169, 180), sb_x + 32.0, sb_y + 8.0);
+        } else {
+            let shown = if st.search_focus { format!("{}|", st.query) } else { st.query.clone() };
+            draw_text(&mut pm, &shown, 12.0, 500, (245, 246, 250), sb_x + 32.0, sb_y + 8.0);
+        }
         spots.push((ID_SEARCH, sb_x, sb_y, sb_w, sb_h));
 
+        // Search results directly inside the expanded Dynamic Island
+        let mut ry = sb_y + sb_h + 8.0;
+        for (idx, (name, _spec)) in st.results.iter().enumerate() {
+            let id = ID_RESULT + idx as u32;
+            if st.hover == Some(id) {
+                fill_rr(&mut pm, sb_x, ry, sb_w, 28.0, 8.0, (255, 255, 255, 0x1E));
+            }
+            let gf = Font { face: gfx::ICONS, px: (12.0 * s).round() as i32, weight: 400 };
+            if let Some(t) = gfx::text_ex("\u{E71D}", gf, (140, 180, 255)) {
+                gfx::blit_over(&mut pm.as_mut(), &t, ((ox + sb_x + 12.0) * s).round() as i32, ((oy + ry + 8.0) * s).round() as i32);
+            }
+            let n_trim: String = name.chars().take(44).collect();
+            draw_text(&mut pm, &n_trim, 12.0, 500, (240, 242, 248), sb_x + 32.0, ry + 6.0);
+            spots.push((id, sb_x, ry, sb_w, 28.0));
+            ry += 30.0;
+        }
+
+        // Keep horizontally inside the owning monitor if resized
+        let x = st.x.min(st.mon_right - pw as i32 - (6.0 * s) as i32).max(st.mon_left + (6.0 * s) as i32);
+        st.x = x;
         st.spots = spots;
+        let src = &pm.data()[..(pw * ph * 4) as usize];
+        sf.bytes().copy_from_slice(src);
         sf.present(st.hwnd, st.x, st.y);
     });
+}
+
+fn update_results(st: &mut State) {
+    st.results = crate::launchpad::search_apps(&st.query, 4);
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -453,22 +458,75 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
-        WM_TIMER if wparam.0 == TIMER_ANIM => {
-            let needs_redraw = STATE.with(|s| {
-                let g = s.borrow();
-                let Some(st) = g.as_ref() else { return false };
-                let mut sh = st.shared.lock().unwrap();
-                if sh.media.as_ref().is_some_and(|m| m.playing) {
-                    sh.phase += 0.35;
-                    if let Some(m) = sh.media.as_mut() {
-                        m.pos_sec += 0.1;
+        WM_CHAR => {
+            let ch = char::from_u32(wparam.0 as u32);
+            let mut launch_spec: Option<String> = None;
+            let mut should_render = false;
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    if let Some(c) = ch {
+                        match c {
+                            '\u{8}' => {
+                                st.query.pop();
+                                st.search_focus = true;
+                                update_results(st);
+                                should_render = true;
+                            }
+                            '\r' | '\n' => {
+                                if let Some((_, spec)) = st.results.first() {
+                                    launch_spec = Some(spec.clone());
+                                }
+                            }
+                            '\u{1b}' => {
+                                if !st.query.is_empty() {
+                                    st.query.clear();
+                                    st.results.clear();
+                                    should_render = true;
+                                } else {
+                                    drop(s);
+                                    close_window();
+                                    return;
+                                }
+                            }
+                            k if !k.is_control() && st.query.chars().count() < 40 => {
+                                st.search_focus = true;
+                                st.query.push(k);
+                                update_results(st);
+                                should_render = true;
+                            }
+                            _ => {}
+                        }
                     }
-                    true
-                } else {
-                    false
                 }
             });
-            if needs_redraw {
+            if let Some(spec) = launch_spec {
+                close_window();
+                crate::shell::launch(&spec);
+            } else if should_render {
+                render();
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if wparam.0 == 0x1B {
+                close_window();
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wparam.0 == TIMER_ANIM {
+                STATE.with(|s| {
+                    if let Some(st) = s.borrow().as_ref() {
+                        if let Ok(mut sh) = st.shared.lock() {
+                            sh.phase += 0.14;
+                            if let Some(m) = sh.media.as_mut() {
+                                if m.playing && m.dur_sec > 0.0 && m.pos_sec < m.dur_sec {
+                                    m.pos_sec = (m.pos_sec + 0.1).min(m.dur_sec);
+                                }
+                            }
+                        }
+                    }
+                });
                 render();
             }
             LRESULT(0)
@@ -479,9 +537,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let changed = STATE.with(|s| {
                 let mut g = s.borrow_mut();
                 let Some(st) = g.as_mut() else { return false };
-                let dx = x / st.dpi as f32 - MARGIN;
-                let dy = y / st.dpi as f32 - MARGIN;
-                let hit = st.spots.iter().find(|&&(_, sx, sy, sw, sh)| dx >= sx && dx <= sx + sw && dy >= sy && dy <= sy + sh).map(|t| t.0);
+                let dip_x = x / st.dpi as f32 - MARGIN;
+                let dip_y = y / st.dpi as f32 - MARGIN;
+                let hit = st
+                    .spots
+                    .iter()
+                    .find(|&&(_, bx, by, bw, bh)| dip_x >= bx && dip_x <= bx + bw && dip_y >= by && dip_y <= by + bh)
+                    .map(|&(id, ..)| id);
                 if hit != st.hover {
                     st.hover = hit;
                     true
@@ -500,13 +562,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let hit = STATE.with(|s| {
                 let g = s.borrow();
                 let st = g.as_ref()?;
-                let dx = x / st.dpi as f32 - MARGIN;
-                let dy = y / st.dpi as f32 - MARGIN;
-                st.spots.iter().find(|&&(_, sx, sy, sw, sh)| dx >= sx && dx <= sx + sw && dy >= sy && dy <= sy + sh).map(|t| t.0)
+                let dip_x = x / st.dpi as f32 - MARGIN;
+                let dip_y = y / st.dpi as f32 - MARGIN;
+                st.spots
+                    .iter()
+                    .find(|&&(_, bx, by, bw, bh)| dip_x >= bx && dip_x <= bx + bw && dip_y >= by && dip_y <= by + bh)
+                    .map(|&(id, ..)| id)
             });
             match hit {
                 Some(ID_COLLAPSE) => close_window(),
-                Some(ID_PREV) | Some(ID_PLAY) | Some(ID_NEXT) => {
+                Some(ID_PREV | ID_PLAY | ID_NEXT) => {
                     let cmd = hit.unwrap();
                     send_media_cmd(cmd);
                     if cmd == ID_PLAY {
@@ -536,29 +601,24 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         });
                     }
                 }
-                Some(ID_DRINK) => {
-                    STATE.with(|s| {
-                        if let Some(st) = s.borrow().as_ref() {
-                            let mut sh = st.shared.lock().unwrap();
-                            sh.cups = (sh.cups + 1).min(8);
-                            save_water_cups(sh.cups);
-                        }
-                    });
-                    render();
-                }
-                Some(ID_WATER_RESET) => {
-                    STATE.with(|s| {
-                        if let Some(st) = s.borrow().as_ref() {
-                            let mut sh = st.shared.lock().unwrap();
-                            sh.cups = 0;
-                            save_water_cups(0);
-                        }
-                    });
-                    render();
-                }
                 Some(ID_SEARCH) => {
-                    close_window();
-                    crate::push(crate::Ev::Bar(HWND::default(), crate::menubar::BarEv::SpotlightShortcut));
+                    STATE.with(|s| {
+                        if let Some(st) = s.borrow_mut().as_mut() {
+                            st.search_focus = true;
+                        }
+                    });
+                    render();
+                }
+                Some(id) if (ID_RESULT..ID_RESULT + 4).contains(&id) => {
+                    let spec = STATE.with(|s| {
+                        let g = s.borrow();
+                        let st = g.as_ref()?;
+                        st.results.get((id - ID_RESULT) as usize).map(|(_, sp)| sp.clone())
+                    });
+                    if let Some(sp) = spec {
+                        close_window();
+                        crate::shell::launch(&sp);
+                    }
                 }
                 _ => {}
             }

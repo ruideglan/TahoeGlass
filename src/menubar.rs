@@ -112,6 +112,7 @@ enum Item {
     Logo,
     App,
     Menu(&'static str),
+    TaskMgr,
     Chevron,
     Ai,
     Battery,
@@ -975,7 +976,7 @@ impl MenuBar {
                         match it {
                             Item::Logo => self.cfg.menu_pos_logo = zone.into(),
                             Item::App => self.cfg.menu_pos_app = zone.into(),
-                            Item::Menu(_) => self.cfg.menu_pos_menus = zone.into(),
+                            Item::Menu(_) | Item::TaskMgr => self.cfg.menu_pos_menus = zone.into(),
                             Item::Island => self.cfg.menu_pos_island = zone.into(),
                             Item::Clock | Item::Notif => self.cfg.menu_pos_clock = zone.into(),
                             _ => self.cfg.menu_pos_status = zone.into(),
@@ -1181,6 +1182,10 @@ impl MenuBar {
         let (l, r) = (self.display.rect.left + self.px(s.x), self.display.rect.left + self.px(s.x + s.w));
         match s.item {
             Item::Logo | Item::App | Item::Menu(_) => return self.show_menu(i),
+            Item::TaskMgr => {
+                crate::shell::launch("taskmgr.exe");
+                return None;
+            }
             Item::Chevron => return Some(BarAct::Flyout(Extra::Tray, l, r)),
             Item::Ai => return Some(BarAct::Flyout(Extra::Ai, l, r)),
             Item::Battery => return Some(BarAct::Flyout(Extra::Battery, l, r)),
@@ -1570,6 +1575,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
             Item::Logo => 13.0,
             Item::App => self.text_w(self.display_app_name(), self.font(600)),
             Item::Menu(m) => self.text_w(crate::i18n::t(m), self.font(400)),
+            Item::TaskMgr => self.text_w("Ger. de tarefas", self.font(400)),
             Item::Chevron => self.text_w("\u{E70E}", self.glyph_font(11.0)),
             Item::Ai => 14.0 + if self.ai_label.is_empty() { 0.0 } else { 5.0 + self.text_w(&self.ai_label, self.font(400)) },
             Item::Battery => 30.0,
@@ -1606,6 +1612,9 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
         push_zone(&cfg.menu_pos_logo, &[Item::Logo]);
         push_zone(&cfg.menu_pos_app, &[Item::App]);
         push_zone(&cfg.menu_pos_menus, &[Item::Menu("File"), Item::Menu("Edit"), Item::Menu("View"), Item::Menu("Window"), Item::Menu("Help")]);
+        if cfg.menu_task_mgr {
+            push_zone(&cfg.menu_pos_menus, &[Item::TaskMgr]);
+        }
 
         let show_island = match cfg.dynamic_island_mode.as_str() {
             "always" => true,
@@ -1764,6 +1773,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
                 }
                 Item::App => self.draw_text(&mut content, self.display_app_name(), self.font(600), cx, mid),
                 Item::Menu(m) => self.draw_text(&mut content, crate::i18n::t(m), self.font(400), cx, mid),
+                Item::TaskMgr => self.draw_text(&mut content, "Ger. de tarefas", self.font(400), cx, mid),
                 Item::Chevron => self.draw_text(&mut content, "\u{E70E}", self.glyph_font(11.0), cx, mid),
                 Item::Ai => {
                     draw_ai_ring(&mut content, cx + 7.0 * dpi, mid, 6.0 * dpi, dpi, self.ai_pct, self.ai_active);

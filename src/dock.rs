@@ -1034,10 +1034,35 @@ impl Dock {
         unsafe {
             let _ = GetCursorPos(&mut p);
         }
-        match self.edge() {
+        let edge_ok = match self.edge() {
             DockEdge::Left => self.display.at_left(p),
             DockEdge::Right => self.display.at_right(p),
             DockEdge::Bottom => self.display.at_bottom(p),
+        };
+        if !edge_ok {
+            return false;
+        }
+        // Only reveal when the pointer overlaps the Dock's own span (not the empty corners of the screen edge).
+        let (start, end) = match self.edge() {
+            DockEdge::Bottom => {
+                let s = self.display.rect.left + (self.plate_left * self.dpi).round() as i32;
+                let e = s + (self.plate_w * self.dpi).round() as i32;
+                (s, e)
+            }
+            DockEdge::Left | DockEdge::Right => {
+                let s = self.display.rect.top + (self.plate_left * self.dpi).round() as i32;
+                let e = s + (self.plate_w * self.dpi).round() as i32;
+                (s, e)
+            }
+        };
+        let coord = match self.edge() {
+            DockEdge::Bottom => p.x,
+            DockEdge::Left | DockEdge::Right => p.y,
+        };
+        if self.plate_w > 1.0 {
+            coord >= start && coord <= end
+        } else {
+            true
         }
     }
 
@@ -2052,12 +2077,7 @@ impl Dock {
                     add(Entry::item("Abrir Relógio"), Some(Do::Launch));
                     add(Entry::Sep, None);
                     add(Entry::item("Exibir dia/data").checked(self.cfg.dock_clock_show_text), Some(Do::ClockToggleText));
-                    add(Entry::Sep, None);
-                    add(Entry::item("Analógico").checked(self.cfg.dock_clock == "analog"), Some(Do::ClockStyle("analog")));
-                    add(Entry::item("Digital (mínimo)").checked(self.cfg.dock_clock == "digital_minimal"), Some(Do::ClockStyle("digital_minimal")));
-                    add(Entry::item("Digital (hh:mm)").checked(self.cfg.dock_clock == "digital_inline"), Some(Do::ClockStyle("digital_inline")));
-                    add(Entry::item("Digital (flip)").checked(self.cfg.dock_clock == "digital_flip"), Some(Do::ClockStyle("digital_flip")));
-                    add(Entry::item("Digital (neon)").checked(self.cfg.dock_clock == "digital_neon"), Some(Do::ClockStyle("digital_neon")));
+                    add(Entry::item("Estilos com prévia visual…"), Some(Do::Settings));
                     add(Entry::Sep, None);
                     add(Entry::item("Remover da Dock"), Some(Do::ClockStyle("off")));
                 } else if it.stack {

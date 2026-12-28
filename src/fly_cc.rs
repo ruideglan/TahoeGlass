@@ -694,15 +694,14 @@ impl ControlCenter {
         ui.text_mid(bx + (bw - tw) / 2.0, y + bh / 2.0, lbl, 12.5, 600, fg(0xFA), bw - 12.0);
         y += bh + 6.0;
 
-        // Hover legend tooltip pill
+        // Hover legend tooltip pill (fixed slot height so Control Center never resizes on hover)
         if let Some(t) = tip {
             let tw = ui.text_w(t, 11.0, 500) + 20.0;
             let tx = ((w - tw) / 2.0).max(0.0);
             ui.fill(tx, y, tw.min(w), 22.0, 11.0, if effective_dark { (20, 22, 28, 0xDF) } else { (255, 255, 255, 0xEC) });
             ui.text_mid(tx + 10.0, y + 11.0, t, 11.0, 500, fg(0xF5), w - 20.0);
-            y += 26.0;
         }
-        y
+        y + 24.0
     }
 
     fn draw_power(&mut self, ui: &mut Ui, st: &State) -> f32 {

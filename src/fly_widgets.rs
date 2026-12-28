@@ -27,6 +27,7 @@ const ID_GLASS: u32 = 1620;
 const ID_POS: u32 = 1630;
 const ID_RESET: u32 = 1700;
 const ID_DONE: u32 = 1701;
+const ID_BACK: u32 = 1702;
 const ID_NOTEPAD: u32 = 1702;
 const ID_CLOSE: u32 = 110; // the traffic lights, as in Settings
 const ID_MIN: u32 = 111;
@@ -374,6 +375,13 @@ impl Content for EditWidgets {
         let cw = ui.w;
         let col = (cw - COL_GAP) / 2.0;
         traffic_lights(ui, TITLE_H / 2.0);
+        let back_lbl = "‹ Configurações";
+        let back_w = ui.text_w(back_lbl, 12.0, 500) + 16.0;
+        let back_x = 80.0;
+        if ui.hit(ID_BACK, back_x, 2.0, back_w, TITLE_H - 4.0) {
+            ui.fill(back_x, 2.0, back_w, TITLE_H - 4.0, 6.0, Self::ctrl_bg(0x22, 0x10));
+        }
+        ui.text_mid(back_x + 8.0, TITLE_H / 2.0, back_lbl, 12.0, 500, (0x0A, 0x84, 0xFF, 255), 0.0);
         let title = t("Edit Widgets");
         let tw = ui.text_w(title, 13.0, 600);
         ui.text_mid((cw - tw) / 2.0, TITLE_H / 2.0, title, 13.0, 600, Self::fg(0xEC), 0.0);
@@ -434,6 +442,7 @@ impl Content for EditWidgets {
         }
         let n = self.cfg.tiles.len();
         let changed = match id {
+            ID_BACK => return Cmd::Settings,
             ID_CLOSE | ID_DONE => return Cmd::Close,
             ID_MIN => return Cmd::Minimize,
             ID_ZOOM => return Cmd::Zoom,

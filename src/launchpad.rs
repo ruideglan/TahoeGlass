@@ -194,6 +194,27 @@ pub(crate) fn load_now() {
     *CATALOG.lock().unwrap() = apps;
 }
 
+/// Lightweight search over the cached app catalog (triggers background load if empty).
+pub(crate) fn search_apps(query: &str, limit: usize) -> Vec<(String, String)> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let cat = CATALOG.lock().unwrap();
+    if cat.is_empty() {
+        drop(cat);
+        refresh();
+        return Vec::new();
+    }
+    let mut hits: Vec<(u8, String, String)> = cat
+        .iter()
+        .filter(|a| a.spec != "macdock:settings")
+        .filter_map(|a| a.search_rank(q).map(|r| (r, a.name.clone(), a.spec.clone())))
+        .collect();
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+    hits.into_iter().take(limit).map(|(_, n, s)| (n, s)).collect()
+}
+
 pub(crate) fn refresh() {
     if LOADING.swap(true, Ordering::AcqRel) {
         return;
