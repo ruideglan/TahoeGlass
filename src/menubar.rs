@@ -1111,6 +1111,13 @@ impl MenuBar {
         self.render();
     }
 
+    /// Update the bar's live configuration copy (e.g. status icon order) and re-layout immediately.
+    pub fn set_config(&mut self, cfg: &crate::config::Config) {
+        self.cfg = cfg.clone();
+        self.dirty = true;
+        self.render();
+    }
+
     /// A menu bar option changed in the Settings panel.
     pub fn set_option(&mut self, o: BarOpt, on: bool) {
         let f = match o {

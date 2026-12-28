@@ -441,6 +441,15 @@ impl Ui<'_> {
         self.pm.draw_pixmap(0, 0, img.as_ref(), &paint, tf, None);
     }
 
+    /// Draw a pixmap directly without the pointer/sample cache (for freshly generated distinct thumbnails).
+    pub fn image_uncached(&mut self, img: &Pixmap, x: f32, y: f32, w: f32, h: f32) {
+        let sx = w * self.s / img.width().max(1) as f32;
+        let sy = h * self.s / img.height().max(1) as f32;
+        let tf = Transform::from_row(sx, 0.0, 0.0, sy, (self.ox + x) * self.s, (self.oy + y) * self.s);
+        let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        self.pm.draw_pixmap(0, 0, img.as_ref(), &paint, tf, None);
+    }
+
     /// A row that lights up under the mouse (macOS menu bar extra item); returns whether it is hovered.
     pub fn row(&mut self, id: u32, x: f32, y: f32, w: f32, h: f32) -> bool {
         let hov = self.hit(id, x, y, w, h);

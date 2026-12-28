@@ -536,8 +536,9 @@ impl App {
             Change::SyncStatusOrder(order) => {
                 self.dock.update_config(|c| c.menu_status_order = order.clone());
                 self.sync_config(self.dock.hwnd, true);
+                let cfg = self.dock.config().clone();
                 if let Some(b) = self.bar.as_mut() {
-                    b.redraw();
+                    b.set_config(&cfg);
                 }
                 return true;
             }

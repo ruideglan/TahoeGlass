@@ -461,19 +461,21 @@ const INSET: f32 = 14.0;
 /// the title row, which drags the window
 const TITLE_H: f32 = 30.0;
 
-/// 10 focused macOS-style sidebar menus: (title, vector_icon_id, tile_rgb).
+/// 10 focused macOS-style sidebar menus (indices match `pane_groups` and `self.pane`): (title, vector_icon_id, tile_rgb).
 const PANES: [(&str, u8, (u8, u8, u8)); 10] = [
-    ("Dock", 0, (24, 24, 28)),
+    ("Dock", 0, (16, 16, 20)),
     ("Extras da Dock", 1, (50, 173, 230)),
     ("Appearance", 2, (16, 16, 20)),
     ("Menu Bar", 3, (142, 142, 147)),
-    ("Layout do Menu", 4, (104, 112, 128)),
-    ("Monitores", 5, (10, 132, 255)),
+    ("Layout do Menu", 4, (142, 142, 147)),
+    ("Monitores", 5, (0, 122, 255)),
     ("Desktop", 6, (50, 173, 230)),
     ("Atalhos e Busca", 7, (142, 142, 147)),
-    ("Animation", 8, (255, 149, 0)),
+    ("Animation", 8, (255, 69, 58)),
     ("General", 9, (142, 142, 147)),
 ];
+/// Visual sidebar ordering matching Config.Esquerda.png.
+const SIDEBAR_ORDER: [usize; 10] = [9, 2, 0, 5, 3, 4, 7, 1, 6, 8];
 const ID_PANE: u32 = 120; // 120 + page
 const SIDE_W: f32 = 190.0;
 /// Exact 1:1 square height so visible panel is 620 × 620 DIP (fits cleanly on 1080p@150%).
@@ -1324,20 +1326,23 @@ impl Content for Settings {
 
         let top = TITLE_H + 14.0;
         let bottom = top + PANE_H;
-        let mut sy = sby + 44.0;
-        for (i, &(name, icon_id, rgb)) in PANES.iter().enumerate() {
-            if i == 5 {
-                sy += 12.0; // clean macOS section spacer
+        let mut sy = sby + 42.0;
+        for (slot, &i) in SIDEBAR_ORDER.iter().enumerate() {
+            let (name, icon_id, rgb) = PANES[i];
+            if slot == 1 || slot == 7 {
+                sy += 10.0; // exact macOS System Settings section spacer
             }
-            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 29.0);
-            if i == self.pane {
-                ui.fill(0.0, sy, SIDE_W, 29.0, 7.5, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+            let row_h = 30.0;
+            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, row_h);
+            let sel = i == self.pane;
+            if sel {
+                ui.fill(0.0, sy, SIDE_W, row_h, 8.0, (0, 122, 255, 255));
             } else if hov {
-                ui.fill(0.0, sy, SIDE_W, 29.0, 7.5, pill_bg);
+                ui.fill(0.0, sy, SIDE_W, row_h, 8.0, pill_bg);
             }
-            draw_macos_icon(ui, icon_id, 6.0, sy + 4.5, 20.0, rgb);
-            ui.text_mid(34.0, sy + 14.5, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xF0) }, SIDE_W - 40.0);
-            sy += 31.0;
+            draw_macos_icon(ui, icon_id, 7.0, sy + 4.0, 22.0, rgb);
+            ui.text_mid(37.0, sy + row_h / 2.0, t(name), 13.0, if sel { 600 } else { 400 }, if sel { white(0xFF) } else { fg(0xF0) }, SIDE_W - 44.0);
+            sy += 32.0;
         }
         let due = self.restart_due();
         if due {
@@ -1565,8 +1570,8 @@ impl Content for Settings {
                             ui.outline(cx - 10.0, cy - 10.0, 20.0, 20.0, 10.0, 1.6, fg_muted(0x88));
                             ui.line(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0, 1.6, fg_muted(0x88));
                         } else if let Some(pv) = crate::dock_extras::clock_icon_ex(96, style, dark, self.cfg.dock_clock_show_text) {
-                            let isz = 38.0;
-                            ui.image(&pv, cx - isz / 2.0, cy - isz / 2.0, isz, isz);
+                            let isz = 40.0;
+                            ui.image_uncached(&pv, cx - isz / 2.0, cy - isz / 2.0, isz, isz);
                         }
                     }
                     y += th + 14.0;

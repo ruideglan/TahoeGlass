@@ -2648,7 +2648,8 @@ impl Dock {
                 self.snow.pointer_left();
             }
             self.snow.step(dt as f32, self.win_h as f32, now);
-            if self.snow.falling() {
+            if self.snow.falling() || matches!(self.cfg.seasonal.as_str(), "cats" | "robots" | "newyear") {
+                self.snow.gen = self.snow.gen.wrapping_add(1);
                 settled = false;
             }
         }
