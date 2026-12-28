@@ -46,16 +46,23 @@ fn format_filetime_local(ft_100ns: i64) -> String {
         return String::new();
     }
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows::Win32::System::Time::{FileTimeToLocalFileTime, FileTimeToSystemTime};
+    use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+    use windows::Win32::System::Time::FileTimeToSystemTime;
     let ft = FILETIME {
         dwLowDateTime: (ft_100ns as u64 & 0xFFFF_FFFF) as u32,
         dwHighDateTime: ((ft_100ns as u64) >> 32) as u32,
     };
-    let mut local_ft = FILETIME::default();
     let mut st = SYSTEMTIME::default();
     unsafe {
-        if FileTimeToLocalFileTime(&ft, &mut local_ft).is_ok() && FileTimeToSystemTime(&local_ft, &mut st).is_ok() {
-            return format!("{:02}:{:02}", st.wHour, st.wMinute);
+        if FileTimeToSystemTime(&ft, &mut st).is_ok() {
+            let loc = GetLocalTime();
+            let utc = GetSystemTime();
+            let mut tz_off = (loc.wHour as i32 * 60 + loc.wMinute as i32) - (utc.wHour as i32 * 60 + utc.wMinute as i32);
+            if tz_off < -720 { tz_off += 1440; }
+            if tz_off > 840 { tz_off -= 1440; }
+            let mut total_m = st.wHour as i32 * 60 + st.wMinute as i32 + tz_off;
+            total_m = total_m.rem_euclid(1440);
+            return format!("{:02}:{:02}", total_m / 60, total_m % 60);
         }
     }
     String::new()
@@ -291,7 +298,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             });
             if hit == Some(ID_OPEN_WIN) {
                 close_window();
-                crate::menubar::send_keys(&[0x5B /* VK_LWIN */, b'N']);
+                crate::shell::launch("ms-actioncenter:");
             }
             LRESULT(0)
         }
