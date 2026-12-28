@@ -24,6 +24,7 @@ mod fly_cal;
 mod fly_cc;
 mod fly_settings;
 mod fly_tray;
+mod fly_update;
 mod fly_wizard;
 mod launchpad;
 mod fly_wifi;

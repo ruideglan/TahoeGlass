@@ -88,17 +88,23 @@ fn beside(exe: &std::path::Path, ext: &str) -> std::path::PathBuf {
     p.into()
 }
 
-/// Download release `version`'s macdock.exe, check it against the release's macdock.exe.sha256 and swap it in for
-/// the running exe, which Windows lets us rename (not delete) while it runs: it becomes macdock.exe.update-old and the next
-/// start removes it. The caller restarts MacDock. On an error the running exe is left where it was.
+/// Download release `version`'s TahoeGlass.exe, reporting (done, total, stage) progress, verify SHA-256 and swap it in.
 pub fn install(version: &str) -> Result<(), String> {
+    install_progress(version, |_, _, _| {})
+}
+
+pub fn install_progress(version: &str, mut on_progress: impl FnMut(usize, usize, &'static str)) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let tag = LATEST.lock().unwrap().as_ref().filter(|r| r.version == version).map(|r| r.tag.clone()).unwrap_or_else(|| format!("v{version}"));
     let base = format!("/{REPO}/releases/download/{tag}");
-    let (st, bin) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/TahoeGlass.exe"), UA, 64 << 20)?;
+    on_progress(0, 0, "download");
+    let (st, bin) = crate::claude_oauth::get_bytes_progress("github.com", &format!("{base}/TahoeGlass.exe"), UA, 64 << 20, |done, total| {
+        on_progress(done, total, "download");
+    })?;
     if st != 200 {
         return Err(crate::i18n::fmt!("GitHub answered {st} for TahoeGlass.exe", "下载 TahoeGlass.exe 时 GitHub 返回状态码 {st}"));
     }
+    on_progress(bin.len(), bin.len(), "verify");
     let (st, sum) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/TahoeGlass.exe.sha256"), UA, 4096)?;
     if st != 200 {
         return Err(crate::i18n::fmt!("GitHub answered {st} for TahoeGlass.exe.sha256", "下载 TahoeGlass.exe.sha256 时 GitHub 返回状态码 {st}"));
@@ -110,21 +116,23 @@ pub fn install(version: &str) -> Result<(), String> {
     if bin.len() < 64 * 1024 || !bin.starts_with(b"MZ") {
         return Err(crate::i18n::t("the download is not a program").into());
     }
+    on_progress(bin.len(), bin.len(), "install");
     let (new, old) = (beside(&exe, ".update-new"), beside(&exe, ".update-old"));
-    std::fs::write(&new, &bin).map_err(|e| crate::i18n::fmt!("could not write next to macdock.exe ({e})", "无法写入 macdock.exe 所在目录（{e}）"))?;
+    std::fs::write(&new, &bin).map_err(|e| crate::i18n::fmt!("could not write next to TahoeGlass.exe ({e})", "无法写入 TahoeGlass.exe 所在目录（{e}）"))?;
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(&exe, &old) {
         let _ = std::fs::remove_file(&new);
-        return Err(crate::i18n::fmt!("could not move the running macdock.exe aside ({e})", "无法备份当前的 macdock.exe（{e}）"));
+        return Err(crate::i18n::fmt!("could not move the running TahoeGlass.exe aside ({e})", "无法备份当前的 TahoeGlass.exe（{e}）"));
     }
     if let Err(e) = std::fs::rename(&new, &exe) {
         let back = std::fs::rename(&old, &exe);
         let _ = std::fs::remove_file(&new);
         return Err(match back {
-            Ok(()) => crate::i18n::fmt!("could not put the new macdock.exe in place ({e})", "无法替换 macdock.exe（{e}）"),
-            Err(b) => crate::i18n::fmt!("could not put the new macdock.exe in place ({e}), nor the old one back ({b}): rename {} to macdock.exe", "替换 macdock.exe 失败（{e}），恢复旧版也失败（{b}）。请将 {} 重命名为 macdock.exe", old.display()),
+            Ok(()) => crate::i18n::fmt!("could not put the new TahoeGlass.exe in place ({e})", "无法替换 TahoeGlass.exe（{e}）"),
+            Err(b) => crate::i18n::fmt!("could not put the new TahoeGlass.exe in place ({e}), nor the old one back ({b}): rename {} to TahoeGlass.exe", "替换 TahoeGlass.exe 失败（{e}），恢复旧版也失败（{b}）。请将 {} 重命名为 TahoeGlass.exe", old.display()),
         });
     }
+    on_progress(bin.len(), bin.len(), "done");
     Ok(())
 }
 

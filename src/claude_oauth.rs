@@ -83,11 +83,21 @@ pub(crate) fn get(host: &str, path: &str, headers: &str) -> Result<(u32, String)
 /// The same GET, the body as bytes and at most `limit` of them. Redirects (a GitHub release asset goes on to
 /// its CDN host) are followed by WinHTTP.
 pub(crate) fn get_bytes(host: &str, path: &str, headers: &str, limit: usize) -> Result<(u32, Vec<u8>), String> {
+    get_bytes_progress(host, path, headers, limit, |_, _| {})
+}
+
+pub(crate) fn get_bytes_progress(
+    host: &str,
+    path: &str,
+    headers: &str,
+    limit: usize,
+    mut on_progress: impl FnMut(usize, usize),
+) -> Result<(u32, Vec<u8>), String> {
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (host_w, path_w) = (wide(host), wide(path));
     let hdr: Vec<u16> = headers.encode_utf16().collect();
     unsafe {
-        let s = H(WinHttpOpen(w!("MacDock"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        let s = H(WinHttpOpen(w!("GoldenGlass"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
         if s.0.is_null() {
             return Err(crate::i18n::t("network unavailable").into());
         }
@@ -106,8 +116,11 @@ pub(crate) fn get_bytes(host: &str, path: &str, headers: &str, limit: usize) -> 
         let mut len = 4u32;
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut u32 as *mut c_void), &mut len, std::ptr::null_mut())
             .map_err(|_| crate::i18n::t("bad answer").to_string())?;
+        let mut total = 0u32;
+        let mut cl_len = 4u32;
+        let _ = WinHttpQueryHeaders(r.0, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut total as *mut u32 as *mut c_void), &mut cl_len, std::ptr::null_mut());
         let mut body = Vec::new();
-        let mut buf = [0u8; 8192];
+        let mut buf = [0u8; 16384];
         loop {
             let mut n = 0u32;
             if WinHttpReadData(r.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut n).is_err() {
@@ -117,6 +130,7 @@ pub(crate) fn get_bytes(host: &str, path: &str, headers: &str, limit: usize) -> 
                 break;
             }
             body.extend_from_slice(&buf[..n as usize]);
+            on_progress(body.len(), total as usize);
             if body.len() > limit {
                 return Err(crate::i18n::t("answer too large").into());
             }

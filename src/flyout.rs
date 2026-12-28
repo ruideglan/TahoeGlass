@@ -1226,26 +1226,40 @@ impl Flyout {
             }
             gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.15 * s, if dark { 0x94 } else { 0xD0 }, if dark { 0x46 } else { 0x78 });
         } else {
-            // shadow + panel (for full window panels like Settings)
-            if let Some(path) = gfx::rrect(MARGIN * s, MARGIN * s, w * s, panel_h * s, 16.0 * s) {
-                if let Some((sh, sx, sy)) = gfx::shadow(&path, 13.0 * s, (0, 0, 0, 0x80)) {
-                    pm.draw_pixmap(sx.round() as i32, (sy + 6.0 * s).round() as i32, sh.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+            // Frosted Liquid Glass window panel (Settings, Wizard): heavy blur + solid translucent backing
+            // so background text never bleeds through sharply.
+            let cfg = crate::config::Config::load();
+            let dark = cfg.is_dark(crate::sysctl::dark());
+            let (gx, gy, gw, gh, gr) = (MARGIN * s, MARGIN * s, w * s, panel_h * s, 20.0 * s);
+            if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 8.0 * s, gw, gh, gr, 14.0 * s, (0, 0, 0, 0x8A)) {
+                gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
+            }
+            if self.under.as_ref().is_none_or(|u| u.width() != pw || u.height() != total_h) {
+                let mut u = gfx::capture_screen(x, y, pw, total_h).or_else(|| {
+                    let mut p = Pixmap::new(pw, total_h)?;
+                    p.fill(Color::from_rgba8(0x18, 0x1A, 0x20, 0xFF));
+                    Some(p)
+                });
+                if let Some(ref mut img) = u {
+                    gfx::blur(img, 24.0 * s);
+                    gfx::saturate(img, 1.45);
                 }
-                // clear the panel area so the translucent fill isn't darkened by the shadow under it
-                let mut clear = Paint::default();
-                clear.blend_mode = tiny_skia::BlendMode::Clear;
-                pm.fill_path(&path, &clear, FillRule::Winding, Transform::identity(), None);
+                self.under = u;
+            }
+            if let Some(u) = self.under.as_ref() {
+                let tint = cfg.dock_tint_rgba(dark).unwrap_or(if dark { (0x18, 0x1A, 0x22, 0xC8) } else { (0xF4, 0xF6, 0xFA, 0xD8) });
+                if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, 16.0 * s, (0.0, 0.0), (0.0, 0.0)) {
+                    gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, if dark { 0x16 } else { 0x38 }, if dark { 0x08 } else { 0x20 });
+                    gfx::blit_over(&mut pm.as_mut(), &g, lx, ly);
+                }
+            }
+            if let Some(path) = gfx::rrect(gx, gy, gw, gh, gr) {
                 let mut paint = Paint::default();
-                paint.set_color(rgba(PANEL_FILL));
                 paint.anti_alias = true;
+                paint.set_color(if dark { rgba((0x16, 0x18, 0x1E, 0xCE)) } else { rgba((0xF5, 0xF7, 0xFB, 0xD8)) });
                 pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
             }
-            if let Some(p) = gfx::rrect(MARGIN * s + 0.5 * s, MARGIN * s + 0.5 * s, w * s - s, panel_h * s - s, 15.5 * s) {
-                let mut paint = Paint::default();
-                paint.set_color(rgba(white(0x2A)));
-                paint.anti_alias = true;
-                pm.stroke_path(&p, &paint, &Stroke { width: s, ..Default::default() }, Transform::identity(), None);
-            }
+            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.2 * s, if dark { 0x92 } else { 0xE2 }, if dark { 0x3C } else { 0x7A });
         }
         spots.clear();
         if self.full {

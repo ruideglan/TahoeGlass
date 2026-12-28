@@ -32,7 +32,7 @@ const GAP: f64 = 1.0; // between buttons
 const SIDE: f64 = 10.0; // from the screen edges
 const CB_APPBAR: u32 = WM_APP + 21;
 /// an update worker finished (update::take_install has its result)
-const WM_UPDATE_DONE: u32 = WM_APP + 22;
+pub(crate) const WM_UPDATE_DONE: u32 = WM_APP + 22;
 const TIMER_TICK: usize = 1;
 const TIMER_DISPLAY: usize = 2;
 /// a new wallpaper has faded in: read the desktop again
@@ -1255,53 +1255,16 @@ impl MenuBar {
         None
     }
 
-    /// "Install and restart" (the exe is swapped in place, see update::install), or the release page.
+    /// Open the custom Liquid Glass Update Dialog with live download progress bar and percentage.
     fn offer_update(&mut self, v: &str, url: &str) -> Option<BarAct> {
-        let cur = crate::update::CURRENT;
-        let q = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
-            format!(
-                "Golden Glass {v} está disponível (versão atual: {cur}).\n\nInstalar agora? O app vai baixar, validar o SHA-256 e reiniciar.\n\nSim: instalar e reiniciar\nNão: abrir página da release"
-            )
-        } else {
-            crate::i18n::fmt!("Golden Glass {v} is available (you have {cur}).
-
-Install it now? Golden Glass downloads it, checks it and restarts.
-
-Yes: install and restart
-No: open the release page", "发现新版本 Golden Glass {v}，当前版本为 {cur}。
-
-是否立即安装？Golden Glass 将下载并校验更新，然后重新启动。
-
-是：安装并重启
-否：打开发布页面")
-        };
-        let t = shell::wide(&q);
-        let answer = unsafe { MessageBoxW(self.hwnd, windows::core::PCWSTR(t.as_ptr()), w!("Golden Glass"), MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST) };
-        if answer == IDNO {
-            shell::launch(url);
-        }
-        if answer != IDYES {
-            return None;
-        }
-        // the download takes seconds: a worker does it and posts WM_UPDATE_DONE back, so the bar and dock keep going
-        let (h, v, url) = (self.hwnd.0 as isize, v.to_string(), url.to_string());
-        if !crate::update::begin_install() {
-            return None; // one is already on its way
-        }
-        std::thread::spawn(move || {
-            let r = crate::update::install(&v);
-            crate::update::finish_install(r.map(|()| v.clone()).map_err(|e| (v, url, e)));
-            unsafe {
-                let _ = PostMessageW(HWND(h as *mut _), WM_UPDATE_DONE, WPARAM(0), LPARAM(0));
-            }
-        });
+        crate::fly_update::open(self.hwnd, v.to_string(), url.to_string());
         None
     }
 
     fn update_done(&mut self) -> Option<BarAct> {
-        match crate::update::take_install()? {
-            Ok(_) => Some(BarAct::Restart),
-            Err((v, url, e)) => {
+        match crate::update::take_install() {
+            Some(Ok(_)) | None => Some(BarAct::Restart),
+            Some(Err((v, url, e))) => {
                 let msg = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
                     format!("Não foi possível instalar o Golden Glass {v}: {e}.\n\nAbrir a página da release para atualizar manualmente?")
                 } else {

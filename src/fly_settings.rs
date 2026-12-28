@@ -920,23 +920,28 @@ impl Content for Settings {
         let vw = ui.text_w(&ver, 11.5, 400);
         ui.text_mid(cw - vw, TITLE_H / 2.0, &ver, 11.5, 400, white(0x66), 0.0);
         let top = TITLE_H + 14.0;
+        let bottom = top + PANE_H;
 
-        // sidebar: one page at a time, like System Settings
-        let mut sy = top;
+        // Frosted sidebar card + subtle vertical divider
+        ui.fill(-8.0, top - 10.0, SIDE_W + 16.0, PANE_H + 16.0, 14.0, (255, 255, 255, 0x0A));
+        ui.fill(SIDE_W + 12.0, top - 6.0, 1.0, PANE_H + 8.0, 0.0, (255, 255, 255, 0x16));
+
+        // Sidebar brand title pill
+        ui.text_mid(4.0, top + 6.0, "Golden Glass", 13.5, 700, white(0xF5), SIDE_W - 8.0);
+        let mut sy = top + 28.0;
         for (i, &(name, icon, (r, g, b))) in PANES.iter().enumerate() {
-            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 30.0);
+            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 32.0);
             if i == self.pane {
-                ui.fill(0.0, sy, SIDE_W, 30.0, 7.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+                ui.fill(0.0, sy, SIDE_W, 32.0, 9.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
             } else if hov {
-                ui.fill(0.0, sy, SIDE_W, 30.0, 7.0, white(0x14));
+                ui.fill(0.0, sy, SIDE_W, 32.0, 9.0, white(0x18));
             }
-            ui.fill(8.0, sy + 5.0, 20.0, 20.0, 5.5, (r, g, b, 255));
-            ui.glyph(18.0, sy + 15.0, icon, 11.0, white(0xFF));
-            ui.text_mid(38.0, sy + 15.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, white(if i == self.pane { 0xFF } else { 0xE0 }), SIDE_W - 44.0);
-            sy += 32.0;
+            ui.fill(8.0, sy + 6.0, 20.0, 20.0, 6.0, (r, g, b, 255));
+            ui.glyph(18.0, sy + 16.0, icon, 11.0, white(0xFF));
+            ui.text_mid(38.0, sy + 16.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, white(if i == self.pane { 0xFF } else { 0xE2 }), SIDE_W - 44.0);
+            sy += 35.0;
         }
         let due = self.restart_due();
-        let bottom = top + PANE_H;
         if due {
             let msg = t("Restart MacDock to apply the menu bar, widgets and Alt+Tab changes.");
             let mh = ui.wrapped_lines(msg, 11.5, 400, SIDE_W - 8.0).len() as f32 * ui.line_h(11.5, 400);
@@ -944,11 +949,55 @@ impl Content for Settings {
             button(ui, ID_RESTART, 0.0, bottom - 30.0, SIDE_W, t("Restart MacDock"), true);
         }
 
-        // the page
-        let x = SIDE_W + COL_GAP;
+        // Main content area with Hero Header badge
+        let x = SIDE_W + COL_GAP + 4.0;
         let pw = cw - x;
-        ui.text(x + 4.0, top - 4.0, t(PANES[self.pane].0), 20.0, 700, white(0xF2), 0.0);
-        let mut y = top + 34.0;
+        let (pname, picon, (pr, pg, pb)) = PANES[self.pane];
+        ui.fill(x, top - 4.0, 36.0, 36.0, 10.0, (pr, pg, pb, 255));
+        ui.glyph(x + 18.0, top + 14.0, picon, 18.0, white(0xFF));
+        ui.text(x + 48.0, top - 6.0, t(pname), 21.0, 700, white(0xF8), 0.0);
+        let subtitle = match self.pane {
+            0 => "Tamanho, ampliação, posição e comportamento da Dock.",
+            1 => "Tema claro/escuro, vidro líquido e tamanho da Central.",
+            2 => "Organize os blocos da barra superior e a Ilha Dinâmica.",
+            3 => "Widgets, Alt+Tab, Spotlight e monitores extras.",
+            4 => "Velocidade das animações e movimento reduzido.",
+            _ => "Configurações gerais e restauração de padrões.",
+        };
+        ui.text(x + 48.0, top + 20.0, subtitle, 11.5, 400, white(0x9A), pw - 52.0);
+        let mut y = top + 46.0;
+
+        // Live Dock Preview card on the Dock page
+        if self.pane == 0 {
+            let ch = 68.0;
+            ui.fill(x, y, pw, ch, 14.0, (0x18, 0x22, 0x36, 0xB8));
+            ui.fill(x + 1.0, y + 1.0, pw - 2.0, ch - 2.0, 13.0, (255, 255, 255, 0x0A));
+            let base_sz = (self.cfg.icon_size as f32 * 0.42).clamp(18.0, 34.0);
+            let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.45)).min(42.0);
+            let colors = [
+                (0x0A, 0x84, 0xFF),
+                (0x34, 0xC7, 0x59),
+                (0xFF, 0x9F, 0x0A),
+                (0xBF, 0x5A, 0xF2),
+                (0xFF, 0x45, 0x3A),
+            ];
+            let gap = 8.0;
+            let total_w: f32 = (0..5).map(|i| if i == 2 { mag_sz } else { base_sz }).sum::<f32>() + gap * 4.0 + 24.0;
+            let pill_x = x + (pw - total_w) / 2.0;
+            let pill_h = mag_sz.max(base_sz) + 12.0;
+            let pill_y = y + ch - pill_h - 6.0;
+            let tint = self.cfg.dock_tint_rgba(self.cfg.is_dark(crate::sysctl::dark())).unwrap_or((255, 255, 255, 0x22));
+            ui.fill(pill_x, pill_y, total_w, pill_h, pill_h * 0.36, tint);
+            let mut ix = pill_x + 12.0;
+            for (i, &(cr, cg, cb)) in colors.iter().enumerate() {
+                let sz = if i == 2 { mag_sz } else { base_sz };
+                let iy = pill_y + pill_h - sz - 6.0;
+                ui.fill(ix, iy, sz, sz, sz * 0.24, (cr, cg, cb, 255));
+                ix += sz + gap;
+            }
+            y += ch + 14.0;
+        }
+
         for (title, rows) in pane_groups(self.pane, &self.cfg.clone()) {
             y = self.group(ui, x, y, pw, title, &rows) + 16.0;
         }
