@@ -1633,7 +1633,8 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
         let dpi = self.dpi as f32;
         // the content colour: white over the wallpaper, or the opposite of the solid colour once it is mostly solid;
         // always white on the dark strip over a full-screen app
-        let text_dark = !self.over_app && if self.solid_mix >= 0.5 { !self.solid_dark } else { self.dark_text };
+        // Force crisp black text/status icons for readability over Liquid Glass (test requested)
+        let text_dark = true;
         let mut pm = Pixmap::new(w, h).unwrap();
         // macOS 26: no bar at all, the content sits on the wallpaper. The bar's own pixels stay at alpha 1 so
         // the whole strip still takes clicks; hover / open highlights go on that layer, under the content.

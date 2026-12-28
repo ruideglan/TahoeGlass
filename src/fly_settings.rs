@@ -568,7 +568,6 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Choice(Key::DockTint, "Glass tint", &TINT_NAMES),
             ];
             if c.dock_tint == "color" { glass.push(Row::Swatches(Key::DockTintColor, "Tint colour")); }
-            if c.dock_tint != "none" { glass.push(Row::Slider(Key::DockTintStrength, "Tint strength", 0.0, 1.0)); }
             glass.push(Row::Slider(Key::ControlCenterScale, "Control Center size", config::CC_SCALE.0, config::CC_SCALE.1));
             v.push(("Tema", glass));
             v.push(("", vec![Row::Dropdown(Key::InterfaceFont)]));
