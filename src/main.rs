@@ -393,7 +393,7 @@ impl App {
                 (0, (60.0 * self.dock.dpi) as i32, self.dock.dpi, None)
             }
         } else {
-            let mut cur = POINT::default();
+            let mut cur = windows::Win32::Foundation::POINT::default();
             unsafe { let _ = GetCursorPos(&mut cur); }
             let mon = unsafe {
                 let hm = windows::Win32::Graphics::Gdi::MonitorFromPoint(cur, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);

@@ -382,9 +382,9 @@ impl Content for EditWidgets {
         if ui.hit(ID_BACK, back_x, 0.0, back_w, TITLE_H) {
             ui.fill(back_x, 1.0, back_w, TITLE_H - 2.0, 7.0, Self::ctrl_bg(0x22, 0x10));
         }
-        let col = Self::fg(0xE0);
-        ui.line(back_x + 17.0, cy - 6.0, back_x + 10.5, cy, 1.9, col);
-        ui.line(back_x + 10.5, cy, back_x + 17.0, cy + 6.0, 1.9, col);
+        let bcol = Self::fg(0xE0);
+        ui.line(back_x + 17.0, cy - 6.0, back_x + 10.5, cy, 1.9, bcol);
+        ui.line(back_x + 10.5, cy, back_x + 17.0, cy + 6.0, 1.9, bcol);
         let title = t("Edit Widgets");
         let tw = ui.text_w(title, 13.0, 600);
         ui.text_mid((cw - tw) / 2.0, TITLE_H / 2.0, title, 13.0, 600, Self::fg(0xEC), 0.0);
