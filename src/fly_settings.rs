@@ -94,6 +94,15 @@ pub enum Key {
     MenuPosStatus,
     MenuPosClock,
     MenuPosIsland,
+    /// Optional live Dock clock style
+    DockClock,
+    /// Optional quick-action tiles in the Dock
+    DockNotes,
+    DockTasks,
+    DockTaskMgr,
+    DockCalc,
+    DockTerminal,
+    DockSnip,
 }
 
 pub enum Change {
@@ -117,10 +126,12 @@ const PREVIEWS: [&str; 2] = ["fan", "picker"];
 const PREVIEW_NAMES: [&str; 2] = ["Fan", "Previews"];
 const POS_NAMES: [&str; 3] = ["Left", "Bottom", "Right"];
 /// the choice rows, in the order their option ids are numbered (ID_CHOICE + 10 * row + option)
-const CHOICES: [Key; 12] = [
+const CHOICES: [Key; 13] = [
     Key::LaunchpadStyle, Key::Seasonal, Key::DockTint, Key::DockTintColor, Key::WindowPreview, Key::Appearance,
     Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
+    Key::DockClock,
 ];
+const DOCK_CLOCK_NAMES: [&str; 5] = ["Off", "Analog", "Minimal", "Flip", "Neon"];
 const BAR_SIDE_NAMES: [&str; 3] = ["Left", "Center", "Right"];
 const APPEARANCE_NAMES: [&str; 3] = ["Auto", "Light", "Dark"];
 const TINT_NAMES: [&str; 5] = ["None", "Auto", "Dark", "Light", "Colour"];
@@ -279,6 +290,18 @@ pub fn apply(c: &mut Config, k: Key, v: f64) -> bool {
             c.menu_pos_island = s.into();
             return changed;
         }
+        Key::DockClock => {
+            let s = config::DOCK_CLOCKS[(v.round() as usize).min(config::DOCK_CLOCKS.len() - 1)];
+            let changed = c.dock_clock != s;
+            c.dock_clock = s.into();
+            return changed;
+        }
+        Key::DockNotes => Some(&mut c.dock_notes),
+        Key::DockTasks => Some(&mut c.dock_tasks),
+        Key::DockTaskMgr => Some(&mut c.dock_taskmgr),
+        Key::DockCalc => Some(&mut c.dock_calc),
+        Key::DockTerminal => Some(&mut c.dock_terminal),
+        Key::DockSnip => Some(&mut c.dock_snip),
         Key::Snow => Some(&mut c.snow),
         Key::AutoHide => Some(&mut c.auto_hide),
         Key::Recents => Some(&mut c.show_recents),
@@ -375,6 +398,8 @@ const ID_CHOICE: u32 = 200; // 200 + option index
 const ID_LANGUAGE: u32 = 113;
 const ID_FONT: u32 = 114;
 const ID_DOCK_POS: u32 = 115;
+const ID_SEARCH: u32 = 116;
+const ID_SEARCH_CLEAR: u32 = 117;
 
 const W: f32 = 700.0;
 const COL_GAP: f32 = 22.0;
@@ -427,6 +452,15 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Switch(Key::Badges, "Notification badges"),
             ]);
             v.push(("", dock));
+            v.push(("Extras na Dock", vec![
+                Row::Choice(Key::DockClock, "Relógio na Dock", &DOCK_CLOCK_NAMES),
+                Row::Switch(Key::DockNotes, "Notas rápidas na Dock"),
+                Row::Switch(Key::DockTasks, "Tarefas na Dock"),
+                Row::Switch(Key::DockTaskMgr, "Monitor / Gerenciador de Tarefas"),
+                Row::Switch(Key::DockCalc, "Calculadora na Dock"),
+                Row::Switch(Key::DockTerminal, "Terminal na Dock"),
+                Row::Switch(Key::DockSnip, "Captura de tela na Dock"),
+            ]));
         }
         1 => {
             let mut glass = vec![
@@ -527,11 +561,14 @@ pub struct Settings {
     confirm_reset: bool,
     /// the sidebar page shown
     pane: usize,
+    /// live search box inside the sidebar
+    search: String,
+    search_focus: bool,
 }
 
 impl Settings {
     pub fn new(cfg: &Config) -> Settings {
-        Settings { cfg: cfg.clone(), started: restart_state(cfg), confirm_reset: false, pane: 0 }
+        Settings { cfg: cfg.clone(), started: restart_state(cfg), confirm_reset: false, pane: 0, search: String::new(), search_focus: false }
     }
 
     /// The restart-only settings this process is actually running with.
@@ -785,6 +822,13 @@ fn value_of(c: &Config, k: Key) -> f64 {
         Key::MenuPosStatus => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_status).unwrap_or(2) as f64,
         Key::MenuPosClock => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_clock).unwrap_or(2) as f64,
         Key::MenuPosIsland => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_island).unwrap_or(1) as f64,
+        Key::DockClock => config::DOCK_CLOCKS.iter().position(|l| *l == c.dock_clock).unwrap_or(0) as f64,
+        Key::DockNotes => b(c.dock_notes),
+        Key::DockTasks => b(c.dock_tasks),
+        Key::DockTaskMgr => b(c.dock_taskmgr),
+        Key::DockCalc => b(c.dock_calc),
+        Key::DockTerminal => b(c.dock_terminal),
+        Key::DockSnip => b(c.dock_snip),
         Key::DockGap => c.dock_gap,
         Key::Snow => b(c.snow),
         Key::AutoHide => b(c.auto_hide),
@@ -823,7 +867,7 @@ fn note_h(ui: &Ui, s: &str, w: f32) -> f32 {
     lines.len() as f32 * ui.line_h(11.5, 400) + 16.0
 }
 
-const ALL: [Key; 59] = [
+const ALL: [Key; 66] = [
     Key::IconSize, Key::Magnify, Key::AutoHide, Key::Recents, Key::WindowFan, Key::Downloads, Key::Batteries, Key::Tiles, Key::Badges,
     Key::HideTaskbar, Key::MenuBar, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::UseArke, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
     Key::TrayIcons, Key::SecondaryDocks, Key::Genie, Key::GenieMs, Key::MagnifySpeed, Key::HideDelay, Key::HideSpeed, Key::ReduceMotion,
@@ -832,6 +876,7 @@ const ALL: [Key; 59] = [
     Key::FullscreenReveal, Key::WindowPreview, Key::WindowDots, Key::ClickCycles, Key::MenuBarFullscreen,
     Key::Appearance, Key::ControlCenterScale, Key::MenuTaskMgr, Key::DynamicIsland,
     Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
+    Key::DockClock, Key::DockNotes, Key::DockTasks, Key::DockTaskMgr, Key::DockCalc, Key::DockTerminal, Key::DockSnip,
 ];
 
 fn id_of(k: Key) -> u32 {
@@ -922,29 +967,80 @@ impl Content for Settings {
         false // rows light up per spot; a slider being dragged redraws through the press
     }
 
+    fn left_sidebar(&self) -> Option<(f32, (u8, u8, u8, u8))> {
+        let dark = self.cfg.is_dark(crate::sysctl::dark());
+        let side_bg = if dark { (0x22, 0x23, 0x28, 0xEE) } else { (0xEE, 0xEF, 0xF2, 0xF4) };
+        Some((SIDE_W + 32.0, side_bg))
+    }
+
+    fn char(&mut self, c: char) -> Cmd {
+        if !self.search_focus {
+            return Cmd::None;
+        }
+        match c {
+            '\u{8}' => {
+                self.search.pop();
+            }
+            '\u{1b}' => {
+                self.search.clear();
+                self.search_focus = false;
+            }
+            '\r' | '\n' => {
+                self.search_focus = false;
+            }
+            ch if !ch.is_control() && self.search.chars().count() < 40 => {
+                self.search.push(ch);
+            }
+            _ => {}
+        }
+        Cmd::None
+    }
+
+    fn key(&mut self, vk: u32) -> Cmd {
+        if !self.search_focus {
+            return Cmd::None;
+        }
+        if vk == 0x1B {
+            self.search.clear();
+            self.search_focus = false;
+        } else if vk == 0x08 {
+            self.search.pop();
+        }
+        Cmd::None
+    }
+
     fn draw(&mut self, ui: &mut Ui) -> f32 {
         let cw = ui.w;
         let dark = self.cfg.is_dark(crate::sysctl::dark());
         let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (22u8, 24u8, 30u8, a) };
         let fg_muted = |a: u8| if dark { (175u8, 180u8, 192u8, a) } else { (98u8, 102u8, 114u8, a) };
-        let side_bg = if dark { (0x22, 0x23, 0x28, 0xE6) } else { (0xEE, 0xEF, 0xF2, 0xF2) };
         let div_col = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
         let pill_bg = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x0A) };
-
-        // Dedicated left sidebar backdrop (exact macOS Golden Gate split pane)
-        ui.fill(-20.0, -14.0, SIDE_W + 32.0, PANE_H + 80.0, 0.0, side_bg);
-        ui.fill(SIDE_W + 12.0, -14.0, 1.0, PANE_H + 80.0, 0.0, div_col);
 
         traffic_lights(ui, TITLE_H / 2.0);
         let ver = format!("v{}", crate::update::CURRENT);
         let vw = ui.text_w(&ver, 11.0, 500);
         ui.text_mid(cw - vw, TITLE_H / 2.0, &ver, 11.0, 500, fg_muted(0xD0), 0.0);
 
-        // Search pill inside sidebar (visual match to macOS System Settings)
+        // Functional live Search pill inside sidebar
         let sby = TITLE_H + 8.0;
-        ui.fill(0.0, sby, SIDE_W, 26.0, 13.0, pill_bg);
+        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 26.0);
+        if self.search_focus {
+            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 29.0, 14.5, (ACCENT.0, ACCENT.1, ACCENT.2, 0xB8));
+        }
+        ui.fill(0.0, sby, SIDE_W, 26.0, 13.0, if self.search_focus { if dark { (0x1D, 0x1E, 0x24, 0xFF) } else { (255, 255, 255, 0xFF) } } else { pill_bg });
         ui.glyph(12.0, sby + 13.0, '\u{E721}', 11.0, fg_muted(0xD0));
-        ui.text_mid(26.0, sby + 13.0, "Buscar", 12.0, 400, fg_muted(0xD0), SIDE_W - 32.0);
+        let query_show = if self.search.is_empty() {
+            if self.search_focus { "|" } else { "Buscar" }
+        } else {
+            self.search.as_str()
+        };
+        let qcol = if self.search.is_empty() && !self.search_focus { fg_muted(0xD0) } else { fg(0xFF) };
+        ui.text_mid(26.0, sby + 13.0, query_show, 12.0, 400, qcol, SIDE_W - 48.0);
+        if !self.search.is_empty() {
+            ui.hit(ID_SEARCH_CLEAR, SIDE_W - 22.0, sby + 3.0, 20.0, 20.0);
+            ui.text_mid(SIDE_W - 15.0, sby + 13.0, "×", 13.0, 600, fg_muted(0xE0), 0.0);
+        }
 
         // Profile / Golden Glass brand row
         let py = sby + 36.0;
@@ -1066,8 +1162,41 @@ impl Content for Settings {
             y += ch + 14.0;
         }
 
-        for (title, rows) in pane_groups(self.pane, &self.cfg.clone()) {
-            y = self.group(ui, x, y, pw, title, &rows) + 16.0;
+        let query_low = self.search.trim().to_lowercase();
+        let filtering = !query_low.is_empty();
+        if filtering {
+            let mut matched_groups: Vec<(&'static str, Vec<Row>)> = Vec::new();
+            for p_idx in 0..PANES.len() {
+                let (p_title, _, _) = PANES[p_idx];
+                let mut rows_out = Vec::new();
+                for (g_title, rows) in pane_groups(p_idx, &self.cfg.clone()) {
+                    for row in rows {
+                        let label = match row {
+                            Row::Switch(_, l) | Row::Slider(_, l, _, _) | Row::Choice(_, l, _) | Row::Menu(_, l, _) | Row::Swatches(_, l) => t(l),
+                            Row::Dropdown(_) => t("Interface font"),
+                            Row::Note(l) => t(l),
+                        };
+                        if label.to_lowercase().contains(&query_low) || t(p_title).to_lowercase().contains(&query_low) || t(g_title).to_lowercase().contains(&query_low) {
+                            rows_out.push(row);
+                        }
+                    }
+                }
+                if !rows_out.is_empty() {
+                    matched_groups.push((p_title, rows_out));
+                }
+            }
+            if matched_groups.is_empty() {
+                ui.text(x + 4.0, y + 8.0, "Nenhum ajuste encontrado.", 13.0, 400, fg_muted(0xE0), pw - 8.0);
+                y += 40.0;
+            } else {
+                for (title, rows) in matched_groups {
+                    y = self.group(ui, x, y, pw, title, &rows) + 14.0;
+                }
+            }
+        } else {
+            for (title, rows) in pane_groups(self.pane, &self.cfg.clone()) {
+                y = self.group(ui, x, y, pw, title, &rows) + 16.0;
+            }
         }
         let bw = (pw - 10.0) / 2.0;
         match self.pane {
@@ -1176,8 +1305,18 @@ impl Content for Settings {
             ID_CLOSE => return Cmd::Close,
             ID_MIN => return Cmd::Minimize,
             ID_ZOOM => return Cmd::Zoom,
+            ID_SEARCH => {
+                self.search_focus = true;
+            }
+            ID_SEARCH_CLEAR => {
+                self.search.clear();
+                self.search_focus = false;
+            }
             ID_RESTART => push(Ev::Settings(Change::Restart)),
-            _ if (ID_PANE..ID_PANE + PANES.len() as u32).contains(&id) => self.pane = (id - ID_PANE) as usize,
+            _ if (ID_PANE..ID_PANE + PANES.len() as u32).contains(&id) => {
+                self.pane = (id - ID_PANE) as usize;
+                self.search_focus = false;
+            }
             ID_CONFIG => push(Ev::Settings(Change::OpenConfig)),
             ID_WIDGETS => push(Ev::Settings(Change::EditWidgets(usize::MAX))),
             ID_RESET => {

@@ -11,6 +11,7 @@ mod badges;
 mod config;
 mod display;
 mod dock;
+mod dock_extras;
 mod dock_snow;
 mod dropfiles;
 mod fan;

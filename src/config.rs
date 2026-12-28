@@ -133,6 +133,15 @@ pub struct Config {
     pub menu_pos_status: String,
     pub menu_pos_clock: String,
     pub menu_pos_island: String,
+    /// Optional live clock tile in the Dock: "off", "analog", "digital_minimal", "digital_flip", "digital_neon".
+    pub dock_clock: String,
+    /// Optional quick-action tiles in the Dock.
+    pub dock_notes: bool,
+    pub dock_tasks: bool,
+    pub dock_taskmgr: bool,
+    pub dock_calc: bool,
+    pub dock_terminal: bool,
+    pub dock_snip: bool,
     /// Keys we don't know (written by a newer build) survive a save.
     extra: Map<String, Value>,
 }
@@ -151,6 +160,8 @@ pub const CC_SCALE: (f64, f64) = (0.85, 1.25);
 pub const APPEARANCES: [&str; 3] = ["auto", "light", "dark"];
 /// Menu bar section placement values, in the order Settings shows them.
 pub const BAR_SIDES: [&str; 3] = ["left", "center", "right"];
+/// Live Dock clock styles, in the order Settings shows them.
+pub const DOCK_CLOCKS: [&str; 5] = ["off", "analog", "digital_minimal", "digital_flip", "digital_neon"];
 
 /// `DockPosition` values, in the order Settings shows them.
 pub const POSITIONS: [&str; 3] = ["left", "bottom", "right"];
@@ -414,6 +425,13 @@ impl Default for Config {
             menu_pos_status: "right".into(),
             menu_pos_clock: "right".into(),
             menu_pos_island: "center".into(),
+            dock_clock: "off".into(),
+            dock_notes: false,
+            dock_tasks: false,
+            dock_taskmgr: false,
+            dock_calc: false,
+            dock_terminal: false,
+            dock_snip: false,
             extra: Map::new(),
         }
     }
@@ -468,6 +486,17 @@ impl Config {
         b("Snow", &mut c.snow);
         b("DownloadsStack", &mut c.downloads_stack);
         b("DockBatteries", &mut c.dock_batteries);
+        b("DockNotes", &mut c.dock_notes);
+        b("DockTasks", &mut c.dock_tasks);
+        b("DockTaskMgr", &mut c.dock_taskmgr);
+        b("DockCalc", &mut c.dock_calc);
+        b("DockTerminal", &mut c.dock_terminal);
+        b("DockSnip", &mut c.dock_snip);
+        if let Some(s) = v.remove("DockClock").and_then(|x| x.as_str().map(String::from)) {
+            if DOCK_CLOCKS.contains(&s.as_str()) {
+                c.dock_clock = s;
+            }
+        }
         b("BatteryPercent", &mut c.battery_percent);
         b("SecondaryDocks", &mut c.secondary_docks);
         b("DesktopWidgets", &mut c.desktop_widgets);
@@ -663,6 +692,13 @@ impl Config {
         m.insert("MenuPosStatus".into(), json!(self.menu_pos_status));
         m.insert("MenuPosClock".into(), json!(self.menu_pos_clock));
         m.insert("MenuPosIsland".into(), json!(self.menu_pos_island));
+        m.insert("DockClock".into(), json!(self.dock_clock));
+        m.insert("DockNotes".into(), json!(self.dock_notes));
+        m.insert("DockTasks".into(), json!(self.dock_tasks));
+        m.insert("DockTaskMgr".into(), json!(self.dock_taskmgr));
+        m.insert("DockCalc".into(), json!(self.dock_calc));
+        m.insert("DockTerminal".into(), json!(self.dock_terminal));
+        m.insert("DockSnip".into(), json!(self.dock_snip));
         m.insert("MenuBarSolidWhenMaximized".into(), json!(self.menu_bar_solid));
         Value::Object(m)
     }

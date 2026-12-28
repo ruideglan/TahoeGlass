@@ -957,7 +957,17 @@ impl Dock {
             }
             self.update_badges();
         }
-        if old.show_recents != self.cfg.show_recents || old.downloads_stack != self.cfg.downloads_stack || old.dock_batteries != self.cfg.dock_batteries {
+        if old.show_recents != self.cfg.show_recents
+            || old.downloads_stack != self.cfg.downloads_stack
+            || old.dock_batteries != self.cfg.dock_batteries
+            || old.dock_clock != self.cfg.dock_clock
+            || old.dock_notes != self.cfg.dock_notes
+            || old.dock_tasks != self.cfg.dock_tasks
+            || old.dock_taskmgr != self.cfg.dock_taskmgr
+            || old.dock_calc != self.cfg.dock_calc
+            || old.dock_terminal != self.cfg.dock_terminal
+            || old.dock_snip != self.cfg.dock_snip
+        {
             self.refresh(false);
         }
         if old.dock_position != self.cfg.dock_position {
@@ -1272,9 +1282,11 @@ impl Dock {
         if spec == APPS_ITEM && !self.cfg.icon_overrides.contains_key(key) {
             return apps_icon().and_then(|raw| tile::make(&raw, px)).map(Rc::new);
         }
-        // a pinned folder shows its own folder icon as it is, like the Downloads stack beside the Trash
+        // a pinned folder shows the crisp macOS-style blue folder icon
         if exe.is_none() && !spec.to_lowercase().starts_with("shell:") && std::path::Path::new(spec).is_dir() {
-            return shell::icon(spec, px).map(Rc::new);
+            return crate::dock_extras::folder_icon(px, false)
+                .or_else(|| shell::icon(spec, px))
+                .map(Rc::new);
         }
         let ask = if self.cfg.icon_tiles { 256 } else { px };
         let raw = shell::icon(spec, ask).or_else(|| exe.and_then(|e| shell::icon(e, ask)))?;
@@ -1485,15 +1497,50 @@ impl Dock {
         if self.cfg.downloads_stack {
             if let Some(dir) = self.dl_dir.clone() {
                 let mut d = old.remove("downloads").unwrap_or_else(|| {
-                    let mut d = Item::new("downloads".into(), "Downloads".into(), self.dl_icon.clone(), 1.0);
+                    let dl_ic = crate::dock_extras::folder_icon(self.icon_px(), true).map(Rc::new).or_else(|| self.dl_icon.clone());
+                    let mut d = Item::new("downloads".into(), "Downloads".into(), dl_ic, 1.0);
                     d.stack = true;
                     d
                 });
-                if tiles_new && self.dl_icon.is_some() {
-                    d.icon = self.dl_icon.clone();
+                if tiles_new || d.icon.is_none() {
+                    d.icon = crate::dock_extras::folder_icon(self.icon_px(), true).map(Rc::new).or_else(|| self.dl_icon.clone());
                 }
                 d.launch = Some(dir);
                 next.push(d);
+            }
+        }
+        // Optional live Dock clock tile & quick-action tiles
+        let dark = self.cfg.is_dark(crate::sysctl::dark());
+        let px = self.icon_px();
+        if self.cfg.dock_clock != "off" {
+            let mut clk = old.remove("dock_clock").unwrap_or_else(|| {
+                let mut c = Item::new("dock_clock".into(), "Relógio".into(), None, 1.0);
+                c.launch = Some("ms-clock:".into());
+                c
+            });
+            clk.icon = crate::dock_extras::clock_icon(px, &self.cfg.dock_clock, dark).map(Rc::new);
+            next.push(clk);
+        }
+        let quick_defs: [(bool, &str, &str, &str); 6] = [
+            (self.cfg.dock_notes, "quick_notes", "Notas", "ms-stickynotes:"),
+            (self.cfg.dock_tasks, "quick_tasks", "Tarefas", "ms-todo:"),
+            (self.cfg.dock_taskmgr, "quick_taskmgr", "Gerenciador de Tarefas", "taskmgr.exe"),
+            (self.cfg.dock_calc, "quick_calc", "Calculadora", "calc.exe"),
+            (self.cfg.dock_terminal, "quick_terminal", "Terminal", "wt.exe"),
+            (self.cfg.dock_snip, "quick_snip", "Captura de Tela", "ms-screenclip:"),
+        ];
+        for (enabled, key, name, target) in quick_defs {
+            if enabled {
+                let kind = key.trim_start_matches("quick_");
+                let mut q = old.remove(key).unwrap_or_else(|| {
+                    let mut it = Item::new(key.into(), name.into(), crate::dock_extras::quick_icon(px, kind).map(Rc::new), 1.0);
+                    it.launch = Some(target.into());
+                    it
+                });
+                if q.icon.is_none() {
+                    q.icon = crate::dock_extras::quick_icon(px, kind).map(Rc::new);
+                }
+                next.push(q);
             }
         }
         // dividers: after the pinned apps (before recent / running ones) and before Downloads + Trash
@@ -1505,7 +1552,7 @@ impl Dock {
         if pinned_n > 0 && pinned_n < tail {
             next[pinned_n].sep_before = true;
         }
-        let first_tail = next[..tail].iter().position(|i| i.batteries || i.stack).unwrap_or(tail);
+        let first_tail = next[..tail].iter().position(|i| i.batteries || i.stack || i.key == "dock_clock" || i.key.starts_with("quick_")).unwrap_or(tail);
         next[first_tail].sep_before = true;
 
         for it in &mut next {

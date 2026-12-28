@@ -493,8 +493,15 @@ unsafe fn make_font(f: Font) -> HFONT {
 }
 
 /// Text in a colour (r, g, b) as a premultiplied BGRA pixmap, sized to the text's cell.
+/// Automatically supersamples UI text at 2× for crisp, readable glyphs and accents.
 pub fn text_ex(s: &str, f: Font, rgb: (u8, u8, u8)) -> Option<Pixmap> {
-    cached_text(s, f, rgb, false)
+    let smooth = f.face != ICONS && f.px > 0 && f.px <= 40;
+    cached_text(s, f, rgb, smooth)
+}
+
+/// Render colored interface text at twice the target pixel size and downsample bilinearly.
+pub fn smooth_text_ex(s: &str, f: Font, rgb: (u8, u8, u8)) -> Option<Pixmap> {
+    cached_text(s, f, rgb, true)
 }
 
 /// Render white interface text at twice the target pixel size and cache the filtered result.

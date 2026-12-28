@@ -233,7 +233,7 @@ fn render() {
 
         let draw_text = |pm: &mut tiny_skia::PixmapMut<'_>, text: &str, px: f32, weight: i32, rgb: (u8, u8, u8), x: f32, y: f32| {
             let f = Font { face: gfx::ui_face(), px: (px * s).round() as i32, weight };
-            if let Some(t) = gfx::text_ex(text, f, rgb) {
+            if let Some(t) = gfx::smooth_text_ex(text, f, rgb) {
                 gfx::blit_over(pm, &t, ((ox + x) * s).round() as i32, ((oy + y) * s).round() as i32);
             }
         };
@@ -263,14 +263,14 @@ fn render() {
         }
 
         // Title & Subtitle
-        draw_text(&mut pm, "Atualização do Golden Glass", 17.0, 700, fg, 86.0, 26.0);
+        draw_text(&mut pm, "Atualização do Golden Glass", 17.5, 600, fg, 86.0, 26.0);
         let sub = format!("Versão {version} disponível  ·  atual: {}", crate::update::CURRENT);
-        draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 51.0);
+        draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 52.0);
 
         match phase {
             Phase::Prompt => {
-                draw_text(&mut pm, "O aplicativo vai baixar a nova versão, validar a", 12.5, 400, fg, 24.0, 92.0);
-                draw_text(&mut pm, "integridade SHA-256 e reiniciar automaticamente.", 12.5, 400, fg, 24.0, 111.0);
+                draw_text(&mut pm, "O aplicativo vai baixar a nova versão, validar a", 13.0, 400, fg, 24.0, 92.0);
+                draw_text(&mut pm, "integridade SHA-256 e reiniciar automaticamente.", 13.0, 400, fg, 24.0, 112.0);
 
                 let by = H_DIP - 54.0;
                 let bh = 32.0;
@@ -285,10 +285,10 @@ fn render() {
                         (0, 0, 0, 0x0E)
                     };
                     fill_rr(pm, x, by, w, bh, 10.0, bg);
-                    let f = Font { face: gfx::ui_face(), px: (12.5 * s).round() as i32, weight: 600 };
+                    let f = Font { face: gfx::ui_face(), px: (12.5 * s).round() as i32, weight: 500 };
                     let tw = gfx::smooth_text_width(label, f) / s as f64;
                     let tx = x + (w - tw as f32) / 2.0;
-                    draw_text(pm, label, 12.5, 600, if primary { (255, 255, 255) } else { fg }, tx, by + 8.0);
+                    draw_text(pm, label, 12.5, 500, if primary { (255, 255, 255) } else { fg }, tx, by + 8.0);
                     spots.push((id, x, by, w, bh));
                 };
 

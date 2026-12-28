@@ -466,10 +466,10 @@ impl Ui<'_> {
     /// macOS switch, 36x20 at (x, y).
     pub fn switch(&mut self, id: u32, x: f32, y: f32, on: bool) {
         self.hit(id, x, y, 36.0, 20.0);
-        let track = if on { (ACCENT.0, ACCENT.1, ACCENT.2, 255) } else { white(0x40) };
+        let track = if on { (ACCENT.0, ACCENT.1, ACCENT.2, 255) } else { (142, 142, 147, 0x62) };
         self.fill(x, y, 36.0, 20.0, 10.0, track);
         let kx = if on { x + 36.0 - 18.0 } else { x + 2.0 };
-        self.circle(kx + 8.0, y + 11.0, 8.0, (0, 0, 0, 0x30));
+        self.circle(kx + 8.0, y + 11.0, 8.0, (0, 0, 0, 0x2E));
         self.circle(kx + 8.0, y + 10.0, 8.0, white(255));
     }
 
@@ -567,6 +567,10 @@ pub trait Content {
     }
     fn key(&mut self, _vk: u32) -> Cmd {
         Cmd::None
+    }
+    /// Optional split-pane left sidebar background `(width_dip, bg_rgba)` clipped cleanly to the window's rounded corners.
+    fn left_sidebar(&self) -> Option<(f32, (u8, u8, u8, u8))> {
+        None
     }
     /// Timer period (0 = none) and what to do on it.
     fn period_ms(&self) -> u32 {
@@ -1258,6 +1262,22 @@ impl Flyout {
                 paint.anti_alias = true;
                 paint.set_color(if dark { rgba((0x1B, 0x1C, 0x21, 0xEE)) } else { rgba((0xF6, 0xF6, 0xF8, 0xF4)) });
                 pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                if let Some((side_w, side_bg)) = self.content.left_sidebar() {
+                    if let Some(mut mask) = tiny_skia::Mask::new(pw, total_h) {
+                        mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+                        if let Some(sp) = gfx::rrect(gx, gy, side_w * s, gh, 0.0) {
+                            let mut spaint = Paint::default();
+                            spaint.set_color(rgba(side_bg));
+                            pm.fill_path(&sp, &spaint, FillRule::Winding, Transform::identity(), Some(&mask));
+                        }
+                    }
+                    let div_col = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
+                    if let Some(dp) = gfx::rrect(gx + side_w * s, gy, 1.0 * s, gh, 0.0) {
+                        let mut dpaint = Paint::default();
+                        dpaint.set_color(rgba(div_col));
+                        pm.fill_path(&dp, &dpaint, FillRule::Winding, Transform::identity(), None);
+                    }
+                }
             }
             gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.2 * s, if dark { 0x92 } else { 0xE2 }, if dark { 0x3C } else { 0x7A });
         }
