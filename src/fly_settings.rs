@@ -401,8 +401,8 @@ const ID_DOCK_POS: u32 = 115;
 const ID_SEARCH: u32 = 116;
 const ID_SEARCH_CLEAR: u32 = 117;
 
-const W: f32 = 820.0;
-const COL_GAP: f32 = 26.0;
+const W: f32 = 680.0;
+const COL_GAP: f32 = 24.0;
 const SWITCH_H: f32 = 34.0;
 const SLIDER_H: f32 = 50.0;
 const CHOICE_H: f32 = 40.0;
@@ -421,9 +421,9 @@ const PANES: [(&str, char, (u8, u8, u8)); 6] = [
     ("General", '\u{E713}', (142, 142, 147)),
 ];
 const ID_PANE: u32 = 120; // 120 + page
-const SIDE_W: f32 = 212.0;
-/// Matches the wider horizontal macOS System Settings layout without clipping on 1080p screens.
-const PANE_H: f32 = 580.0;
+const SIDE_W: f32 = 192.0;
+/// Fixed 1:1 square window proportion with smooth scrolling inside the right pane.
+const PANE_H: f32 = 620.0;
 
 /// A page's groups: (title, rows); rows that do nothing in the current setup are left out.
 fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
@@ -564,11 +564,23 @@ pub struct Settings {
     /// live search box inside the sidebar
     search: String,
     search_focus: bool,
+    /// vertical scroll offset inside the right pane
+    scroll: f32,
+    max_scroll: f32,
 }
 
 impl Settings {
     pub fn new(cfg: &Config) -> Settings {
-        Settings { cfg: cfg.clone(), started: restart_state(cfg), confirm_reset: false, pane: 0, search: String::new(), search_focus: false }
+        Settings {
+            cfg: cfg.clone(),
+            started: restart_state(cfg),
+            confirm_reset: false,
+            pane: 0,
+            search: String::new(),
+            search_focus: false,
+            scroll: 0.0,
+            max_scroll: 0.0,
+        }
     }
 
     /// The restart-only settings this process is actually running with.
@@ -978,6 +990,14 @@ impl Content for Settings {
         Some((SIDE_W + 36.0, side_bg))
     }
 
+    fn wheel(&mut self, delta: i32) {
+        if self.max_scroll <= 0.0 {
+            return;
+        }
+        let step = -(delta as f32) / 120.0 * 44.0;
+        self.scroll = (self.scroll + step).clamp(0.0, self.max_scroll);
+    }
+
     fn char(&mut self, c: char) -> Cmd {
         if !self.search_focus {
             return Cmd::None;
@@ -985,16 +1005,19 @@ impl Content for Settings {
         match c {
             '\u{8}' => {
                 self.search.pop();
+                self.scroll = 0.0;
             }
             '\u{1b}' => {
                 self.search.clear();
                 self.search_focus = false;
+                self.scroll = 0.0;
             }
             '\r' | '\n' => {
                 self.search_focus = false;
             }
             ch if !ch.is_control() && self.search.chars().count() < 40 => {
                 self.search.push(ch);
+                self.scroll = 0.0;
             }
             _ => {}
         }
@@ -1090,188 +1113,206 @@ impl Content for Settings {
         ui.fill(x + 32.0, hy - 8.0, 1.0, 16.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) });
         ui.text_mid(x + 44.5, hy - 1.0, "›", 18.0, 500, fg_muted(0xA8), 0.0);
         ui.text_mid(x + 78.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 84.0);
-        let mut y = top + 18.0;
 
-        // Exact macOS Golden Gate Appearance hero card (Appearance thumbnails + Liquid Glass preview + real Tint Strength slider)
-        if self.pane == 1 {
-            let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
-            let card_border = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0B) };
-            let inner_div = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x0C) };
-            let ch = 228.0;
-            ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 13.0, card_border);
-            ui.fill(x, y, pw, ch, 12.0, card_bg);
+        // Fixed 1:1 scrollable right viewport
+        let view_y = top + 16.0;
+        let view_h = PANE_H - 16.0;
+        let mut final_end = view_y;
+        ui.layer(x - 4.0, view_y, pw + 8.0, view_h, 1.0, 1.0, [8.0, 12.0, 0.0, 0.0], |ui| {
+            let mut y = view_y - self.scroll;
 
-            // Row 1: Appearance thumbnails (Light / Dark / Auto)
-            ui.text_mid(x + 16.0, y + 44.0, t("Appearance"), 13.0, 500, fg(0xF5), 110.0);
-            let tw = 64.0;
-            let th = 44.0;
-            let gap = 12.0;
-            let tx0 = x + pw - 16.0 - (3.0 * tw + 2.0 * gap);
-            let cur_app = self.cfg.appearance.as_str();
-            let app_row = CHOICES.iter().position(|&k| k == Key::Appearance).unwrap() as u32;
-            for (j, (code, label)) in [("light", "Claro"), ("dark", "Escuro"), ("auto", "Auto")].iter().enumerate() {
-                let tx = tx0 + j as f32 * (tw + gap);
-                let ty = y + 16.0;
-                let active = cur_app == *code;
-                let id_opt = ID_CHOICE + 10 * app_row + match *code { "light" => 1, "dark" => 2, _ => 0 };
-                ui.hit(id_opt, tx - 3.0, ty - 3.0, tw + 6.0, th + 24.0);
-                if active {
-                    ui.fill(tx - 3.0, ty - 3.0, tw + 6.0, th + 6.0, 9.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xFF));
-                }
-                match *code {
-                    "light" => {
-                        ui.fill(tx, ty, tw, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
-                        ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (255, 255, 255, 0xFF));
-                        ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
-                        ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
-                        ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
+            // Exact macOS Golden Gate Appearance hero card (Appearance thumbnails + Liquid Glass preview + real Tint Strength slider)
+            if self.pane == 1 {
+                let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
+                let card_border = if dark { (255, 255, 255, 0x0C) } else { (0, 0, 0, 0x05) };
+                let inner_div = if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x09) };
+                let ch = 228.0;
+                ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 13.0, card_border);
+                ui.fill(x, y, pw, ch, 12.0, card_bg);
+
+                // Row 1: Appearance thumbnails (Light / Dark / Auto)
+                ui.text_mid(x + 16.0, y + 44.0, t("Appearance"), 13.0, 500, fg(0xF5), 110.0);
+                let tw = 64.0;
+                let th = 44.0;
+                let gap = 12.0;
+                let tx0 = x + pw - 16.0 - (3.0 * tw + 2.0 * gap);
+                let cur_app = self.cfg.appearance.as_str();
+                let app_row = CHOICES.iter().position(|&k| k == Key::Appearance).unwrap() as u32;
+                for (j, (code, label)) in [("light", "Claro"), ("dark", "Escuro"), ("auto", "Auto")].iter().enumerate() {
+                    let tx = tx0 + j as f32 * (tw + gap);
+                    let ty = y + 16.0;
+                    let active = cur_app == *code;
+                    let id_opt = ID_CHOICE + 10 * app_row + match *code { "light" => 1, "dark" => 2, _ => 0 };
+                    ui.hit(id_opt, tx - 3.0, ty - 3.0, tw + 6.0, th + 24.0);
+                    if active {
+                        ui.fill(tx - 3.0, ty - 3.0, tw + 6.0, th + 6.0, 9.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xFF));
                     }
-                    "dark" => {
-                        ui.fill(tx, ty, tw, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
-                        ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (0x2C, 0x30, 0x3F, 0xFF));
-                        ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
-                        ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
-                        ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
-                    }
-                    _ => {
-                        ui.fill(tx, ty, tw / 2.0, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
-                        ui.fill(tx + tw / 2.0, ty, tw / 2.0, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
-                        ui.fill(tx + 8.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (255, 255, 255, 0xFF));
-                        ui.fill(tx + tw / 2.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (0x2C, 0x30, 0x3F, 0xFF));
-                    }
-                }
-                let lw = ui.text_w(label, 11.0, if active { 600 } else { 400 });
-                ui.text(tx + (tw - lw) / 2.0, ty + th + 6.0, label, 11.0, if active { 600 } else { 400 }, if active { fg(0xFF) } else { fg_muted(0xE0) }, 0.0);
-            }
-
-            // Divider
-            ui.fill(x + 16.0, y + 88.0, pw - 32.0, 1.0, 0.0, inner_div);
-
-            // Row 2: Liquid Glass live preview banner + real glass strength slider
-            ui.text(x + 16.0, y + 104.0, "Liquid Glass", 13.0, 500, fg(0xF5), 110.0);
-            let px0 = x + pw - 16.0 - 216.0;
-            let py0 = y + 104.0;
-            let pbw = 216.0;
-            let pbh = 80.0;
-            // Stylized bright landscape preview background
-            ui.fill(px0, py0, pbw, pbh, 12.0, (0x5A, 0x9E, 0xDF, 0xFF));
-            ui.fill(px0, py0 + 44.0, pbw, pbh - 44.0, 8.0, (0x3D, 0x7A, 0x42, 0xFF));
-            ui.fill(px0 + 110.0, py0 + 16.0, 94.0, 40.0, 18.0, (0xE8, 0xEE, 0xF5, 0xD8));
-            // Floating glass pills inside preview (reacting to DockTintStrength)
-            let ga = (0x55 as f32 + self.cfg.dock_tint_strength as f32 * 130.0).clamp(60.0, 220.0) as u8;
-            let glass_pill = if dark { (0x1C, 0x1E, 0x24, ga) } else { (255, 255, 255, ga) };
-            ui.fill(px0 + 10.0, py0 + 10.0, 62.0, 26.0, 13.0, glass_pill);
-            ui.glyph(px0 + 26.0, py0 + 23.0, '\u{E72D}', 11.0, fg(0xE0));
-            ui.glyph(px0 + 52.0, py0 + 23.0, '\u{E712}', 11.0, fg(0xE0));
-            ui.fill(px0 + 82.0, py0 + 10.0, 28.0, 26.0, 13.0, glass_pill);
-            ui.glyph(px0 + 96.0, py0 + 23.0, '\u{E8C8}', 10.5, fg(0xE0));
-            ui.fill(px0 + 118.0, py0 + 10.0, 88.0, 26.0, 13.0, glass_pill);
-            ui.glyph(px0 + 132.0, py0 + 23.0, '\u{E721}', 10.0, fg_muted(0xE0));
-            ui.text_mid(px0 + 144.0, py0 + 23.0, "Buscar", 10.5, 400, fg_muted(0xE0), 50.0);
-
-            // Real interactive Tint Strength slider directly under the preview with clear/frosted icons
-            let frac = self.cfg.dock_tint_strength.clamp(0.0, 1.0) as f32;
-            ui.fill(px0 - 18.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x26) } else { (0, 0, 0, 0x16) });
-            ui.fill(px0 + pbw + 6.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x62) } else { (0, 0, 0, 0x42) });
-            slider(ui, id_of(Key::DockTintStrength), px0, py0 + pbh + 14.0, pbw, frac);
-
-            y += ch + 16.0;
-        }
-
-        // Crisp Live Dock Preview card on the Dock page
-        if self.pane == 0 {
-            let ch = 68.0;
-            let card_bg = if dark { (0x22, 0x2A, 0x3A, 0xD8) } else { (0xE8, 0xEE, 0xF8, 0xFF) };
-            let card_border = if dark { (255, 255, 255, 0x18) } else { (0, 0, 0, 0x12) };
-            ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 15.0, card_border);
-            ui.fill(x, y, pw, ch, 14.0, card_bg);
-            let base_sz = (self.cfg.icon_size as f32 * 0.42).clamp(18.0, 34.0);
-            let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.45)).min(42.0);
-            let colors = [
-                (0x0A, 0x84, 0xFF),
-                (0x34, 0xC7, 0x59),
-                (0xFF, 0x9F, 0x0A),
-                (0xBF, 0x5A, 0xF2),
-                (0xFF, 0x45, 0x3A),
-            ];
-            let gap = 8.0;
-            let total_w: f32 = (0..5).map(|i| if i == 2 { mag_sz } else { base_sz }).sum::<f32>() + gap * 4.0 + 24.0;
-            let pill_x = x + (pw - total_w) / 2.0;
-            let pill_h = mag_sz.max(base_sz) + 12.0;
-            let pill_y = y + ch - pill_h - 6.0;
-            let tint = self.cfg.dock_tint_rgba(dark).unwrap_or(if dark { (255, 255, 255, 0x22) } else { (255, 255, 255, 0xC8) });
-            ui.fill(pill_x, pill_y, total_w, pill_h, pill_h * 0.36, tint);
-            let mut ix = pill_x + 12.0;
-            for (i, &(cr, cg, cb)) in colors.iter().enumerate() {
-                let sz = if i == 2 { mag_sz } else { base_sz };
-                let iy = pill_y + pill_h - sz - 6.0;
-                ui.fill(ix, iy, sz, sz, sz * 0.24, (cr, cg, cb, 255));
-                ix += sz + gap;
-            }
-            y += ch + 14.0;
-        }
-
-        let query_low = self.search.trim().to_lowercase();
-        let filtering = !query_low.is_empty();
-        if filtering {
-            let mut matched_groups: Vec<(&'static str, Vec<Row>)> = Vec::new();
-            for p_idx in 0..PANES.len() {
-                let (p_title, _, _) = PANES[p_idx];
-                let mut rows_out = Vec::new();
-                for (g_title, rows) in pane_groups(p_idx, &self.cfg.clone()) {
-                    for row in rows {
-                        let label = match row {
-                            Row::Switch(_, l) | Row::Slider(_, l, _, _) | Row::Choice(_, l, _) | Row::Menu(_, l, _) | Row::Swatches(_, l) => t(l),
-                            Row::Dropdown(_) => t("Interface font"),
-                            Row::Note(l) => t(l),
-                        };
-                        if label.to_lowercase().contains(&query_low) || t(p_title).to_lowercase().contains(&query_low) || t(g_title).to_lowercase().contains(&query_low) {
-                            rows_out.push(row);
+                    match *code {
+                        "light" => {
+                            ui.fill(tx, ty, tw, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
+                            ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (255, 255, 255, 0xFF));
+                            ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
+                            ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
+                            ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
+                        }
+                        "dark" => {
+                            ui.fill(tx, ty, tw, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
+                            ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (0x2C, 0x30, 0x3F, 0xFF));
+                            ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
+                            ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
+                            ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
+                        }
+                        _ => {
+                            ui.fill(tx, ty, tw / 2.0, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
+                            ui.fill(tx + tw / 2.0, ty, tw / 2.0, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
+                            ui.fill(tx + 8.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (255, 255, 255, 0xFF));
+                            ui.fill(tx + tw / 2.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (0x2C, 0x30, 0x3F, 0xFF));
                         }
                     }
+                    let lw = ui.text_w(label, 11.0, if active { 600 } else { 400 });
+                    ui.text(tx + (tw - lw) / 2.0, ty + th + 6.0, label, 11.0, if active { 600 } else { 400 }, if active { fg(0xFF) } else { fg_muted(0xE0) }, 0.0);
                 }
-                if !rows_out.is_empty() {
-                    matched_groups.push((p_title, rows_out));
+
+                // Divider
+                ui.fill(x + 16.0, y + 88.0, pw - 32.0, 1.0, 0.0, inner_div);
+
+                // Row 2: Liquid Glass live preview banner + real glass strength slider
+                ui.text(x + 16.0, y + 104.0, "Liquid Glass", 13.0, 500, fg(0xF5), 110.0);
+                let px0 = x + pw - 16.0 - 216.0;
+                let py0 = y + 104.0;
+                let pbw = 216.0;
+                let pbh = 80.0;
+                ui.fill(px0, py0, pbw, pbh, 12.0, (0x5A, 0x9E, 0xDF, 0xFF));
+                ui.fill(px0, py0 + 44.0, pbw, pbh - 44.0, 8.0, (0x3D, 0x7A, 0x42, 0xFF));
+                ui.fill(px0 + 110.0, py0 + 16.0, 94.0, 40.0, 18.0, (0xE8, 0xEE, 0xF5, 0xD8));
+                let ga = (0x55 as f32 + self.cfg.dock_tint_strength as f32 * 130.0).clamp(60.0, 220.0) as u8;
+                let glass_pill = if dark { (0x1C, 0x1E, 0x24, ga) } else { (255, 255, 255, ga) };
+                ui.fill(px0 + 10.0, py0 + 10.0, 62.0, 26.0, 13.0, glass_pill);
+                ui.glyph(px0 + 26.0, py0 + 23.0, '\u{E72D}', 11.0, fg(0xE0));
+                ui.glyph(px0 + 52.0, py0 + 23.0, '\u{E712}', 11.0, fg(0xE0));
+                ui.fill(px0 + 82.0, py0 + 10.0, 28.0, 26.0, 13.0, glass_pill);
+                ui.glyph(px0 + 96.0, py0 + 23.0, '\u{E8C8}', 10.5, fg(0xE0));
+                ui.fill(px0 + 118.0, py0 + 10.0, 88.0, 26.0, 13.0, glass_pill);
+                ui.glyph(px0 + 132.0, py0 + 23.0, '\u{E721}', 10.0, fg_muted(0xE0));
+                ui.text_mid(px0 + 144.0, py0 + 23.0, "Buscar", 10.5, 400, fg_muted(0xE0), 50.0);
+
+                let frac = self.cfg.dock_tint_strength.clamp(0.0, 1.0) as f32;
+                ui.fill(px0 - 18.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x26) } else { (0, 0, 0, 0x16) });
+                ui.fill(px0 + pbw + 6.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x62) } else { (0, 0, 0, 0x42) });
+                slider(ui, id_of(Key::DockTintStrength), px0, py0 + pbh + 14.0, pbw, frac);
+
+                y += ch + 16.0;
+            }
+
+            // Crisp Live Dock Preview card on the Dock page
+            if self.pane == 0 {
+                let ch = 68.0;
+                let card_bg = if dark { (0x22, 0x2A, 0x3A, 0xD8) } else { (0xE8, 0xEE, 0xF8, 0xFF) };
+                let card_border = if dark { (255, 255, 255, 0x0E) } else { (0, 0, 0, 0x06) };
+                ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 15.0, card_border);
+                ui.fill(x, y, pw, ch, 14.0, card_bg);
+                let base_sz = (self.cfg.icon_size as f32 * 0.42).clamp(18.0, 34.0);
+                let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.45)).min(42.0);
+                let colors = [
+                    (0x0A, 0x84, 0xFF),
+                    (0x34, 0xC7, 0x59),
+                    (0xFF, 0x9F, 0x0A),
+                    (0xBF, 0x5A, 0xF2),
+                    (0xFF, 0x45, 0x3A),
+                ];
+                let gap = 8.0;
+                let total_w: f32 = (0..5).map(|i| if i == 2 { mag_sz } else { base_sz }).sum::<f32>() + gap * 4.0 + 24.0;
+                let pill_x = x + (pw - total_w) / 2.0;
+                let pill_h = mag_sz.max(base_sz) + 12.0;
+                let pill_y = y + ch - pill_h - 6.0;
+                let tint = self.cfg.dock_tint_rgba(dark).unwrap_or(if dark { (255, 255, 255, 0x22) } else { (255, 255, 255, 0xC8) });
+                ui.fill(pill_x, pill_y, total_w, pill_h, pill_h * 0.36, tint);
+                let mut ix = pill_x + 12.0;
+                for (i, &(cr, cg, cb)) in colors.iter().enumerate() {
+                    let sz = if i == 2 { mag_sz } else { base_sz };
+                    let iy = pill_y + pill_h - sz - 6.0;
+                    ui.fill(ix, iy, sz, sz, sz * 0.24, (cr, cg, cb, 255));
+                    ix += sz + gap;
                 }
+                y += ch + 14.0;
             }
-            if matched_groups.is_empty() {
-                ui.text(x + 4.0, y + 8.0, "Nenhum ajuste encontrado.", 13.0, 400, fg_muted(0xE0), pw - 8.0);
-                y += 40.0;
-            } else {
-                for (title, rows) in matched_groups {
-                    y = self.group(ui, x, y, pw, title, &rows) + 14.0;
+
+            let query_low = self.search.trim().to_lowercase();
+            let filtering = !query_low.is_empty();
+            if filtering {
+                let mut matched_groups: Vec<(&'static str, Vec<Row>)> = Vec::new();
+                for p_idx in 0..PANES.len() {
+                    let (p_title, _, _) = PANES[p_idx];
+                    let mut rows_out = Vec::new();
+                    for (g_title, rows) in pane_groups(p_idx, &self.cfg.clone()) {
+                        for row in rows {
+                            let label = match row {
+                                Row::Switch(_, l) | Row::Slider(_, l, _, _) | Row::Choice(_, l, _) | Row::Menu(_, l, _) | Row::Swatches(_, l) => t(l),
+                                Row::Dropdown(_) => t("Interface font"),
+                                Row::Note(l) => t(l),
+                            };
+                            if label.to_lowercase().contains(&query_low) || t(p_title).to_lowercase().contains(&query_low) || t(g_title).to_lowercase().contains(&query_low) {
+                                rows_out.push(row);
+                            }
+                        }
+                    }
+                    if !rows_out.is_empty() {
+                        matched_groups.push((p_title, rows_out));
+                    }
                 }
-            }
-        } else {
-            for (title, rows) in pane_groups(self.pane, &self.cfg.clone()) {
-                y = self.group(ui, x, y, pw, title, &rows) + 16.0;
-            }
-        }
-        let bw = (pw - 10.0) / 2.0;
-        match self.pane {
-            3 => {
-                button(ui, ID_WIDGETS, x, y, pw, t("Edit Widgets…"), false);
-                y += 40.0;
-            }
-            4 => {
-                button(ui, ID_RESET, x, y, bw, t("Reset Animations"), false);
-                y += 40.0;
-            }
-            5 => {
-                y += ui.text_wrap(x + 4.0, y, t("Changes apply right away and are saved to config.json."), 11.5, 400, fg_muted(0xD8), pw - 8.0) + 10.0;
-                button(ui, ID_RESTART, x, y, bw, t("Restart MacDock"), due);
-                button(ui, ID_CONFIG, x + bw + 10.0, y, bw, t("Open config.json"), false);
-                y += 40.0;
-                if self.confirm_reset {
-                    button_red(ui, ID_RESET_ALL, x, y, bw, t("Click again to reset"));
+                if matched_groups.is_empty() {
+                    ui.text(x + 4.0, y + 8.0, "Nenhum ajuste encontrado.", 13.0, 400, fg_muted(0xE0), pw - 8.0);
+                    y += 40.0;
                 } else {
-                    button(ui, ID_RESET_ALL, x, y, bw, t("Reset to Defaults"), false);
+                    for (title, rows) in matched_groups {
+                        y = self.group(ui, x, y, pw, title, &rows) + 14.0;
+                    }
                 }
-                y += 40.0;
+            } else {
+                for (title, rows) in pane_groups(self.pane, &self.cfg.clone()) {
+                    y = self.group(ui, x, y, pw, title, &rows) + 16.0;
+                }
             }
-            _ => {}
+            let bw = (pw - 10.0) / 2.0;
+            match self.pane {
+                3 => {
+                    button(ui, ID_WIDGETS, x, y, pw, t("Edit Widgets…"), false);
+                    y += 40.0;
+                }
+                4 => {
+                    button(ui, ID_RESET, x, y, bw, t("Reset Animations"), false);
+                    y += 40.0;
+                }
+                5 => {
+                    y += ui.text_wrap(x + 4.0, y, t("Changes apply right away and are saved to config.json."), 11.5, 400, fg_muted(0xD8), pw - 8.0) + 10.0;
+                    button(ui, ID_RESTART, x, y, bw, t("Restart MacDock"), due);
+                    button(ui, ID_CONFIG, x + bw + 10.0, y, bw, t("Open config.json"), false);
+                    y += 40.0;
+                    if self.confirm_reset {
+                        button_red(ui, ID_RESET_ALL, x, y, bw, t("Click again to reset"));
+                    } else {
+                        button(ui, ID_RESET_ALL, x, y, bw, t("Reset to Defaults"), false);
+                    }
+                    y += 40.0;
+                }
+                _ => {}
+            }
+            final_end = y;
+        });
+
+        let content_h = (final_end + self.scroll) - view_y;
+        self.max_scroll = (content_h - view_h).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll);
+
+        // Subtle macOS overlay scrollbar thumb when content exceeds the 1:1 viewport
+        if self.max_scroll > 0.0 {
+            let thumb_h = (view_h * (view_h / content_h.max(1.0))).clamp(28.0, view_h - 12.0);
+            let frac = (self.scroll / self.max_scroll).clamp(0.0, 1.0);
+            let thumb_y = view_y + 4.0 + frac * (view_h - thumb_h - 8.0);
+            ui.fill(x + pw + 6.0, thumb_y, 5.0, thumb_h, 2.5, if dark { (255, 255, 255, 0x45) } else { (0, 0, 0, 0x2E) });
         }
-        y.max(bottom)
+
+        bottom
     }
 
     fn press(&mut self, id: u32, fx: f32) {
@@ -1365,6 +1406,7 @@ impl Content for Settings {
             _ if (ID_PANE..ID_PANE + PANES.len() as u32).contains(&id) => {
                 self.pane = (id - ID_PANE) as usize;
                 self.search_focus = false;
+                self.scroll = 0.0;
             }
             ID_CONFIG => push(Ev::Settings(Change::OpenConfig)),
             ID_WIDGETS => push(Ev::Settings(Change::EditWidgets(usize::MAX))),
