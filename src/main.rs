@@ -88,6 +88,10 @@ pub enum Ev {
     FinishSetup,
     /// Toggle automatic OTA update check from setup wizard
     SetUpdateCheck(bool),
+    /// A custom key/shortcut remap finished capturing inside the low-level hook
+    CaptureDone,
+    /// One or more custom key/shortcut remaps fired inside the low-level hook
+    RemapFire,
 }
 
 thread_local! {
@@ -108,6 +112,8 @@ fn ev_kind(e: &Ev) -> u32 {
         Ev::Spotlight => 9,
         Ev::FinishSetup => 10,
         Ev::SetUpdateCheck(_) => 11,
+        Ev::CaptureDone => 12,
+        Ev::RemapFire => 13,
     }
 }
 
@@ -331,6 +337,36 @@ impl App {
 
     /// The Settings panel, centred near the top of the screen. It stays up until closed with Esc or a click
     /// outside, so the dock can be watched while sliders move.
+    fn run_remap_action(&mut self, action: &str, target: &str) {
+        match action {
+            "arke" => {
+                if let Some(arke) = shell::find_arke() {
+                    shell::launch(&arke);
+                } else {
+                    shell::launch("explorer.exe");
+                }
+            }
+            "notepad" => shell::launch("notepad.exe"),
+            "taskmgr" => shell::launch("taskmgr.exe"),
+            "terminal" => shell::launch("wt.exe"),
+            "calc" => shell::launch("calc.exe"),
+            "explorer" => shell::launch("explorer.exe"),
+            "spotlight" => self.open_spotlight(),
+            "launchpad" => {
+                let b = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::Launchpad));
+                self.toggle_flyout(menubar::Extra::Launchpad, b.map(|(_, r)| r).unwrap_or(0));
+            }
+            "settings" => self.open_settings(),
+            "custom" => {
+                let t = target.trim();
+                if !t.is_empty() {
+                    shell::launch(t);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn open_settings(&mut self) {
         if let Some(w) = self.win.as_mut().filter(|_| !self.win_widgets) {
             return w.raise();
@@ -447,6 +483,11 @@ impl App {
                 for (k, v) in fly_settings::defaults_differing(self.dock.config()) {
                     self.on_settings(Change::Set(k, v, true));
                 }
+                return true;
+            }
+            Change::SyncRemaps(remaps) => {
+                self.dock.update_config(|c| c.key_remaps = remaps.clone());
+                winkey::set_remaps(&remaps);
                 return true;
             }
             Change::Set(k, v, d) => {
@@ -771,6 +812,16 @@ impl App {
             Ev::SetUpdateCheck(on) => {
                 self.dock.update_config(|c| c.update_check = on);
             }
+            Ev::CaptureDone => {
+                if let Some(w) = self.win.as_mut() {
+                    w.render();
+                }
+            }
+            Ev::RemapFire => {
+                for (action, target) in winkey::drain_actions() {
+                    self.run_remap_action(&action, &target);
+                }
+            }
             Ev::Genie(ge) => {
                 if let Some(g) = self.genie.as_mut() {
                     g.handle(ge);
@@ -1061,6 +1112,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     }
     picker::start();
     winkey::set(app.dock.config().win_spotlight);
+    winkey::set_remaps(&app.dock.config().key_remaps);
     shell::set_use_arke(app.dock.config().use_arke);
     snow::set(app.dock.config().snowing());
     update::cleanup();
@@ -1092,7 +1144,11 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                     break;
                 }
                 if msg.message == WM_HOTKEY {
-                    push(Ev::Spotlight);
+                    match msg.wParam.0 {
+                        winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
+                        winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
+                        _ => push(Ev::Spotlight),
+                    }
                 }
                 hang::mark(hang::DISPATCH, msg.message, msg.hwnd.0 as isize);
                 let _ = TranslateMessage(&msg);
@@ -1103,7 +1159,11 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                     break 'run;
                 }
                 if msg.message == WM_HOTKEY {
-                    push(Ev::Spotlight);
+                    match msg.wParam.0 {
+                        winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
+                        winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
+                        _ => push(Ev::Spotlight),
+                    }
                 }
                 hang::mark(hang::DISPATCH, msg.message, msg.hwnd.0 as isize);
                 let _ = TranslateMessage(&msg);

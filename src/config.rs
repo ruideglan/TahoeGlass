@@ -2,6 +2,52 @@
 
 use serde_json::{json, Map, Value};
 
+/// A user-defined keyboard shortcut or key interception rule (active only while Golden Glass runs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyRemap {
+    pub enabled: bool,
+    /// Human-readable label shown in Settings (e.g. "Win+E", "Ctrl+Shift+N", "VK_0x9F").
+    pub key: String,
+    /// Windows Virtual-Key code (0 when unassigned / waiting to be captured).
+    pub vk: u16,
+    /// Modifier bitmask: 1=Ctrl, 2=Alt, 4=Shift, 8=Win.
+    pub mods: u8,
+    /// Action ID from `REMAP_ACTIONS` (e.g. "arke", "notepad", "custom").
+    pub action: String,
+    /// Target executable, path, folder, URL, or command when `action == "custom"`.
+    pub target: String,
+}
+
+impl Default for KeyRemap {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            key: String::new(),
+            vk: 0,
+            mods: 0,
+            action: "notepad".into(),
+            target: String::new(),
+        }
+    }
+}
+
+pub const REMAP_ACTIONS: &[(&str, &str)] = &[
+    ("arke", "Arke"),
+    ("notepad", "Bloco de Notas"),
+    ("taskmgr", "Ger. de Tarefas"),
+    ("terminal", "Terminal"),
+    ("calc", "Calculadora"),
+    ("explorer", "Explorer"),
+    ("spotlight", "Spotlight"),
+    ("launchpad", "Apps (Launchpad)"),
+    ("settings", "Configurações"),
+    ("custom", "App / Comando…"),
+];
+
+pub fn remap_action_label(action: &str) -> &'static str {
+    REMAP_ACTIONS.iter().find(|&&(k, _)| k == action).map(|&(_, l)| l).unwrap_or("App / Comando…")
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub pinned: Vec<String>,
@@ -152,6 +198,8 @@ pub struct Config {
     pub dock_calc: bool,
     pub dock_terminal: bool,
     pub dock_snip: bool,
+    /// User-defined keyboard shortcut / key remaps (native AutoHotKey-lite, active while running).
+    pub key_remaps: Vec<KeyRemap>,
     /// Keys we don't know (written by a newer build) survive a save.
     extra: Map<String, Value>,
 }
@@ -464,6 +512,7 @@ impl Default for Config {
             dock_calc: false,
             dock_terminal: false,
             dock_snip: false,
+            key_remaps: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -612,6 +661,21 @@ impl Config {
                 }
             }
             c.menu_status_order = order;
+        }
+        if let Some(Value::Array(arr)) = v.remove("KeyRemaps") {
+            let mut remaps = Vec::new();
+            for item in arr {
+                if let Value::Object(obj) = item {
+                    let enabled = obj.get("Enabled").and_then(|x| x.as_bool()).unwrap_or(true);
+                    let key = obj.get("Key").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let vk = obj.get("Vk").and_then(|x| x.as_u64()).unwrap_or(0).min(0xFFFF) as u16;
+                    let mods = obj.get("Mods").and_then(|x| x.as_u64()).unwrap_or(0).min(0x0F) as u8;
+                    let action = obj.get("Action").and_then(|x| x.as_str()).unwrap_or("notepad").to_string();
+                    let target = obj.get("Target").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    remaps.push(KeyRemap { enabled, key, vk, mods, action, target });
+                }
+            }
+            c.key_remaps = remaps;
         }
         if let Some(Value::String(face)) = v.remove("InterfaceFont") {
             c.interface_font = face;
@@ -767,6 +831,24 @@ impl Config {
         m.insert("DockCalc".into(), json!(self.dock_calc));
         m.insert("DockTerminal".into(), json!(self.dock_terminal));
         m.insert("DockSnip".into(), json!(self.dock_snip));
+        m.insert(
+            "KeyRemaps".into(),
+            Value::Array(
+                self.key_remaps
+                    .iter()
+                    .map(|r| {
+                        json!({
+                            "Enabled": r.enabled,
+                            "Key": r.key,
+                            "Vk": r.vk,
+                            "Mods": r.mods,
+                            "Action": r.action,
+                            "Target": r.target,
+                        })
+                    })
+                    .collect(),
+            ),
+        );
         m.insert("MenuBarSolidWhenMaximized".into(), json!(self.menu_bar_solid));
         Value::Object(m)
     }

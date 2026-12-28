@@ -1,15 +1,13 @@
-//! The Windows key opens Spotlight (Settings › "Windows key opens Spotlight", off by default).
+//! Low-level keyboard hook for:
+//! 1. "Windows key opens Spotlight" (lone Win tap).
+//! 2. Native user-defined shortcut & key remapping (AutoHotKey-lite), active only while Golden Glass runs.
+//! 3. Live key/shortcut capture for the Settings UI.
 //!
-//! A tap of Win on its own, with no other key between its press and release, normally opens Start. A
-//! low-level keyboard hook on a thread of its own watches for that tap; on the release it sends the unassigned
-//! VK 0xE8 first (as the Alt+Tab switcher does for Alt), so Windows sees a Win shortcut and keeps Start shut,
-//! and asks the main thread for Spotlight. Win with any other key (Win+E, Win+Shift+S, Win+L) is left alone.
-//! Ctrl+Esc still opens Start.
-//!
-//! The hook is installed the first time the setting is on and stays; with the setting off it passes every key
-//! straight on.
+//! Because the hook runs inside this process and sends no persistent OS changes, every rule stops the instant
+//! Golden Glass exits. Actions are posted to the main thread via `WM_HOTKEY` so the hook never blocks.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -17,24 +15,70 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-static ON: AtomicBool = AtomicBool::new(false);
-static INSTALLED: AtomicBool = AtomicBool::new(false);
-/// the thread whose message loop turns WM_HOTKEY into Spotlight
-static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
-/// a Win key is down
-static HELD: AtomicBool = AtomicBool::new(false);
-/// another key went down while it was
-static COMBO: AtomicBool = AtomicBool::new(false);
+use crate::config::KeyRemap;
 
-/// Call on the main thread, at start and whenever the setting changes.
-pub fn set(on: bool) {
-    ON.store(on, Ordering::Relaxed);
-    if !on || INSTALLED.swap(true, Ordering::Relaxed) {
+pub const HOTKEY_SPOTLIGHT: usize = 2;
+pub const HOTKEY_CAPTURE_DONE: usize = 3;
+pub const HOTKEY_REMAP_FIRE: usize = 4;
+
+pub const MOD_CTRL: u8 = 1;
+pub const MOD_ALT: u8 = 2;
+pub const MOD_SHIFT: u8 = 4;
+pub const MOD_WIN: u8 = 8;
+
+static ON: AtomicBool = AtomicBool::new(false);
+static HAS_REMAPS: AtomicBool = AtomicBool::new(false);
+static CAPTURING: AtomicBool = AtomicBool::new(false);
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// the thread whose message loop receives WM_HOTKEY
+static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
+/// a Win key is down (for lone Win-tap detection)
+static HELD: AtomicBool = AtomicBool::new(false);
+/// another key went down while Win was down
+static COMBO: AtomicBool = AtomicBool::new(false);
+/// bitmask of currently held modifiers (bit0=LCtrl, bit1=RCtrl, bit2=LAlt, bit3=RAlt, bit4=LShift, bit5=RShift, bit6=LWin, bit7=RWin)
+static MOD_BITS: AtomicU8 = AtomicU8::new(0);
+
+#[derive(Clone)]
+struct CompiledRemap {
+    vk: u16,
+    mods: u8,
+    action: String,
+    target: String,
+}
+
+static REMAPS: OnceLock<Mutex<Vec<CompiledRemap>>> = OnceLock::new();
+static PENDING_ACTIONS: OnceLock<Mutex<Vec<(String, String)>>> = OnceLock::new();
+static CAPTURED: OnceLock<Mutex<Option<(u16, u8, String)>>> = OnceLock::new();
+static SWALLOWED: OnceLock<Mutex<Vec<u16>>> = OnceLock::new();
+
+fn remaps_cell() -> &'static Mutex<Vec<CompiledRemap>> {
+    REMAPS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn pending_cell() -> &'static Mutex<Vec<(String, String)>> {
+    PENDING_ACTIONS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn captured_cell() -> &'static Mutex<Option<(u16, u8, String)>> {
+    CAPTURED.get_or_init(|| Mutex::new(None))
+}
+
+fn swallowed_cell() -> &'static Mutex<Vec<u16>> {
+    SWALLOWED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn ensure_installed() {
+    if INSTALLED.swap(true, Ordering::Relaxed) {
         return;
     }
-    MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+    let tid = unsafe { GetCurrentThreadId() };
+    MAIN_THREAD.store(tid, Ordering::Relaxed);
     std::thread::spawn(|| unsafe {
-        let Ok(hinst) = GetModuleHandleW(None) else { return };
+        let Ok(hinst) = GetModuleHandleW(None) else {
+            INSTALLED.store(false, Ordering::Relaxed);
+            return;
+        };
         let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), hinst, 0) else {
             INSTALLED.store(false, Ordering::Relaxed);
             return;
@@ -46,6 +90,180 @@ pub fn set(on: bool) {
         }
         let _ = UnhookWindowsHookEx(hook);
     });
+}
+
+/// Call on the main thread, at start and whenever `win_spotlight` changes.
+pub fn set(on: bool) {
+    ON.store(on, Ordering::Relaxed);
+    if on {
+        ensure_installed();
+    }
+}
+
+/// Update active keyboard remaps (safe to call from main thread at start or on config change).
+pub fn set_remaps(list: &[KeyRemap]) {
+    let compiled: Vec<CompiledRemap> = list
+        .iter()
+        .filter(|r| r.enabled && r.vk != 0)
+        .map(|r| CompiledRemap {
+            vk: r.vk,
+            mods: r.mods & 0x0F,
+            action: r.action.clone(),
+            target: r.target.clone(),
+        })
+        .collect();
+    let any = !compiled.is_empty();
+    if let Ok(mut g) = remaps_cell().lock() {
+        *g = compiled;
+    }
+    HAS_REMAPS.store(any, Ordering::Relaxed);
+    if any {
+        ensure_installed();
+    }
+}
+
+/// Start listening for the next key press/combo in the Settings UI.
+pub fn start_capture() {
+    if let Ok(mut g) = captured_cell().lock() {
+        *g = None;
+    }
+    CAPTURING.store(true, Ordering::Relaxed);
+    ensure_installed();
+}
+
+/// Stop capture mode without consuming a result.
+pub fn stop_capture() {
+    CAPTURING.store(false, Ordering::Relaxed);
+}
+
+#[allow(dead_code)]
+pub fn is_capturing() -> bool {
+    CAPTURING.load(Ordering::Relaxed)
+}
+
+/// Retrieve and clear the last captured `(vk, mods, label)` if available.
+pub fn take_captured() -> Option<(u16, u8, String)> {
+    captured_cell().lock().ok().and_then(|mut g| g.take())
+}
+
+/// Drain queued `(action, target)` pairs fired by the hook.
+pub fn drain_actions() -> Vec<(String, String)> {
+    pending_cell()
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
+}
+
+fn mod_bit(vk: u16) -> u8 {
+    match vk {
+        x if x == VK_LCONTROL.0 => 1 << 0,
+        x if x == VK_RCONTROL.0 => 1 << 1,
+        x if x == VK_CONTROL.0 => 1 << 0,
+        x if x == VK_LMENU.0 => 1 << 2,
+        x if x == VK_RMENU.0 => 1 << 3,
+        x if x == VK_MENU.0 => 1 << 2,
+        x if x == VK_LSHIFT.0 => 1 << 4,
+        x if x == VK_RSHIFT.0 => 1 << 5,
+        x if x == VK_SHIFT.0 => 1 << 4,
+        x if x == VK_LWIN.0 => 1 << 6,
+        x if x == VK_RWIN.0 => 1 << 7,
+        _ => 0,
+    }
+}
+
+fn collapse_mods(bits: u8) -> u8 {
+    let mut m = 0u8;
+    if bits & 0b0000_0011 != 0 {
+        m |= MOD_CTRL;
+    }
+    if bits & 0b0000_1100 != 0 {
+        m |= MOD_ALT;
+    }
+    if bits & 0b0011_0000 != 0 {
+        m |= MOD_SHIFT;
+    }
+    if bits & 0b1100_0000 != 0 {
+        m |= MOD_WIN;
+    }
+    m
+}
+
+pub fn format_combo(vk: u16, mods: u8) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if mods & MOD_CTRL != 0 {
+        parts.push("Ctrl".into());
+    }
+    if mods & MOD_ALT != 0 {
+        parts.push("Alt".into());
+    }
+    if mods & MOD_SHIFT != 0 {
+        parts.push("Shift".into());
+    }
+    if mods & MOD_WIN != 0 {
+        parts.push("Win".into());
+    }
+    parts.push(vk_name(vk));
+    parts.join("+")
+}
+
+pub fn vk_name(vk: u16) -> String {
+    match vk {
+        0x30..=0x39 => ((b'0' + (vk - 0x30) as u8) as char).to_string(),
+        0x41..=0x5A => ((b'A' + (vk - 0x41) as u8) as char).to_string(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F), // F1..F24
+        0x60..=0x69 => format!("Num{}", vk - 0x60),
+        0x08 => "Backspace".into(),
+        0x09 => "Tab".into(),
+        0x0D => "Enter".into(),
+        0x13 => "Pause".into(),
+        0x14 => "CapsLock".into(),
+        0x1B => "Esc".into(),
+        0x20 => "Space".into(),
+        0x21 => "PgUp".into(),
+        0x22 => "PgDn".into(),
+        0x23 => "End".into(),
+        0x24 => "Home".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        0x2C => "PrtSc".into(),
+        0x2D => "Insert".into(),
+        0x2E => "Delete".into(),
+        0x5D => "Menu".into(),
+        0x90 => "NumLock".into(),
+        0x91 => "ScrollLock".into(),
+        0xA6 => "BrowserBack".into(),
+        0xA7 => "BrowserFwd".into(),
+        0xA8 => "BrowserRefresh".into(),
+        0xA9 => "BrowserStop".into(),
+        0xAA => "BrowserSearch".into(),
+        0xAB => "BrowserFav".into(),
+        0xAC => "BrowserHome".into(),
+        0xAD => "VolMute".into(),
+        0xAE => "VolDown".into(),
+        0xAF => "VolUp".into(),
+        0xB0 => "MediaNext".into(),
+        0xB1 => "MediaPrev".into(),
+        0xB2 => "MediaStop".into(),
+        0xB3 => "MediaPlay".into(),
+        0xB4 => "LaunchMail".into(),
+        0xB5 => "LaunchMedia".into(),
+        0xB6 => "LaunchApp1".into(),
+        0xB7 => "LaunchApp2".into(),
+        0xBA => ";".into(),
+        0xBB => "=".into(),
+        0xBC => ",".into(),
+        0xBD => "-".into(),
+        0xBE => ".".into(),
+        0xBF => "/".into(),
+        0xC0 => "`".into(),
+        0xDB => "[".into(),
+        0xDC => "\\".into(),
+        0xDD => "]".into(),
+        0xDE => "'".into(),
+        _ => format!("VK 0x{vk:02X}"),
+    }
 }
 
 /// What a key event means for the Win tap. `win`: the key is a Win key; `down`: pressed (not released).
@@ -78,13 +296,28 @@ fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
+unsafe fn cancel_win_menu() {
+    let inputs = [
+        key_input(0xE8, 0, KEYBD_EVENT_FLAGS(0)),
+        key_input(0xE8, 0, KEYEVENTF_KEYUP),
+    ];
+    SendInput(&inputs, size_of::<INPUT>() as i32);
+    COMBO.store(true, Ordering::Relaxed);
+}
+
 unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code < 0 || !ON.load(Ordering::Relaxed) {
+    if code < 0 {
+        return CallNextHookEx(HHOOK::default(), code, wp, lp);
+    }
+    let want_win = ON.load(Ordering::Relaxed);
+    let want_remaps = HAS_REMAPS.load(Ordering::Relaxed);
+    let capturing = CAPTURING.load(Ordering::Relaxed);
+    if !want_win && !want_remaps && !capturing {
         return CallNextHookEx(HHOOK::default(), code, wp, lp);
     }
     let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
     if k.flags.0 & LLKHF_INJECTED.0 != 0 {
-        return CallNextHookEx(HHOOK::default(), code, wp, lp); // our own 0xE8 / re-injected Win up, or another tool's keys
+        return CallNextHookEx(HHOOK::default(), code, wp, lp);
     }
     let msg = wp.0 as u32;
     let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
@@ -92,11 +325,74 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     if !down && !up {
         return CallNextHookEx(HHOOK::default(), code, wp, lp);
     }
+
     let vk = k.vkCode as u16;
+    let mb = mod_bit(vk);
+    if mb != 0 {
+        if down {
+            MOD_BITS.fetch_or(mb, Ordering::Relaxed);
+        } else {
+            MOD_BITS.fetch_and(!mb, Ordering::Relaxed);
+        }
+    }
+    let mods = collapse_mods(MOD_BITS.load(Ordering::Relaxed));
+
+    // Swallow matching key-up for any key whose key-down we intercepted.
+    if up {
+        if let Ok(mut sw) = swallowed_cell().try_lock() {
+            if let Some(pos) = sw.iter().position(|&x| x == vk) {
+                sw.swap_remove(pos);
+                return LRESULT(1);
+            }
+        }
+    }
+
+    // 1. Live capture mode for Settings UI (captures the next non-modifier key down).
+    if capturing && down && mb == 0 {
+        CAPTURING.store(false, Ordering::Relaxed);
+        if mods & MOD_WIN != 0 {
+            cancel_win_menu();
+        }
+        // Standalone Esc cancels capture cleanly without recording Esc.
+        if vk != VK_ESCAPE.0 || mods != 0 {
+            let label = format_combo(vk, mods);
+            if let Ok(mut g) = captured_cell().try_lock() {
+                *g = Some((vk, mods, label));
+            }
+        }
+        if let Ok(mut sw) = swallowed_cell().try_lock() {
+            sw.push(vk);
+        }
+        let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_CAPTURE_DONE), LPARAM(0));
+        return LRESULT(1);
+    }
+
+    // 2. User-defined remaps (only on non-modifier key down).
+    if want_remaps && down && mb == 0 {
+        let mut matched: Option<(String, String)> = None;
+        if let Ok(list) = remaps_cell().try_lock() {
+            if let Some(r) = list.iter().find(|r| r.vk == vk && r.mods == mods) {
+                matched = Some((r.action.clone(), r.target.clone()));
+            }
+        }
+        if let Some((action, target)) = matched {
+            if mods & MOD_WIN != 0 {
+                cancel_win_menu();
+            }
+            if let Ok(mut q) = pending_cell().try_lock() {
+                q.push((action, target));
+            }
+            if let Ok(mut sw) = swallowed_cell().try_lock() {
+                sw.push(vk);
+            }
+            let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_REMAP_FIRE), LPARAM(0));
+            return LRESULT(1);
+        }
+    }
+
+    // 3. Lone Win-tap -> Spotlight.
     let win = vk == VK_LWIN.0 || vk == VK_RWIN.0;
-    if step(win, down) {
-        // Send dummy 0xE8 press+release AND the Win key-up in one atomic batch, then swallow the real Win key-up
-        // so it can never race ahead of 0xE8 and open the Start menu.
+    if want_win && step(win, down) {
         let ext = if (k.flags.0 & LLKHF_EXTENDED.0) != 0 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
         let inputs = [
             key_input(0xE8, 0, KEYBD_EVENT_FLAGS(0)),
@@ -104,11 +400,12 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             key_input(vk, k.scanCode as u16, KEYEVENTF_KEYUP | ext),
         ];
         let sent = SendInput(&inputs, size_of::<INPUT>() as i32);
-        let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(2), LPARAM(0));
+        let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_SPOTLIGHT), LPARAM(0));
         if sent == inputs.len() as u32 {
             return LRESULT(1);
         }
     }
+
     CallNextHookEx(HHOOK::default(), code, wp, lp)
 }
 
@@ -118,19 +415,22 @@ mod tests {
 
     #[test]
     fn only_a_lone_tap_counts() {
-        // tap
         assert!(!step(true, true));
-        assert!(!step(true, true)); // auto-repeat
+        assert!(!step(true, true));
         assert!(step(true, false));
-        // Win+E
         assert!(!step(true, true));
         assert!(!step(false, true));
         assert!(!step(false, false));
         assert!(!step(true, false));
-        // a stray release with nothing held
         assert!(!step(true, false));
-        // the next tap after a shortcut counts again
         assert!(!step(true, true));
         assert!(step(true, false));
+    }
+
+    #[test]
+    fn formats_combos_nicely() {
+        assert_eq!(format_combo(0x45, MOD_WIN), "Win+E");
+        assert_eq!(format_combo(0x4E, MOD_CTRL | MOD_SHIFT), "Ctrl+Shift+N");
+        assert_eq!(format_combo(0xB7, 0), "LaunchApp2");
     }
 }

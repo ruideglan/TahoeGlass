@@ -121,6 +121,8 @@ pub enum Change {
     Open,
     /// the Edit Widgets window, with this tile picked (usize::MAX: none)
     EditWidgets(usize),
+    /// Persist and hot-reload custom keyboard shortcut remaps.
+    SyncRemaps(Vec<config::KeyRemap>),
 }
 
 const STYLES: [&str; 2] = ["apps", "classic"];
@@ -435,6 +437,14 @@ const ID_EXPORT: u32 = 135;
 const ID_IMPORT: u32 = 136;
 const ID_CLOCK_FMT: u32 = 137;
 const ID_STATUS_ITEM: u32 = 400; // 400..420: drag/reorder status icons in Layout do Menu
+const ID_REMAP_ADD: u32 = 500;
+const ID_REMAP_PRESET_ARKE: u32 = 501;
+const ID_REMAP_TOGGLE: u32 = 520; // 520..552
+const ID_REMAP_CAPTURE: u32 = 560; // 560..592
+const ID_REMAP_ACTION: u32 = 600; // 600..632
+const ID_REMAP_DEL: u32 = 640; // 640..672
+const ID_REMAP_TARGET: u32 = 680; // 680..712
+const ID_REMAP_BROWSE: u32 = 720; // 720..752
 
 /// Exact 1:1 square visible panel: W - 2*MARGIN = 680, TITLE_H + 14 + PANE_H + 28 = 680.
 const W: f32 = 706.0;
@@ -744,6 +754,10 @@ pub struct Settings {
     status_flash: Option<(usize, std::time::Instant)>,
     /// brief feedback message after export/import config
     status_msg: Option<String>,
+    /// index of the key remap currently waiting for a key press in `winkey`
+    remap_capture: Option<usize>,
+    /// index of the custom command target field currently focused for typing
+    remap_focus: Option<usize>,
 }
 
 impl Settings {
@@ -761,6 +775,8 @@ impl Settings {
             max_scroll: 0.0,
             status_flash: None,
             status_msg: None,
+            remap_capture: None,
+            remap_focus: None,
         }
     }
 
@@ -1193,6 +1209,27 @@ impl Content for Settings {
     }
 
     fn char(&mut self, c: char) -> Cmd {
+        if let Some(idx) = self.remap_focus {
+            if idx < self.cfg.key_remaps.len() {
+                match c {
+                    '\u{8}' => {
+                        self.cfg.key_remaps[idx].target.pop();
+                        push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                    }
+                    '\u{1b}' | '\r' | '\n' => {
+                        self.remap_focus = None;
+                        push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                    }
+                    ch if !ch.is_control() && self.cfg.key_remaps[idx].target.chars().count() < 260 => {
+                        self.cfg.key_remaps[idx].target.push(ch);
+                        push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                    }
+                    _ => {}
+                }
+                return Cmd::None;
+            }
+            self.remap_focus = None;
+        }
         if !self.search_focus {
             return Cmd::None;
         }
@@ -1219,6 +1256,19 @@ impl Content for Settings {
     }
 
     fn key(&mut self, vk: u32) -> Cmd {
+        if let Some(idx) = self.remap_focus {
+            if idx < self.cfg.key_remaps.len() {
+                if vk == 0x1B || vk == 0x0D {
+                    self.remap_focus = None;
+                    push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                } else if vk == 0x08 {
+                    self.cfg.key_remaps[idx].target.pop();
+                    push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                }
+                return Cmd::None;
+            }
+            self.remap_focus = None;
+        }
         if !self.search_focus {
             return Cmd::None;
         }
@@ -1532,6 +1582,176 @@ impl Content for Settings {
                     button(ui, ID_WIDGETS, x, y, pw, t("Edit Widgets…"), false);
                     y += 40.0;
                 }
+                7 => {
+                    // Consume a newly captured key combination from the low-level hook.
+                    if let Some(idx) = self.remap_capture {
+                        if let Some((vk, mods, label)) = crate::winkey::take_captured() {
+                            if idx < self.cfg.key_remaps.len() {
+                                self.cfg.key_remaps[idx].vk = vk;
+                                self.cfg.key_remaps[idx].mods = mods;
+                                self.cfg.key_remaps[idx].key = label;
+                                self.cfg.save();
+                                push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                            }
+                            self.remap_capture = None;
+                        } else if !crate::winkey::is_capturing() {
+                            // User hit Esc to cancel capture.
+                            self.remap_capture = None;
+                        }
+                    }
+
+                    ui.text(x + 6.0, y, "ATALHOS PERSONALIZADOS (AUTOHOTKEY NATIVO)", 10.5, 600, fg_muted(0x90), pw - 12.0);
+                    y += 18.0;
+                    y += ui.text_wrap(
+                        x + 6.0,
+                        y,
+                        "Intercepta qualquer tecla ou atalho (ex.: Win+E ou botão extra do teclado Dell) e executa outra ação. Vale somente enquanto o Golden Glass estiver rodando.",
+                        11.0,
+                        400,
+                        fg_muted(0xC0),
+                        pw - 12.0,
+                    ) + 8.0;
+
+                    if !self.cfg.key_remaps.is_empty() {
+                        let mut card_h = 0.0;
+                        for r in &self.cfg.key_remaps {
+                            card_h += if r.action == "custom" { 74.0 } else { 40.0 };
+                        }
+                        let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
+                        let card_bdr = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
+                        let sep_col = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0A) };
+                        ui.fill(x, y, pw, card_h, GROUP_R, card_bg);
+                        ui.outline(x, y, pw, card_h, GROUP_R, 1.0, card_bdr);
+
+                        let mut ry = y;
+                        let count = self.cfg.key_remaps.len();
+                        for i in 0..count {
+                            let r = self.cfg.key_remaps[i].clone();
+                            let row_h = if r.action == "custom" { 74.0 } else { 40.0 };
+                            let cy = ry + 20.0;
+
+                            // On/Off switch
+                            ui.switch(ID_REMAP_TOGGLE + i as u32, x + 10.0, cy - 9.0, r.enabled);
+
+                            // Key capture button
+                            let cap_x = x + 54.0;
+                            let cap_w = 128.0;
+                            let capturing_this = self.remap_capture == Some(i);
+                            let cap_hov = ui.hit(ID_REMAP_CAPTURE + i as u32, cap_x, cy - 12.0, cap_w, 24.0);
+                            let cap_fill = if capturing_this {
+                                (ACCENT.0, ACCENT.1, ACCENT.2, 235)
+                            } else if cap_hov {
+                                if dark { white(0x28) } else { (0, 0, 0, 0x13) }
+                            } else {
+                                if dark { white(0x18) } else { (0, 0, 0, 0x09) }
+                            };
+                            ui.fill(cap_x, cy - 12.0, cap_w, 24.0, 6.0, cap_fill);
+                            let cap_txt = if capturing_this {
+                                "Pressione…"
+                            } else if r.key.is_empty() {
+                                "Capturar tecla…"
+                            } else {
+                                &r.key
+                            };
+                            let cap_fg = if capturing_this {
+                                white(255)
+                            } else if r.key.is_empty() {
+                                fg_muted(0xA0)
+                            } else {
+                                fg(0xF5)
+                            };
+                            ui.text_mid(cap_x + 8.0, cy, cap_txt, 11.5, 500, cap_fg, cap_w - 16.0);
+
+                            // Arrow
+                            ui.text_mid(cap_x + cap_w + 6.0, cy, "→", 12.0, 500, fg_muted(0xA0), 0.0);
+
+                            // Action dropdown button
+                            let act_x = cap_x + cap_w + 22.0;
+                            let del_w = 24.0;
+                            let act_w = (pw - (act_x - x) - del_w - 14.0).max(96.0);
+                            let act_hov = ui.hit(ID_REMAP_ACTION + i as u32, act_x, cy - 12.0, act_w, 24.0);
+                            ui.fill(
+                                act_x,
+                                cy - 12.0,
+                                act_w,
+                                24.0,
+                                6.0,
+                                if act_hov {
+                                    if dark { white(0x28) } else { (0, 0, 0, 0x13) }
+                                } else {
+                                    if dark { white(0x18) } else { (0, 0, 0, 0x09) }
+                                },
+                            );
+                            let act_lbl = config::remap_action_label(&r.action);
+                            ui.text_mid(act_x + 8.0, cy, act_lbl, 11.5, 500, fg(0xF0), act_w - 24.0);
+                            ui.text_mid(act_x + act_w - 15.0, cy, "▾", 10.5, 500, fg_muted(0xB0), 0.0);
+
+                            // Delete button
+                            let del_x = x + pw - del_w - 8.0;
+                            let del_hov = ui.hit(ID_REMAP_DEL + i as u32, del_x, cy - 12.0, del_w, 24.0);
+                            if del_hov {
+                                ui.fill(del_x, cy - 12.0, del_w, 24.0, 6.0, (0xE5, 0x3E, 0x36, 0x30));
+                            }
+                            ui.text_mid(del_x + 7.5, cy - 0.5, "×", 14.0, 600, if del_hov { (0xFF, 0x55, 0x4E, 255) } else { fg_muted(0x90) }, 0.0);
+
+                            // Optional target path/command row when action == "custom"
+                            if r.action == "custom" {
+                                let ty = ry + 41.0;
+                                let tx = x + 54.0;
+                                let br_w = 28.0;
+                                let tw = (pw - 54.0 - br_w - 14.0).max(80.0);
+                                let focused = self.remap_focus == Some(i);
+                                let _hov_t = ui.hit(ID_REMAP_TARGET + i as u32, tx, ty, tw, 24.0);
+                                ui.fill(tx, ty, tw, 24.0, 6.0, if dark { white(0x14) } else { (0, 0, 0, 0x07) });
+                                ui.outline(
+                                    tx,
+                                    ty,
+                                    tw,
+                                    24.0,
+                                    6.0,
+                                    if focused { 1.4 } else { 0.8 },
+                                    if focused { (ACCENT.0, ACCENT.1, ACCENT.2, 230) } else { card_bdr },
+                                );
+                                let t_txt = if r.target.is_empty() && !focused {
+                                    "Caminho (.exe), URL ou comando…"
+                                } else {
+                                    &r.target
+                                };
+                                let t_fg = if r.target.is_empty() && !focused { fg_muted(0x90) } else { fg(0xF0) };
+                                ui.text_mid(tx + 8.0, ty + 12.0, t_txt, 11.0, 400, t_fg, tw - 16.0);
+
+                                let br_x = tx + tw + 6.0;
+                                let br_hov = ui.hit(ID_REMAP_BROWSE + i as u32, br_x, ty, br_w, 24.0);
+                                ui.fill(
+                                    br_x,
+                                    ty,
+                                    br_w,
+                                    24.0,
+                                    6.0,
+                                    if br_hov {
+                                        if dark { white(0x28) } else { (0, 0, 0, 0x13) }
+                                    } else {
+                                        if dark { white(0x18) } else { (0, 0, 0, 0x09) }
+                                    },
+                                );
+                                ui.text_mid(br_x + 8.0, ty + 11.0, "…", 13.0, 600, fg(0xE0), 0.0);
+                            }
+
+                            if i + 1 < count {
+                                ui.fill(x + 12.0, ry + row_h - 0.5, pw - 24.0, 1.0, 0.0, sep_col);
+                            }
+                            ry += row_h;
+                        }
+                        y += card_h + 10.0;
+                    }
+
+                    let has_win_e = self.cfg.key_remaps.iter().any(|r| r.vk == 0x45 && r.mods == crate::winkey::MOD_WIN);
+                    button(ui, ID_REMAP_ADD, x, y, bw, "+ Adicionar atalho", true);
+                    if !has_win_e {
+                        button(ui, ID_REMAP_PRESET_ARKE, x + bw + 10.0, y, bw, "+ Win+E → Arke", false);
+                    }
+                    y += 40.0;
+                }
                 8 => {
                     button(ui, ID_RESET, x, y, bw, t("Reset Animations"), false);
                     y += 40.0;
@@ -1598,6 +1818,46 @@ impl Content for Settings {
                         Ok(()) => format!("Backup salvo em {path}"),
                         Err(e) => format!("Erro ao exportar: {e}"),
                     });
+                }
+                return Cmd::None;
+            }
+            id if (ID_REMAP_ACTION..ID_REMAP_ACTION + 32).contains(&id) => {
+                let idx = (id - ID_REMAP_ACTION) as usize;
+                if idx < self.cfg.key_remaps.len() {
+                    let cur = self.cfg.key_remaps[idx].action.clone();
+                    unsafe {
+                        let Ok(menu) = CreatePopupMenu() else { return Cmd::None };
+                        for (i, &(act_id, label)) in config::REMAP_ACTIONS.iter().enumerate() {
+                            let w = crate::shell::wide(label);
+                            let flags = if act_id == cur { MF_STRING | MF_CHECKED } else { MF_STRING };
+                            let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(w.as_ptr()));
+                        }
+                        let pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.0, anchor.1, 0, owner, None).0;
+                        let _ = DestroyMenu(menu);
+                        if pick > 0 {
+                            if let Some(&(act_id, _)) = config::REMAP_ACTIONS.get((pick - 1) as usize) {
+                                self.cfg.key_remaps[idx].action = act_id.into();
+                                if act_id == "custom" {
+                                    self.remap_focus = Some(idx);
+                                } else if self.remap_focus == Some(idx) {
+                                    self.remap_focus = None;
+                                }
+                                self.cfg.save();
+                                push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                            }
+                        }
+                    }
+                }
+                return Cmd::None;
+            }
+            id if (ID_REMAP_BROWSE..ID_REMAP_BROWSE + 32).contains(&id) => {
+                let idx = (id - ID_REMAP_BROWSE) as usize;
+                if idx < self.cfg.key_remaps.len() {
+                    if let Some(path) = pick_app_file(owner) {
+                        self.cfg.key_remaps[idx].target = path;
+                        self.cfg.save();
+                        push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                    }
                 }
                 return Cmd::None;
             }
@@ -1700,6 +1960,74 @@ impl Content for Settings {
                 }
             }
             ID_RESTART => push(Ev::Settings(Change::Restart)),
+            ID_REMAP_ADD => {
+                if self.cfg.key_remaps.len() < 32 {
+                    self.cfg.key_remaps.push(config::KeyRemap::default());
+                    let idx = self.cfg.key_remaps.len() - 1;
+                    self.remap_capture = Some(idx);
+                    self.remap_focus = None;
+                    crate::winkey::start_capture();
+                    self.cfg.save();
+                    push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                }
+            }
+            ID_REMAP_PRESET_ARKE => {
+                if self.cfg.key_remaps.len() < 32 {
+                    self.cfg.key_remaps.push(config::KeyRemap {
+                        enabled: true,
+                        key: "Win+E".into(),
+                        vk: 0x45,
+                        mods: crate::winkey::MOD_WIN,
+                        action: "arke".into(),
+                        target: String::new(),
+                    });
+                    self.cfg.save();
+                    push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                }
+            }
+            id if (ID_REMAP_TOGGLE..ID_REMAP_TOGGLE + 32).contains(&id) => {
+                let idx = (id - ID_REMAP_TOGGLE) as usize;
+                if idx < self.cfg.key_remaps.len() {
+                    self.cfg.key_remaps[idx].enabled = !self.cfg.key_remaps[idx].enabled;
+                    self.cfg.save();
+                    push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                }
+            }
+            id if (ID_REMAP_CAPTURE..ID_REMAP_CAPTURE + 32).contains(&id) => {
+                let idx = (id - ID_REMAP_CAPTURE) as usize;
+                if idx < self.cfg.key_remaps.len() {
+                    self.remap_focus = None;
+                    if self.remap_capture == Some(idx) {
+                        self.remap_capture = None;
+                        crate::winkey::stop_capture();
+                    } else {
+                        self.remap_capture = Some(idx);
+                        crate::winkey::start_capture();
+                    }
+                }
+            }
+            id if (ID_REMAP_TARGET..ID_REMAP_TARGET + 32).contains(&id) => {
+                let idx = (id - ID_REMAP_TARGET) as usize;
+                if idx < self.cfg.key_remaps.len() {
+                    self.remap_capture = None;
+                    crate::winkey::stop_capture();
+                    self.remap_focus = Some(idx);
+                    self.search_focus = false;
+                }
+            }
+            id if (ID_REMAP_DEL..ID_REMAP_DEL + 32).contains(&id) => {
+                let idx = (id - ID_REMAP_DEL) as usize;
+                if idx < self.cfg.key_remaps.len() {
+                    if self.remap_capture == Some(idx) {
+                        self.remap_capture = None;
+                        crate::winkey::stop_capture();
+                    }
+                    self.remap_focus = None;
+                    self.cfg.key_remaps.remove(idx);
+                    self.cfg.save();
+                    push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                }
+            }
             id if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) => {
                 let raw = (id - ID_STATUS_ITEM) as usize;
                 let (idx, target) = if raw < 10 { (raw, raw.saturating_sub(1)) } else { (raw - 10, (raw - 10 + 1).min(self.cfg.menu_status_order.len().saturating_sub(1))) };
@@ -1716,6 +2044,10 @@ impl Content for Settings {
                     self.fwd_stack.clear();
                     self.pane = next;
                     self.scroll = 0.0;
+                    if self.remap_capture.take().is_some() {
+                        crate::winkey::stop_capture();
+                    }
+                    self.remap_focus = None;
                 }
                 self.search_focus = false;
             }
@@ -1741,6 +2073,25 @@ impl Content for Settings {
 }
 
 /// Native Windows file dialog to export (save=true) or import (save=false) config.json.
+fn pick_app_file(owner: HWND) -> Option<String> {
+    use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let filter: Vec<u16> = "Apps (*.exe;*.lnk;*.bat;*.cmd)\0*.exe;*.lnk;*.bat;*.cmd\0All Files (*.*)\0*.*\0\0".encode_utf16().collect();
+    let mut buf = vec![0u16; 1024];
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: windows::core::PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+    unsafe { GetOpenFileNameW(&mut ofn) }.as_bool().then(|| {
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    })
+}
+
 fn pick_config_file(owner: HWND, save: bool) -> Option<String> {
     use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
     let filter: Vec<u16> = "JSON (*.json)\0*.json\0All Files (*.*)\0*.*\0\0".encode_utf16().collect();
