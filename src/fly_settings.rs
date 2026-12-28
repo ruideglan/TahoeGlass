@@ -402,8 +402,11 @@ const ID_FONT: u32 = 114;
 const ID_DOCK_POS: u32 = 115;
 const ID_SEARCH: u32 = 116;
 const ID_SEARCH_CLEAR: u32 = 117;
+const ID_BACK: u32 = 118;
+const ID_FWD: u32 = 119;
 
-const W: f32 = 680.0;
+/// Exact 1:1 square visible panel: W - 2*MARGIN = 680, TITLE_H + 14 + PANE_H + 28 = 680.
+const W: f32 = 706.0;
 const COL_GAP: f32 = 24.0;
 const SWITCH_H: f32 = 34.0;
 const SLIDER_H: f32 = 50.0;
@@ -413,24 +416,112 @@ const INSET: f32 = 16.0;
 /// the title row, which drags the window
 const TITLE_H: f32 = 30.0;
 
-/// The sidebar's pages: title, icon (Segoe Fluent glyph) and its tile colour.
-const PANES: [(&str, char, (u8, u8, u8)); 6] = [
-    ("Dock", '\u{E75B}', (28, 28, 32)),
-    ("Appearance", '\u{E790}', (16, 16, 20)),
-    ("Menu Bar", '\u{E700}', (132, 134, 142)),
-    ("Desktop", '\u{E7F4}', (10, 132, 255)),
-    ("Animation", '\u{E945}', (255, 149, 0)),
-    ("General", '\u{E713}', (142, 142, 147)),
+/// 10 focused macOS-style sidebar menus: (title, vector_icon_id, tile_rgb).
+const PANES: [(&str, u8, (u8, u8, u8)); 10] = [
+    ("Dock", 0, (28, 28, 32)),
+    ("Extras da Dock", 1, (88, 86, 214)),
+    ("Appearance", 2, (20, 20, 24)),
+    ("Menu Bar", 3, (124, 128, 138)),
+    ("Layout do Menu", 4, (50, 173, 230)),
+    ("Monitores", 5, (10, 132, 255)),
+    ("Desktop", 6, (48, 209, 88)),
+    ("Atalhos e Busca", 7, (142, 142, 147)),
+    ("Animation", 8, (255, 149, 0)),
+    ("General", 9, (132, 132, 138)),
 ];
 const ID_PANE: u32 = 120; // 120 + page
-const SIDE_W: f32 = 192.0;
-/// Fixed 1:1 square window proportion with smooth scrolling inside the right pane.
-const PANE_H: f32 = 620.0;
+const SIDE_W: f32 = 198.0;
+/// Exact 1:1 square height so visible panel is 680 × 680 DIP.
+const PANE_H: f32 = 608.0;
+
+/// Custom vector macOS-style rounded-square icons (no Windows Segoe MDL2 glyphs).
+fn draw_macos_icon(ui: &mut Ui, id: u8, x: f32, y: f32, sz: f32, (r, g, b): (u8, u8, u8)) {
+    let rad = sz * 0.26;
+    ui.fill(x, y, sz, sz, rad, (r, g, b, 255));
+    let cx = x + sz / 2.0;
+    let cy = y + sz / 2.0;
+    match id {
+        0 => {
+            // Dock: frosted white pill at bottom with 3 tiny colored app dots
+            ui.fill(x + 2.8, y + sz - 6.8, sz - 5.6, 4.2, 2.0, (255, 255, 255, 0xE8));
+            ui.circle(x + 5.7, y + sz - 4.7, 1.05, (0x0A, 0x84, 0xFF, 255));
+            ui.circle(cx, y + sz - 4.7, 1.05, (0x34, 0xC7, 0x59, 255));
+            ui.circle(x + sz - 5.7, y + sz - 4.7, 1.05, (0xFF, 0x9F, 0x0A, 255));
+        }
+        1 => {
+            // Extras da Dock: 2×2 white rounded tiles
+            let tsz = 4.6;
+            ui.fill(cx - tsz - 1.0, cy - tsz - 1.0, tsz, tsz, 1.2, white(0xF5));
+            ui.fill(cx + 1.0, cy - tsz - 1.0, tsz, tsz, 1.2, white(0xC8));
+            ui.fill(cx - tsz - 1.0, cy + 1.0, tsz, tsz, 1.2, white(0xC8));
+            ui.fill(cx + 1.0, cy + 1.0, tsz, tsz, 1.2, white(0xF5));
+        }
+        2 => {
+            // Aparência: macOS half-light / half-dark circle
+            ui.circle(cx, cy, 6.2, white(0xF2));
+            ui.circle(cx, cy, 4.9, (38, 38, 42, 255));
+            ui.fill(cx, cy - 4.9, 4.9, 9.8, 4.0, white(0xF5));
+            ui.fill(cx, cy - 4.8, 2.0, 9.6, 0.0, white(0xF5));
+        }
+        3 => {
+            // Barra de Menus: white strip at top + subtle window outline
+            ui.fill(x + 2.8, y + 3.4, sz - 5.6, 3.0, 1.2, white(0xF5));
+            ui.fill(x + 3.6, y + 8.6, sz - 7.2, 6.8, 1.6, (255, 255, 255, 0x38));
+            ui.circle(x + 5.6, y + 4.9, 0.9, (0x0A, 0x84, 0xFF, 255));
+        }
+        4 => {
+            // Layout do Menu: 3 crisp pill segments (left / center / right)
+            ui.fill(x + 3.0, cy - 4.2, 5.8, 2.4, 1.2, white(0xF5));
+            ui.fill(cx - 2.6, cy - 0.8, 5.2, 2.4, 1.2, white(0xD8));
+            ui.fill(x + sz - 8.8, cy + 2.6, 5.8, 2.4, 1.2, white(0xF5));
+        }
+        5 => {
+            // Monitores (Displays): macOS bright sun with rays
+            ui.circle(cx, cy, 3.0, white(0xFF));
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (a.cos(), a.sin());
+                ui.line(cx + dx * 4.5, cy + dy * 4.5, cx + dx * 6.3, cy + dy * 6.3, 1.35, white(0xF5));
+            }
+        }
+        6 => {
+            // Área de Trabalho: crisp monitor screen + stand
+            ui.fill(cx - 6.0, cy - 4.8, 12.0, 8.2, 1.6, white(0xF5));
+            ui.fill(cx - 4.6, cy - 3.4, 9.2, 5.4, 0.9, (48, 209, 88, 255));
+            ui.fill(cx - 1.2, cy + 3.4, 2.4, 2.2, 0.4, white(0xF0));
+            ui.fill(cx - 3.8, cy + 5.2, 7.6, 1.4, 0.7, white(0xF0));
+        }
+        7 => {
+            // Atalhos e Busca (Spotlight): crisp white magnifying glass
+            ui.circle(cx - 1.2, cy - 1.2, 4.3, white(0xF5));
+            ui.circle(cx - 1.2, cy - 1.2, 2.8, (r, g, b, 255));
+            ui.line(cx + 1.8, cy + 1.8, cx + 5.2, cy + 5.2, 1.9, white(0xF5));
+        }
+        8 => {
+            // Animação: sleek motion arcs + leading dot
+            ui.circle(cx + 3.0, cy - 2.6, 2.5, white(0xFF));
+            ui.line(cx - 5.2, cy + 4.4, cx + 1.4, cy - 1.4, 1.9, (255, 255, 255, 0xCC));
+            ui.line(cx - 5.4, cy + 0.6, cx - 1.0, cy - 2.8, 1.3, (255, 255, 255, 0x90));
+            ui.line(cx - 1.4, cy + 5.2, cx + 3.0, cy + 1.8, 1.3, (255, 255, 255, 0x90));
+        }
+        _ => {
+            // Geral: crisp macOS gear
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (a.cos(), a.sin());
+                ui.line(cx + dx * 3.8, cy + dy * 3.8, cx + dx * 6.0, cy + dy * 6.0, 2.0, white(0xF5));
+            }
+            ui.circle(cx, cy, 4.5, white(0xF5));
+            ui.circle(cx, cy, 2.1, (r, g, b, 255));
+        }
+    }
+}
 
 /// A page's groups: (title, rows); rows that do nothing in the current setup are left out.
 fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
     let mut v: Vec<(&'static str, Vec<Row>)> = Vec::new();
     match p {
+        // 0: Dock
         0 => {
             v.push(("", vec![
                 Row::Slider(Key::IconSize, "Size", 32.0, 96.0),
@@ -449,12 +540,12 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Switch(Key::WindowDots, "A dot for each window"),
                 Row::Switch(Key::ClickCycles, "Click cycles through an app's windows"),
                 Row::Switch(Key::Downloads, "Show Downloads stack"),
-                Row::Switch(Key::Batteries, "Wireless device batteries"),
-                Row::Switch(Key::Badges, "Notification badges"),
-                Row::Switch(Key::SecondaryDocks, "Mostrar Dock em todos os monitores"),
             ]);
             v.push(("", dock));
-            v.push(("Extras na Dock", vec![
+        }
+        // 1: Extras da Dock
+        1 => {
+            v.push(("Ferramentas rápidas", vec![
                 Row::Choice(Key::DockClock, "Relógio na Dock", &DOCK_CLOCK_NAMES),
                 Row::Switch(Key::DockNotes, "Notas rápidas na Dock"),
                 Row::Switch(Key::DockTasks, "Tarefas na Dock"),
@@ -463,8 +554,13 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Switch(Key::DockTerminal, "Terminal na Dock"),
                 Row::Switch(Key::DockSnip, "Captura de tela na Dock"),
             ]));
+            v.push(("Indicadores", vec![
+                Row::Switch(Key::Batteries, "Wireless device batteries"),
+                Row::Switch(Key::Badges, "Notification badges"),
+            ]));
         }
-        1 => {
+        // 2: Aparência
+        2 => {
             let mut glass = vec![
                 Row::Choice(Key::Appearance, "Appearance", &APPEARANCE_NAMES),
                 Row::Switch(Key::LiveGlass, "Show windows through the glass"),
@@ -474,16 +570,13 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
             if c.dock_tint == "color" { glass.push(Row::Swatches(Key::DockTintColor, "Tint colour")); }
             if c.dock_tint != "none" { glass.push(Row::Slider(Key::DockTintStrength, "Tint strength", 0.0, 1.0)); }
             glass.push(Row::Slider(Key::ControlCenterScale, "Control Center size", config::CC_SCALE.0, config::CC_SCALE.1));
-            v.push(("Glass", glass));
-            v.push(("", vec![Row::Dropdown(Key::InterfaceFont), Row::Choice(Key::LaunchpadStyle, "All apps", &STYLE_NAMES)]));
-            let mut xmas = vec![Row::Choice(Key::Seasonal, "Christmas theme", &SEASON_NAMES)];
-            if c.seasonal != "off" { xmas.push(Row::Switch(Key::Snow, "Snow in the menu bar")); }
-            v.push(("Christmas", xmas));
+            v.push(("Tema", glass));
+            v.push(("", vec![Row::Dropdown(Key::InterfaceFont)]));
         }
-        2 => {
+        // 3: Barra de Menus
+        3 => {
             let mut bar = vec![Row::Switch(Key::MenuBar, "Menu bar")];
             if c.menu_bar {
-                bar.push(Row::Switch(Key::MenuBarAllMonitors, "Mostrar Barra de Menus em todos os monitores"));
                 bar.push(Row::Switch(Key::BatteryPct, "Battery percentage"));
                 bar.push(Row::Switch(Key::TrayIcons, "Tray icons in the menu bar"));
                 bar.push(Row::Switch(Key::AiUsage, "AI usage in the menu bar"));
@@ -494,30 +587,59 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 bar.push(Row::Switch(Key::DynamicIsland, "Dynamic Island (audio)"));
             }
             v.push(("", bar));
-            if c.menu_bar {
-                v.push(("Menu bar layout", vec![
-                    Row::Choice(Key::MenuPosLogo, "Apple logo position", &BAR_SIDE_NAMES),
-                    Row::Choice(Key::MenuPosApp, "App name position", &BAR_SIDE_NAMES),
-                    Row::Choice(Key::MenuPosMenus, "App menus position", &BAR_SIDE_NAMES),
-                    Row::Choice(Key::MenuPosIsland, "Dynamic Island position", &BAR_SIDE_NAMES),
-                    Row::Choice(Key::MenuPosStatus, "Status icons position", &BAR_SIDE_NAMES),
-                    Row::Choice(Key::MenuPosClock, "Clock position", &BAR_SIDE_NAMES),
-                ]));
-            }
             v.push(("", vec![Row::Switch(Key::HideTaskbar, "Hide the Windows taskbar")]));
         }
-        3 => {
+        // 4: Layout do Menu
+        4 => {
+            v.push(("Posição dos blocos", vec![
+                Row::Choice(Key::MenuPosLogo, "Apple logo position", &BAR_SIDE_NAMES),
+                Row::Choice(Key::MenuPosApp, "App name position", &BAR_SIDE_NAMES),
+                Row::Choice(Key::MenuPosMenus, "App menus position", &BAR_SIDE_NAMES),
+                Row::Choice(Key::MenuPosIsland, "Dynamic Island position", &BAR_SIDE_NAMES),
+                Row::Choice(Key::MenuPosStatus, "Status icons position", &BAR_SIDE_NAMES),
+                Row::Choice(Key::MenuPosClock, "Clock position", &BAR_SIDE_NAMES),
+            ]));
+            v.push(("", vec![
+                Row::Note("Dica: clique com o botão direito na barra superior para entrar no Modo Edição e arrastar ícones individualmente."),
+            ]));
+        }
+        // 5: Monitores
+        5 => {
+            v.push(("Segundo monitor", vec![
+                Row::Switch(Key::SecondaryDocks, "Mostrar Dock em todos os monitores"),
+                Row::Switch(Key::MenuBarAllMonitors, "Mostrar Barra de Menus em todos os monitores"),
+                Row::Note("A Dock aparece em todos os monitores quando posicionada Embaixo. Na lateral, fica apenas na borda externa do conjunto."),
+            ]));
+            if c.app_switcher {
+                v.push(("Alternador", vec![
+                    Row::Switch(Key::ThisScreen, "Alt+Tab: windows on this screen only"),
+                ]));
+            }
+        }
+        // 6: Área de Trabalho
+        6 => {
             v.push(("", vec![Row::Switch(Key::Widgets, "Desktop widgets")]));
+            let mut xmas = vec![Row::Choice(Key::Seasonal, "Christmas theme", &SEASON_NAMES)];
+            if c.seasonal != "off" { xmas.push(Row::Switch(Key::Snow, "Snow in the menu bar")); }
+            v.push(("Sazonal", xmas));
+        }
+        // 7: Atalhos e Busca
+        7 => {
             let mut tab = vec![Row::Switch(Key::Switcher, "Mac-style Alt+Tab")];
             if c.app_switcher {
-                tab.push(Row::Switch(Key::ThisScreen, "Alt+Tab: windows on this screen only"));
                 tab.push(Row::Switch(Key::PerWindow, "Alt+Tab: one entry per window"));
                 tab.push(Row::Switch(Key::AltBacktick, "Alt+` switches between an app's windows"));
             }
-            v.push(("", tab));
-            v.push(("", vec![Row::Switch(Key::WinSpotlight, "Windows key opens Spotlight"), Row::Switch(Key::UseArke, "Use Arke as Finder"), Row::Switch(Key::SpotlightHotkey, "Alt+Space opens Spotlight"), Row::Switch(Key::SecondaryDocks, "Bottom dock on every monitor")]));
+            v.push(("Alternador de janelas", tab));
+            v.push(("Spotlight e Apps", vec![
+                Row::Switch(Key::WinSpotlight, "Windows key opens Spotlight"),
+                Row::Switch(Key::SpotlightHotkey, "Alt+Space opens Spotlight"),
+                Row::Switch(Key::UseArke, "Use Arke as Finder"),
+                Row::Choice(Key::LaunchpadStyle, "All apps", &STYLE_NAMES),
+            ]));
         }
-        4 => {
+        // 8: Animação
+        8 => {
             let mut a = vec![Row::Switch(Key::Genie, "Genie effect when minimizing")];
             if c.genie { a.push(Row::Slider(Key::GenieMs, "Minimize duration", config::GENIE_MS.0, 1200.0)); }
             v.push(("", a));
@@ -533,6 +655,7 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 Row::Note("Reduce motion snaps the dock instead of animating it. Turn the Genie effect off to minimize with the Windows animation."),
             ]));
         }
+        // 9: Geral
         _ => v.push(("", vec![Row::Dropdown(Key::Language)])),
     }
     v
@@ -564,6 +687,9 @@ pub struct Settings {
     confirm_reset: bool,
     /// the sidebar page shown
     pane: usize,
+    /// navigation history stacks for `< | >`
+    back_stack: Vec<usize>,
+    fwd_stack: Vec<usize>,
     /// live search box inside the sidebar
     search: String,
     search_focus: bool,
@@ -579,6 +705,8 @@ impl Settings {
             started: restart_state(cfg),
             confirm_reset: false,
             pane: 0,
+            back_stack: Vec::new(),
+            fwd_stack: Vec::new(),
             search: String::new(),
             search_focus: false,
             scroll: 0.0,
@@ -1076,8 +1204,8 @@ impl Content for Settings {
         let top = TITLE_H + 14.0;
         let bottom = top + PANE_H;
         let mut sy = sby + 44.0;
-        for (i, &(name, icon, (r, g, b))) in PANES.iter().enumerate() {
-            if i == 3 {
+        for (i, &(name, icon_id, rgb)) in PANES.iter().enumerate() {
+            if i == 5 {
                 sy += 12.0; // clean macOS section spacer
             }
             let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 29.0);
@@ -1086,8 +1214,7 @@ impl Content for Settings {
             } else if hov {
                 ui.fill(0.0, sy, SIDE_W, 29.0, 7.5, pill_bg);
             }
-            ui.fill(6.0, sy + 4.5, 20.0, 20.0, 5.5, (r, g, b, 255));
-            ui.glyph(16.0, sy + 14.5, icon, 10.5, white(0xFF));
+            draw_macos_icon(ui, icon_id, 6.0, sy + 4.5, 20.0, rgb);
             ui.text_mid(34.0, sy + 14.5, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xF0) }, SIDE_W - 40.0);
             sy += 31.0;
         }
@@ -1099,21 +1226,28 @@ impl Content for Settings {
             button(ui, ID_RESTART, 0.0, bottom - 30.0, SIDE_W, t("Restart MacDock"), true);
         }
 
-        // Right content pane header: crisp "< | >" pill + bold page title (matching macOS Golden Gate)
+        // Right content pane header: show "< | >" navigation pill only once history exists
         let x = SIDE_W + COL_GAP + 8.0;
         let pw = cw - x;
         let (pname, _, _) = PANES[self.pane];
-        let nav_border = if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) };
-        let nav_bg = if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xFF) };
         let hy = TITLE_H / 2.0 + 2.0;
-        // Soft drop shadow + crisp white pill matching macOS Golden Gate
-        ui.fill(x - 0.5, hy - 14.0, 67.0, 31.0, 15.5, (0, 0, 0, if dark { 0x30 } else { 0x0C }));
-        ui.fill(x - 0.8, hy - 15.8, 67.6, 31.6, 15.8, nav_border);
-        ui.fill(x, hy - 15.0, 66.0, 30.0, 15.0, nav_bg);
-        ui.text_mid(x + 12.0, hy - 1.0, "‹", 19.0, 500, fg(0xE8), 0.0);
-        ui.fill(x + 33.0, hy - 8.5, 1.0, 17.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x14) });
-        ui.text_mid(x + 45.5, hy - 1.0, "›", 19.0, 500, fg_muted(0x9C), 0.0);
-        ui.text_mid(x + 80.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 86.0);
+        let can_back = !self.back_stack.is_empty();
+        let can_fwd = !self.fwd_stack.is_empty();
+        if can_back || can_fwd {
+            let nav_border = if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) };
+            let nav_bg = if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xFF) };
+            ui.fill(x - 0.5, hy - 14.0, 67.0, 31.0, 15.5, (0, 0, 0, if dark { 0x30 } else { 0x0C }));
+            ui.fill(x - 0.8, hy - 15.8, 67.6, 31.6, 15.8, nav_border);
+            ui.fill(x, hy - 15.0, 66.0, 30.0, 15.0, nav_bg);
+            ui.hit(ID_BACK, x, hy - 15.0, 33.0, 30.0);
+            ui.hit(ID_FWD, x + 33.0, hy - 15.0, 33.0, 30.0);
+            ui.text_mid(x + 12.0, hy - 1.0, "‹", 19.0, 500, if can_back { fg(0xF0) } else { fg_muted(0x66) }, 0.0);
+            ui.fill(x + 33.0, hy - 8.5, 1.0, 17.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x14) });
+            ui.text_mid(x + 45.5, hy - 1.0, "›", 19.0, 500, if can_fwd { fg(0xF0) } else { fg_muted(0x66) }, 0.0);
+            ui.text_mid(x + 80.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 86.0);
+        } else {
+            ui.text_mid(x + 2.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 8.0);
+        }
 
         // Fixed 1:1 scrollable right viewport
         let view_y = top + 16.0;
@@ -1123,7 +1257,7 @@ impl Content for Settings {
             let mut y = view_y - self.scroll;
 
             // Exact macOS Golden Gate Appearance hero card (Appearance thumbnails + Liquid Glass preview + real Tint Strength slider)
-            if self.pane == 1 {
+            if self.pane == 2 {
                 let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
                 let card_border = if dark { (255, 255, 255, 0x0C) } else { (0, 0, 0, 0x05) };
                 let inner_div = if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x09) };
@@ -1214,12 +1348,12 @@ impl Content for Settings {
                 ui.fill(x, y + 46.0, pw, 6.0, 3.0, if dark { (255, 255, 255, 0x0A) } else { (255, 255, 255, 0x38) });
                 let base_sz = (self.cfg.icon_size as f32 * 0.44).clamp(18.0, 32.0);
                 let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.38)).min(38.0);
-                let icons: [((u8, u8, u8), char); 5] = [
-                    ((0x0A, 0x84, 0xFF), '\u{E774}'),
-                    ((0x34, 0xC7, 0x59), '\u{E8BD}'),
-                    ((0xFF, 0x9F, 0x0A), '\u{E707}'),
-                    ((0xBF, 0x5A, 0xF2), '\u{E771}'),
-                    ((0x8E, 0x8E, 0x93), '\u{E713}'),
+                let icon_ids: [(u8, (u8, u8, u8)); 5] = [
+                    (0, (0x0A, 0x84, 0xFF)), // Finder-style Dock
+                    (5, (0x30, 0xD1, 0x58)), // Safari/Displays
+                    (6, (0xFF, 0x9F, 0x0A)), // Desktop
+                    (8, (0xBF, 0x5A, 0xF2)), // Animation
+                    (9, (0x8E, 0x8E, 0x93)), // Settings gear
                 ];
                 let gap = 9.0;
                 let total_w: f32 = (0..5).map(|i| if i == 2 { mag_sz } else { base_sz }).sum::<f32>() + gap * 4.0 + 26.0;
@@ -1231,12 +1365,11 @@ impl Content for Settings {
                 ui.fill(pill_x - 1.0, pill_y - 1.0, total_w + 2.0, pill_h + 2.0, (pill_h + 2.0) * 0.36, glass_rim);
                 ui.fill(pill_x, pill_y, total_w, pill_h, pill_h * 0.36, tint);
                 let mut ix = pill_x + 13.0;
-                for (i, &((cr, cg, cb), glyph)) in icons.iter().enumerate() {
+                for (i, &(vec_id, rgb)) in icon_ids.iter().enumerate() {
                     let sz = if i == 2 { mag_sz } else { base_sz };
                     let iy = pill_y + pill_h - sz - 8.0;
                     ui.fill(ix, iy + 1.5, sz, sz, sz * 0.24, (0, 0, 0, 0x24));
-                    ui.fill(ix, iy, sz, sz, sz * 0.24, (cr, cg, cb, 255));
-                    ui.glyph(ix + sz / 2.0, iy + sz / 2.0, glyph, sz * 0.48, white(0xF5));
+                    draw_macos_icon(ui, vec_id, ix, iy, sz, rgb);
                     if i == 0 || i == 2 {
                         ui.circle(ix + sz / 2.0, pill_y + pill_h - 3.5, 1.5, if dark { white(0xD8) } else { (0, 0, 0, 0x55) });
                     }
@@ -1283,15 +1416,15 @@ impl Content for Settings {
             }
             let bw = (pw - 10.0) / 2.0;
             match self.pane {
-                3 => {
+                6 => {
                     button(ui, ID_WIDGETS, x, y, pw, t("Edit Widgets…"), false);
                     y += 40.0;
                 }
-                4 => {
+                8 => {
                     button(ui, ID_RESET, x, y, bw, t("Reset Animations"), false);
                     y += 40.0;
                 }
-                5 => {
+                9 => {
                     y += ui.text_wrap(x + 4.0, y, t("Changes apply right away and are saved to config.json."), 11.5, 400, fg_muted(0xD8), pw - 8.0) + 10.0;
                     button(ui, ID_RESTART, x, y, bw, t("Restart MacDock"), due);
                     button(ui, ID_CONFIG, x + bw + 10.0, y, bw, t("Open config.json"), false);
@@ -1410,11 +1543,30 @@ impl Content for Settings {
                 self.search.clear();
                 self.search_focus = false;
             }
+            ID_BACK => {
+                if let Some(prev) = self.back_stack.pop() {
+                    self.fwd_stack.push(self.pane);
+                    self.pane = prev;
+                    self.scroll = 0.0;
+                }
+            }
+            ID_FWD => {
+                if let Some(next) = self.fwd_stack.pop() {
+                    self.back_stack.push(self.pane);
+                    self.pane = next;
+                    self.scroll = 0.0;
+                }
+            }
             ID_RESTART => push(Ev::Settings(Change::Restart)),
             _ if (ID_PANE..ID_PANE + PANES.len() as u32).contains(&id) => {
-                self.pane = (id - ID_PANE) as usize;
+                let next = (id - ID_PANE) as usize;
+                if next != self.pane {
+                    self.back_stack.push(self.pane);
+                    self.fwd_stack.clear();
+                    self.pane = next;
+                    self.scroll = 0.0;
+                }
                 self.search_focus = false;
-                self.scroll = 0.0;
             }
             ID_CONFIG => push(Ev::Settings(Change::OpenConfig)),
             ID_WIDGETS => push(Ev::Settings(Change::EditWidgets(usize::MAX))),
