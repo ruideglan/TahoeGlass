@@ -601,8 +601,18 @@ impl Settings {
     }
 
     fn group(&mut self, ui: &mut Ui, x: f32, y: f32, w: f32, title: &str, rows: &[Row]) -> f32 {
+        let dark = self.cfg.is_dark(crate::sysctl::dark());
+        let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (24u8, 26u8, 32u8, a) };
+        let fg_muted = |a: u8| if dark { (175u8, 180u8, 192u8, a) } else { (98u8, 102u8, 114u8, a) };
+        let card_bg = if dark { (0x29, 0x2A, 0x30, 0xEE) } else { (255, 255, 255, 0xFF) };
+        let card_border = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
+        let sep_col = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x10) };
+        let ctrl_bg = if dark { (255, 255, 255, 0x18) } else { (0, 0, 0, 0x0B) };
+        let ctrl_hov = if dark { (255, 255, 255, 0x28) } else { (0, 0, 0, 0x14) };
+        let seg_active = if dark { (255, 255, 255, 0x46) } else { (255, 255, 255, 0xFF) };
+
         let top = if title.is_empty() { y } else {
-            ui.text(x + 4.0, y, t(title), 12.0, 600, white(0x99), 0.0);
+            ui.text(x + 4.0, y, t(title), 12.5, 600, fg(0xD8), 0.0);
             y + 22.0
         };
         let h: f32 = rows
@@ -614,26 +624,27 @@ impl Settings {
                 Row::Note(s) => note_h(ui, t(s), w),
             })
             .sum();
-        ui.fill(x, top, w, h, GROUP_R, white(0x0F));
+        ui.fill(x - 1.0, top - 1.0, w + 2.0, h + 2.0, GROUP_R + 1.0, card_border);
+        ui.fill(x, top, w, h, GROUP_R, card_bg);
         let mut ry = top;
         let n = rows.len();
         for (i, r) in rows.iter().enumerate() {
             match *r {
                 Row::Switch(k, label) => {
                     let label = t(label);
-                    ui.text_mid(x + INSET, ry + SWITCH_H / 2.0, label, 13.0, 400, white(0xEB), w - 90.0);
+                    ui.text_mid(x + INSET, ry + SWITCH_H / 2.0, label, 13.0, 400, fg(0xF5), w - 90.0);
                     if needs_restart(k) {
                         let lw = ui.text_w(label, 13.0, 400);
-                        ui.text_mid(x + INSET + lw + 6.0, ry + SWITCH_H / 2.0 + 1.0, t("restart"), 10.5, 400, white(0x66), 0.0);
+                        ui.text_mid(x + INSET + lw + 6.0, ry + SWITCH_H / 2.0 + 1.0, t("restart"), 10.5, 400, fg_muted(0xC0), 0.0);
                     }
                     ui.switch(id_of(k), x + w - INSET - 36.0, ry + (SWITCH_H - 20.0) / 2.0, self.value(k) >= 0.5);
                     ry += SWITCH_H;
                 }
                 Row::Slider(k, label, lo, hi) => {
-                    ui.text_mid(x + INSET, ry + 17.0, t(label), 13.0, 400, white(0xEB), w - 110.0);
+                    ui.text_mid(x + INSET, ry + 17.0, t(label), 13.0, 400, fg(0xF5), w - 110.0);
                     let val = self.label(k);
                     let vw = ui.text_w(&val, 12.0, 400);
-                    ui.text_mid(x + w - INSET - vw, ry + 17.0, &val, 12.0, 400, white(0x8C), 0.0);
+                    ui.text_mid(x + w - INSET - vw, ry + 17.0, &val, 12.0, 400, fg_muted(0xD8), 0.0);
                     let f = ((self.value(k) - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
                     slider(ui, id_of(k), x + INSET, ry + 30.0, w - 2.0 * INSET, f);
                     ry += SLIDER_H;
@@ -641,14 +652,14 @@ impl Settings {
                 Row::Menu(key, caption, opts) => {
                     let selected = (self.value(key) as usize).min(opts.len() - 1);
                     let cy = ry + CHOICE_H / 2.0;
-                    ui.text_mid(x + INSET, cy, t(caption), 13.0, 400, white(0xEB), 0.0);
+                    ui.text_mid(x + INSET, cy, t(caption), 13.0, 400, fg(0xF5), 0.0);
                     let name = t(opts[selected]);
                     let width = 132.0;
                     let left = x + w - INSET - width;
                     let hover = ui.hit(ID_DOCK_POS, left, cy - 13.0, width, 26.0);
-                    ui.fill(left, cy - 13.0, width, 26.0, 7.0, white(if hover { 0x42 } else { 0x28 }));
-                    ui.text_mid(left + 10.0, cy, name, 12.0, 500, white(0xEB), width - 36.0);
-                    ui.glyph(left + width - 14.0, cy, '\u{E70D}', 10.0, white(0xC0));
+                    ui.fill(left, cy - 13.0, width, 26.0, 7.0, if hover { ctrl_hov } else { ctrl_bg });
+                    ui.text_mid(left + 10.0, cy, name, 12.0, 500, fg(0xF5), width - 36.0);
+                    ui.glyph(left + width - 14.0, cy, '\u{E70D}', 10.0, fg_muted(0xE0));
                     ry += CHOICE_H;
                 }
                 Row::Dropdown(key) => {
@@ -659,46 +670,45 @@ impl Settings {
                         (ID_LANGUAGE, "Language", t(LANGUAGES[selected].1))
                     };
                     let cy = ry + CHOICE_H / 2.0;
-                    ui.text_mid(x + INSET, cy, t(caption), 13.0, 400, white(0xEB), 0.0);
+                    ui.text_mid(x + INSET, cy, t(caption), 13.0, 400, fg(0xF5), 0.0);
                     let width = if key == Key::InterfaceFont {
                         w - 2.0 * INSET - ui.text_w(t(caption), 13.0, 400) - 12.0
                     } else { 132.0 };
                     let left = x + w - INSET - width;
                     let hover = ui.hit(id, left, cy - 13.0, width, 26.0);
-                    ui.fill(left, cy - 13.0, width, 26.0, 7.0, white(if hover { 0x42 } else { 0x28 }));
-                    ui.text_mid(left + 10.0, cy, name, 12.0, 500, white(0xEB), width - 36.0);
-                    ui.glyph(left + width - 14.0, cy, '\u{E70D}', 10.0, white(0xC0));
+                    ui.fill(left, cy - 13.0, width, 26.0, 7.0, if hover { ctrl_hov } else { ctrl_bg });
+                    ui.text_mid(left + 10.0, cy, name, 12.0, 500, fg(0xF5), width - 36.0);
+                    ui.glyph(left + width - 14.0, cy, '\u{E70D}', 10.0, fg_muted(0xE0));
                     ry += CHOICE_H;
                 }
                 Row::Choice(k, label, opts) => {
-                    ui.text_mid(x + INSET, ry + CHOICE_H / 2.0, t(label), 13.0, 400, white(0xEB), 0.0);
+                    ui.text_mid(x + INSET, ry + CHOICE_H / 2.0, t(label), 13.0, 400, fg(0xF5), 0.0);
                     let cur = self.value(k).round() as usize;
-                    // segments shrink their padding to leave room for the label (five options: Glass tint)
                     let text_w: Vec<f32> = opts.iter().map(|o| ui.text_w(t(o), 12.0, 500)).collect();
                     let room = w - 2.0 * INSET - ui.text_w(t(label), 13.0, 400) - 16.0;
                     let pad = ((room - text_w.iter().sum::<f32>()) / opts.len() as f32).clamp(10.0, 22.0);
                     let seg_w: Vec<f32> = text_w.iter().map(|tw| tw + pad).collect();
                     let total: f32 = seg_w.iter().sum();
                     let (sx, sy, sh) = (x + w - INSET - total, ry + (CHOICE_H - 26.0) / 2.0, 26.0);
-                    ui.fill(sx, sy, total, sh, 7.0, white(0x1A));
+                    ui.fill(sx, sy, total, sh, 7.0, ctrl_bg);
                     let mut cx = sx;
                     for (j, o) in opts.iter().enumerate() {
                         let sw = seg_w[j];
                         let row = CHOICES.iter().position(|&key| key == k).unwrap() as u32;
                         let hov = ui.hit(ID_CHOICE + 10 * row + j as u32, cx, sy, sw, sh);
                         if j == cur {
-                            ui.fill(cx + 2.0, sy + 2.0, sw - 4.0, sh - 4.0, 5.5, white(0x5C));
+                            ui.fill(cx + 2.0, sy + 2.0, sw - 4.0, sh - 4.0, 5.5, seg_active);
                         } else if hov {
-                            ui.fill(cx + 2.0, sy + 2.0, sw - 4.0, sh - 4.0, 5.5, white(0x24));
+                            ui.fill(cx + 2.0, sy + 2.0, sw - 4.0, sh - 4.0, 5.5, ctrl_hov);
                         }
-                        ui.text_mid(cx + pad / 2.0, sy + sh / 2.0, t(o), 12.0, 500, white(if j == cur { 0xFF } else { 0xB3 }), 0.0);
+                        ui.text_mid(cx + pad / 2.0, sy + sh / 2.0, t(o), 12.0, 500, if j == cur { fg(0xFF) } else { fg_muted(0xD8) }, 0.0);
                         cx += sw;
                     }
                     ry += CHOICE_H;
                 }
                 Row::Swatches(k, label) => {
                     let cy = ry + CHOICE_H / 2.0;
-                    ui.text_mid(x + INSET, cy, t(label), 13.0, 400, white(0xEB), 0.0);
+                    ui.text_mid(x + INSET, cy, t(label), 13.0, 400, fg(0xF5), 0.0);
                     let row = CHOICES.iter().position(|&key| key == k).unwrap() as u32;
                     let cur = self.value(k).round() as usize;
                     let custom = config::tint_rgb(&self.cfg.dock_tint_color).filter(|_| cur == TINT_CUSTOM);
@@ -709,14 +719,13 @@ impl Settings {
                     for j in 0..n {
                         let cx = x0 + j as f32 * STEP;
                         let hov = ui.hit(ID_CHOICE + 10 * row + j as u32, cx - R - 3.0, cy - R - 3.0, 2.0 * R + 6.0, 2.0 * R + 6.0);
-                        if hov || j == cur { ui.circle(cx, cy, R + 3.0, white(if j == cur { 0xD0 } else { 0x40 })); }
+                        if hov || j == cur { ui.circle(cx, cy, R + 3.0, if j == cur { (ACCENT.0, ACCENT.1, ACCENT.2, 0xD8) } else { ctrl_hov }); }
                         if j < config::TINT_COLORS.len() {
                             let (r, g, b) = config::TINT_COLORS[j].1;
                             ui.circle(cx, cy, R, (r, g, b, 255));
                         } else if let Some((r, g, b)) = custom {
                             ui.circle(cx, cy, R, (r, g, b, 255));
                         } else {
-                            // the picker: a ring of the named colours around a plus
                             for (q, (_, (r, g, b))) in config::TINT_COLORS.iter().enumerate() {
                                 let a = q as f32 / config::TINT_COLORS.len() as f32 * std::f32::consts::TAU;
                                 ui.circle(cx + 4.5 * a.cos(), cy + 4.5 * a.sin(), 4.6, (*r, *g, *b, 255));
@@ -730,12 +739,12 @@ impl Settings {
                 Row::Note(s) => {
                     let s = t(s);
                     let nh = note_h(ui, s, w);
-                    ui.text_wrap(x + INSET, ry + 8.0, s, 11.5, 400, white(0x80), w - 2.0 * INSET);
+                    ui.text_wrap(x + INSET, ry + 8.0, s, 11.5, 400, fg_muted(0xD8), w - 2.0 * INSET);
                     ry += nh;
                 }
             }
             if i + 1 < n && !matches!(rows[i + 1], Row::Note(_)) {
-                ui.fill(x + INSET, ry - 0.5, w - 2.0 * INSET, 1.0, 0.0, white(0x14));
+                ui.fill(x + INSET, ry - 0.5, w - 2.0 * INSET, 1.0, 0.0, sep_col);
             }
         }
         ry
@@ -915,63 +924,122 @@ impl Content for Settings {
 
     fn draw(&mut self, ui: &mut Ui) -> f32 {
         let cw = ui.w;
+        let dark = self.cfg.is_dark(crate::sysctl::dark());
+        let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (22u8, 24u8, 30u8, a) };
+        let fg_muted = |a: u8| if dark { (175u8, 180u8, 192u8, a) } else { (98u8, 102u8, 114u8, a) };
+        let side_bg = if dark { (0x22, 0x23, 0x28, 0xE6) } else { (0xEE, 0xEF, 0xF2, 0xF2) };
+        let div_col = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
+        let pill_bg = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x0A) };
+
+        // Dedicated left sidebar backdrop (exact macOS Golden Gate split pane)
+        ui.fill(-20.0, -14.0, SIDE_W + 32.0, PANE_H + 80.0, 0.0, side_bg);
+        ui.fill(SIDE_W + 12.0, -14.0, 1.0, PANE_H + 80.0, 0.0, div_col);
+
         traffic_lights(ui, TITLE_H / 2.0);
         let ver = format!("v{}", crate::update::CURRENT);
-        let vw = ui.text_w(&ver, 11.5, 400);
-        ui.text_mid(cw - vw, TITLE_H / 2.0, &ver, 11.5, 400, white(0x66), 0.0);
+        let vw = ui.text_w(&ver, 11.0, 500);
+        ui.text_mid(cw - vw, TITLE_H / 2.0, &ver, 11.0, 500, fg_muted(0xD0), 0.0);
+
+        // Search pill inside sidebar (visual match to macOS System Settings)
+        let sby = TITLE_H + 8.0;
+        ui.fill(0.0, sby, SIDE_W, 26.0, 13.0, pill_bg);
+        ui.glyph(12.0, sby + 13.0, '\u{E721}', 11.0, fg_muted(0xD0));
+        ui.text_mid(26.0, sby + 13.0, "Buscar", 12.0, 400, fg_muted(0xD0), SIDE_W - 32.0);
+
+        // Profile / Golden Glass brand row
+        let py = sby + 36.0;
+        ui.circle(16.0, py + 15.0, 15.0, (0x34, 0xC7, 0x59, 0xFF));
+        ui.glyph(16.0, py + 15.0, '\u{E790}', 14.0, white(0xFF));
+        ui.text(38.0, py + 1.0, "Golden Glass", 13.0, 700, fg(0xFF), SIDE_W - 40.0);
+        ui.text(38.0, py + 17.0, "Personalização", 10.5, 400, fg_muted(0xD0), SIDE_W - 40.0);
+
         let top = TITLE_H + 14.0;
         let bottom = top + PANE_H;
-
-        // Frosted sidebar card + subtle vertical divider
-        ui.fill(-8.0, top - 10.0, SIDE_W + 16.0, PANE_H + 16.0, 14.0, (255, 255, 255, 0x0A));
-        ui.fill(SIDE_W + 12.0, top - 6.0, 1.0, PANE_H + 8.0, 0.0, (255, 255, 255, 0x16));
-
-        // Sidebar brand title pill
-        ui.text_mid(4.0, top + 6.0, "Golden Glass", 13.5, 700, white(0xF5), SIDE_W - 8.0);
-        let mut sy = top + 28.0;
+        let mut sy = py + 44.0;
         for (i, &(name, icon, (r, g, b))) in PANES.iter().enumerate() {
-            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 32.0);
+            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 30.0);
             if i == self.pane {
-                ui.fill(0.0, sy, SIDE_W, 32.0, 9.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+                ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
             } else if hov {
-                ui.fill(0.0, sy, SIDE_W, 32.0, 9.0, white(0x18));
+                ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, pill_bg);
             }
-            ui.fill(8.0, sy + 6.0, 20.0, 20.0, 6.0, (r, g, b, 255));
-            ui.glyph(18.0, sy + 16.0, icon, 11.0, white(0xFF));
-            ui.text_mid(38.0, sy + 16.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, white(if i == self.pane { 0xFF } else { 0xE2 }), SIDE_W - 44.0);
-            sy += 35.0;
+            ui.fill(7.0, sy + 5.0, 20.0, 20.0, 5.5, (r, g, b, 255));
+            ui.glyph(17.0, sy + 15.0, icon, 11.0, white(0xFF));
+            ui.text_mid(36.0, sy + 15.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 42.0);
+            sy += 33.0;
         }
         let due = self.restart_due();
         if due {
             let msg = t("Restart MacDock to apply the menu bar, widgets and Alt+Tab changes.");
             let mh = ui.wrapped_lines(msg, 11.5, 400, SIDE_W - 8.0).len() as f32 * ui.line_h(11.5, 400);
-            ui.text_wrap(4.0, bottom - 40.0 - mh - 8.0, msg, 11.5, 400, white(0xD9), SIDE_W - 8.0);
+            ui.text_wrap(4.0, bottom - 40.0 - mh - 8.0, msg, 11.5, 400, fg(0xE0), SIDE_W - 8.0);
             button(ui, ID_RESTART, 0.0, bottom - 30.0, SIDE_W, t("Restart MacDock"), true);
         }
 
-        // Main content area with Hero Header badge
-        let x = SIDE_W + COL_GAP + 4.0;
+        // Right content pane header: "< | >" pill + bold page title (matching macOS Golden Gate)
+        let x = SIDE_W + COL_GAP + 6.0;
         let pw = cw - x;
-        let (pname, picon, (pr, pg, pb)) = PANES[self.pane];
-        ui.fill(x, top - 4.0, 36.0, 36.0, 10.0, (pr, pg, pb, 255));
-        ui.glyph(x + 18.0, top + 14.0, picon, 18.0, white(0xFF));
-        ui.text(x + 48.0, top - 6.0, t(pname), 21.0, 700, white(0xF8), 0.0);
-        let subtitle = match self.pane {
-            0 => "Tamanho, ampliação, posição e comportamento da Dock.",
-            1 => "Tema claro/escuro, vidro líquido e tamanho da Central.",
-            2 => "Organize os blocos da barra superior e a Ilha Dinâmica.",
-            3 => "Widgets, Alt+Tab, Spotlight e monitores extras.",
-            4 => "Velocidade das animações e movimento reduzido.",
-            _ => "Configurações gerais e restauração de padrões.",
-        };
-        ui.text(x + 48.0, top + 20.0, subtitle, 11.5, 400, white(0x9A), pw - 52.0);
-        let mut y = top + 46.0;
+        let (pname, _, _) = PANES[self.pane];
+        ui.fill(x, top - 20.0, 56.0, 26.0, 13.0, pill_bg);
+        ui.glyph(x + 15.0, top - 7.0, '\u{E76B}', 10.0, fg_muted(0xC0));
+        ui.fill(x + 28.0, top - 14.0, 1.0, 14.0, 0.0, div_col);
+        ui.glyph(x + 41.0, top - 7.0, '\u{E76C}', 10.0, fg_muted(0x80));
+        ui.text_mid(x + 68.0, top - 7.0, t(pname), 16.5, 700, fg(0xFF), pw - 74.0);
+        let mut y = top + 20.0;
 
-        // Live Dock Preview card on the Dock page
+        // Visual Appearance Thumbnail Cards on Appearance tab (identical concept to macOS Golden Gate)
+        if self.pane == 1 {
+            let card_bg = if dark { (0x29, 0x2A, 0x30, 0xEE) } else { (255, 255, 255, 0xFF) };
+            let card_border = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
+            let ch = 92.0;
+            ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, GROUP_R + 1.0, card_border);
+            ui.fill(x, y, pw, ch, GROUP_R, card_bg);
+            ui.text_mid(x + INSET, y + ch / 2.0, t("Appearance"), 13.0, 500, fg(0xF5), 110.0);
+
+            let tw = 64.0;
+            let th = 44.0;
+            let gap = 12.0;
+            let tx0 = x + pw - INSET - (3.0 * tw + 2.0 * gap);
+            let cur_app = self.cfg.appearance.as_str();
+            let app_row = CHOICES.iter().position(|&k| k == Key::Appearance).unwrap() as u32;
+            for (j, (code, label)) in [("light", "Claro"), ("dark", "Escuro"), ("auto", "Auto")].iter().enumerate() {
+                let tx = tx0 + j as f32 * (tw + gap);
+                let ty = y + 16.0;
+                let active = cur_app == *code;
+                let id_opt = ID_CHOICE + 10 * app_row + match *code { "light" => 1, "dark" => 2, _ => 0 };
+                ui.hit(id_opt, tx - 3.0, ty - 3.0, tw + 6.0, th + 24.0);
+                if active {
+                    ui.fill(tx - 3.0, ty - 3.0, tw + 6.0, th + 6.0, 9.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xFF));
+                }
+                match *code {
+                    "light" => {
+                        ui.fill(tx, ty, tw, th, 7.0, (0xE0, 0xEE, 0xFC, 0xFF));
+                        ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (255, 255, 255, 0xFF));
+                    }
+                    "dark" => {
+                        ui.fill(tx, ty, tw, th, 7.0, (0x1D, 0x20, 0x2E, 0xFF));
+                        ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (0x2D, 0x30, 0x3E, 0xFF));
+                    }
+                    _ => {
+                        ui.fill(tx, ty, tw / 2.0, th, 7.0, (0xE0, 0xEE, 0xFC, 0xFF));
+                        ui.fill(tx + tw / 2.0, ty, tw / 2.0, th, 7.0, (0x1D, 0x20, 0x2E, 0xFF));
+                        ui.fill(tx + 8.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (255, 255, 255, 0xFF));
+                        ui.fill(tx + tw / 2.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (0x2D, 0x30, 0x3E, 0xFF));
+                    }
+                }
+                let lw = ui.text_w(label, 11.0, if active { 700 } else { 400 });
+                ui.text(tx + (tw - lw) / 2.0, ty + th + 6.0, label, 11.0, if active { 700 } else { 400 }, if active { fg(0xFF) } else { fg_muted(0xE0) }, 0.0);
+            }
+            y += ch + 14.0;
+        }
+
+        // Crisp Live Dock Preview card on the Dock page
         if self.pane == 0 {
             let ch = 68.0;
-            ui.fill(x, y, pw, ch, 14.0, (0x18, 0x22, 0x36, 0xB8));
-            ui.fill(x + 1.0, y + 1.0, pw - 2.0, ch - 2.0, 13.0, (255, 255, 255, 0x0A));
+            let card_bg = if dark { (0x22, 0x2A, 0x3A, 0xD8) } else { (0xE8, 0xEE, 0xF8, 0xFF) };
+            let card_border = if dark { (255, 255, 255, 0x18) } else { (0, 0, 0, 0x12) };
+            ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 15.0, card_border);
+            ui.fill(x, y, pw, ch, 14.0, card_bg);
             let base_sz = (self.cfg.icon_size as f32 * 0.42).clamp(18.0, 34.0);
             let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.45)).min(42.0);
             let colors = [
@@ -986,7 +1054,7 @@ impl Content for Settings {
             let pill_x = x + (pw - total_w) / 2.0;
             let pill_h = mag_sz.max(base_sz) + 12.0;
             let pill_y = y + ch - pill_h - 6.0;
-            let tint = self.cfg.dock_tint_rgba(self.cfg.is_dark(crate::sysctl::dark())).unwrap_or((255, 255, 255, 0x22));
+            let tint = self.cfg.dock_tint_rgba(dark).unwrap_or(if dark { (255, 255, 255, 0x22) } else { (255, 255, 255, 0xC8) });
             ui.fill(pill_x, pill_y, total_w, pill_h, pill_h * 0.36, tint);
             let mut ix = pill_x + 12.0;
             for (i, &(cr, cg, cb)) in colors.iter().enumerate() {
@@ -1012,7 +1080,7 @@ impl Content for Settings {
                 y += 40.0;
             }
             5 => {
-                y += ui.text_wrap(x + 4.0, y, t("Changes apply right away and are saved to config.json."), 11.5, 400, white(0x80), pw - 8.0) + 10.0;
+                y += ui.text_wrap(x + 4.0, y, t("Changes apply right away and are saved to config.json."), 11.5, 400, fg_muted(0xD8), pw - 8.0) + 10.0;
                 button(ui, ID_RESTART, x, y, bw, t("Restart MacDock"), due);
                 button(ui, ID_CONFIG, x + bw + 10.0, y, bw, t("Open config.json"), false);
                 y += 40.0;

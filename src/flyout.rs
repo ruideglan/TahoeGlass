@@ -1256,7 +1256,7 @@ impl Flyout {
             if let Some(path) = gfx::rrect(gx, gy, gw, gh, gr) {
                 let mut paint = Paint::default();
                 paint.anti_alias = true;
-                paint.set_color(if dark { rgba((0x16, 0x18, 0x1E, 0xCE)) } else { rgba((0xF5, 0xF7, 0xFB, 0xD8)) });
+                paint.set_color(if dark { rgba((0x1B, 0x1C, 0x21, 0xEE)) } else { rgba((0xF6, 0xF6, 0xF8, 0xF4)) });
                 pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
             }
             gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.2 * s, if dark { 0x92 } else { 0xE2 }, if dark { 0x3C } else { 0x7A });
