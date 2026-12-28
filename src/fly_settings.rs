@@ -887,28 +887,33 @@ const KNOB: f32 = 9.0;
 
 /// macOS settings slider: thin track, accent fill up to a white knob.
 pub(crate) fn slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, f: f32) {
+    let dark = Config::load().is_dark(crate::sysctl::dark());
     // the spot spans the track exactly, so the press fraction is the value
     ui.hit(id, x, y - 6.0, w, 2.0 * KNOB + 12.0);
     let cy = y + KNOB;
-    ui.fill(x, cy - 2.0, w, 4.0, 2.0, white(0x33));
+    ui.fill(x, cy - 2.0, w, 4.0, 2.0, if dark { white(0x33) } else { (0, 0, 0, 0x1E) });
     let kx = x + w * f;
     ui.fill(x, cy - 2.0, (kx - x).max(4.0), 4.0, 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
     let kx = kx.clamp(x + KNOB, x + w - KNOB);
-    ui.circle(kx, cy + 1.0, KNOB, (0, 0, 0, 0x40));
+    ui.circle(kx, cy + 1.0, KNOB + 0.5, (0, 0, 0, if dark { 0x45 } else { 0x26 }));
     ui.circle(kx, cy, KNOB, white(255));
 }
 
 pub(crate) fn button(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, text: &str, primary: bool) {
+    let dark = Config::load().is_dark(crate::sysctl::dark());
     let hov = ui.hit(id, x, y, w, 30.0);
-    let fill = match (primary, hov) {
-        (true, false) => (ACCENT.0, ACCENT.1, ACCENT.2, 255),
-        (true, true) => (0x30, 0x98, 0xFF, 255),
-        (false, false) => white(0x1C),
-        (false, true) => white(0x2A),
+    let fill = match (primary, hov, dark) {
+        (true, false, _) => (ACCENT.0, ACCENT.1, ACCENT.2, 255),
+        (true, true, _) => (0x30, 0x98, 0xFF, 255),
+        (false, false, true) => white(0x1C),
+        (false, true, true) => white(0x2A),
+        (false, false, false) => (0, 0, 0, 0x0B),
+        (false, true, false) => (0, 0, 0, 0x14),
     };
+    let fg = if primary || dark { white(0xF5) } else { (24u8, 26u8, 32u8, 0xFF) };
     ui.fill(x, y, w, 30.0, 8.0, fill);
     let tw = ui.text_w(text, 13.0, 500);
-    ui.text_mid(x + (w - tw) / 2.0, y + 15.0, text, 13.0, 500, white(0xF2), 0.0);
+    ui.text_mid(x + (w - tw) / 2.0, y + 15.0, text, 13.0, 500, fg, 0.0);
 }
 
 /// A button for a step that cannot be undone, asking to be clicked again.
@@ -1075,11 +1080,14 @@ impl Content for Settings {
             button(ui, ID_RESTART, 0.0, bottom - 30.0, SIDE_W, t("Restart MacDock"), true);
         }
 
-        // Right content pane header: "< | >" pill + bold page title (matching macOS Golden Gate)
+        // Right content pane header: crisp "< | >" pill + bold page title (matching macOS Golden Gate)
         let x = SIDE_W + COL_GAP + 6.0;
         let pw = cw - x;
         let (pname, _, _) = PANES[self.pane];
-        ui.fill(x, top - 20.0, 56.0, 26.0, 13.0, pill_bg);
+        let nav_border = if dark { (255, 255, 255, 0x1A) } else { (0, 0, 0, 0x14) };
+        let nav_bg = if dark { (255, 255, 255, 0x10) } else { (255, 255, 255, 0xFF) };
+        ui.fill(x - 0.8, top - 20.8, 57.6, 27.6, 13.8, nav_border);
+        ui.fill(x, top - 20.0, 56.0, 26.0, 13.0, nav_bg);
         ui.glyph(x + 15.0, top - 7.0, '\u{E76B}', 10.0, fg_muted(0xC0));
         ui.fill(x + 28.0, top - 14.0, 1.0, 14.0, 0.0, div_col);
         ui.glyph(x + 41.0, top - 7.0, '\u{E76C}', 10.0, fg_muted(0x80));
@@ -1163,8 +1171,10 @@ impl Content for Settings {
             ui.glyph(px0 + 132.0, py0 + 23.0, '\u{E721}', 10.0, fg_muted(0xE0));
             ui.text_mid(px0 + 144.0, py0 + 23.0, "Buscar", 10.5, 400, fg_muted(0xE0), 50.0);
 
-            // Real interactive Tint Strength slider directly under the preview
+            // Real interactive Tint Strength slider directly under the preview with clear/frosted icons
             let frac = self.cfg.dock_tint_strength.clamp(0.0, 1.0) as f32;
+            ui.fill(px0 - 18.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x26) } else { (0, 0, 0, 0x16) });
+            ui.fill(px0 + pbw + 6.0, py0 + pbh + 18.0, 12.0, 10.0, 3.0, if dark { (255, 255, 255, 0x62) } else { (0, 0, 0, 0x42) });
             slider(ui, id_of(Key::DockTintStrength), px0, py0 + pbh + 14.0, pbw, frac);
 
             y += ch + 16.0;
