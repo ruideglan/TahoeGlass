@@ -509,8 +509,11 @@ impl ControlCenter {
         let w = ui.w; // 312.0
         let gap = 12.0;
         let col = (w - gap) / 2.0; // 150.0
-        // Vibrant cool liquid-glass tint so the saturated blurred wallpaper shines through like macOS Tahoe 26
-        let tint = (0x1C, 0x2E, 0x46, 0x36);
+        // Respect the user's configured "Tom do vidro" (DockTint / DockTintColor / DockTintStrength)
+        let dark = crate::sysctl::dark();
+        let tint = crate::config::Config::load()
+            .dock_tint_rgba(dark)
+            .unwrap_or((0x1C, 0x2E, 0x46, 0x36));
         let (a0, a1) = (0x24, 0x10);
 
         // Top row:

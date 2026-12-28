@@ -1179,8 +1179,45 @@ impl Flyout {
                 }
                 self.under = u;
             }
+        } else if !self.window {
+            // Non-window flyouts (Wi-Fi selector, Bluetooth, Battery, Sound, Display, Clock) share the same
+            // live Liquid Glass + vibrancy + user's DockTint ("Tom do vidro") as Control Center.
+            let dark = crate::sysctl::dark();
+            let user_tint = crate::config::Config::load().dock_tint_rgba(dark);
+            if self.under.as_ref().is_none_or(|u| u.width() != pw || u.height() != total_h) {
+                let mut u = gfx::capture_screen(x, y, pw, total_h).or_else(|| {
+                    let mut p = Pixmap::new(pw, total_h)?;
+                    p.fill(Color::from_rgba8(0x24, 0x2C, 0x3C, 0xFF));
+                    Some(p)
+                });
+                if let Some(ref mut img) = u {
+                    gfx::blur(img, 18.0 * s);
+                    gfx::saturate(img, 1.55);
+                }
+                self.under = u;
+            }
+            let (gx, gy, gw, gh, gr) = (MARGIN * s, MARGIN * s, w * s, panel_h * s, 18.0 * s);
+            if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 5.0 * s, gw, gh, gr, 12.0 * s, (0, 0, 0, 0x70)) {
+                gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
+            }
+            if let Some(u) = self.under.as_ref() {
+                let (tint, a0, a1) = match user_tint {
+                    Some(t) => (t, 0x24u8, 0x10u8),
+                    None => ((0x1A, 0x1E, 0x28, 0x78), 0x28u8, 0x14u8),
+                };
+                if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, 14.0 * s, (0.0, 0.0), (0.0, 0.0)) {
+                    gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, a0, a1);
+                    gfx::blit_over(&mut pm.as_mut(), &g, lx, ly);
+                }
+            } else if let Some(path) = gfx::rrect(gx, gy, gw, gh, gr) {
+                let mut paint = Paint::default();
+                paint.set_color(rgba(PANEL_FILL));
+                paint.anti_alias = true;
+                pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.15 * s, 0x94, 0x46);
         } else {
-            // shadow + panel
+            // shadow + panel (for full window panels like Settings)
             if let Some(path) = gfx::rrect(MARGIN * s, MARGIN * s, w * s, panel_h * s, 16.0 * s) {
                 if let Some((sh, sx, sy)) = gfx::shadow(&path, 13.0 * s, (0, 0, 0, 0x80)) {
                     pm.draw_pixmap(sx.round() as i32, (sy + 6.0 * s).round() as i32, sh.as_ref(), &PixmapPaint::default(), Transform::identity(), None);

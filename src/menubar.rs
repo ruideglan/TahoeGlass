@@ -1005,31 +1005,31 @@ impl MenuBar {
 
     fn system_menu(&self) -> (Vec<Entry>, Vec<Do>) {
         split(vec![
-            (Entry::item("About This PC"), Do::Launch("ms-settings:about")),
+            (Entry::item("About This PC").icon('\u{E946}'), Do::Launch("ms-settings:about")),
             match crate::update::available() {
-                Some((v, _)) => (Entry::item(crate::i18n::fill("Update Available: MacDock {}…", &v.to_string())), Do::OpenUpdate),
-                None => (Entry::item("Check for MacDock Updates…"), Do::CheckUpdate),
+                Some((v, _)) => (Entry::item(crate::i18n::fill("Update Available: MacDock {}…", &v.to_string())).icon('\u{E895}'), Do::OpenUpdate),
+                None => (Entry::item("Check for MacDock Updates…").icon('\u{E895}'), Do::CheckUpdate),
             },
             (Entry::Sep, Do::None),
-            (Entry::item("System Settings…"), Do::Launch("ms-settings:")),
-            (Entry::item("Microsoft Store…"), Do::Launch("ms-windows-store:")),
+            (Entry::item("System Settings…").icon('\u{E713}'), Do::Launch("ms-settings:")),
+            (Entry::item("Microsoft Store…").icon('\u{E719}'), Do::Launch("ms-windows-store:")),
             (Entry::Sep, Do::None),
-            (Entry::item("Force Quit…").gesture("Ctrl+Shift+Esc"), Do::Launch("taskmgr.exe")),
+            (Entry::item("Force Quit…").icon('\u{E9D9}').gesture("Ctrl+Shift+Esc"), Do::Launch("taskmgr.exe")),
             (Entry::Sep, Do::None),
-            (Entry::item("Sleep"), Do::Sleep),
-            (Entry::item("Restart…"), Do::Restart),
-            (Entry::item("Shut Down…"), Do::ShutDown),
+            (Entry::item("Sleep").icon('\u{E708}'), Do::Sleep),
+            (Entry::item("Restart…").icon('\u{E777}'), Do::Restart),
+            (Entry::item("Shut Down…").icon('\u{E7E8}'), Do::ShutDown),
             (Entry::Sep, Do::None),
-            (Entry::item("Lock Screen").gesture("Win+L"), Do::Lock),
+            (Entry::item("Lock Screen").icon('\u{E72E}').gesture("Win+L"), Do::Lock),
             (Entry::Sep, Do::None),
-            (Entry::item("Show Battery Percentage").checked(self.battery_pct), Do::Opt(BarOpt::BatteryPercent)),
-            (Entry::item("Show AI Usage").checked(self.ai), Do::Opt(BarOpt::AiUsage)),
-            (Entry::item("Show Tray Icons").checked(self.tray), Do::Opt(BarOpt::TrayIcons)),
+            (Entry::item("Show Battery Percentage").icon('\u{E83F}').checked(self.battery_pct), Do::Opt(BarOpt::BatteryPercent)),
+            (Entry::item("Show AI Usage").icon('\u{E99A}').checked(self.ai), Do::Opt(BarOpt::AiUsage)),
+            (Entry::item("Show Tray Icons").icon('\u{E74C}').checked(self.tray), Do::Opt(BarOpt::TrayIcons)),
             (Entry::Sep, Do::None),
-            (Entry::item("Automatically Hide Dock").checked(self.auto_hide_dock), Do::AutoHide),
-            (Entry::item("Open MacDock at Login").checked(at_login()), Do::Login),
-            (Entry::item("MacDock Settings…"), Do::Settings),
-            (Entry::item("Quit MacDock"), Do::Quit),
+            (Entry::item("Automatically Hide Dock").icon('\u{E741}').checked(self.auto_hide_dock), Do::AutoHide),
+            (Entry::item("Open MacDock at Login").icon('\u{E7B5}').checked(at_login()), Do::Login),
+            (Entry::item("MacDock Settings…").icon('\u{E713}'), Do::Settings),
+            (Entry::item("Quit MacDock").icon('\u{E8BB}'), Do::Quit),
         ])
     }
 
@@ -1767,6 +1767,17 @@ pub fn draw_battery(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, pct: u8, pl
             let s = Stroke { width: (h * 0.14).max(1.2), line_join: tiny_skia::LineJoin::Round, ..Default::default() };
             pm.stroke_path(&p, &rim, &s, Transform::identity(), None);
             pm.fill_path(&p, &white(255), FillRule::Winding, Transform::identity(), None);
+        }
+    } else if body_w >= 18.0 {
+        // macOS Tahoe-style battery percentage drawn right inside the battery capsule
+        let label = format!("{pct}");
+        let px = ((h * 0.68).round() as i32).max(7);
+        let font = Font { face: gfx::ui_face(), px, weight: 700 };
+        let rgb = if pct >= 55 && !charging { (18, 18, 22) } else { (255, 255, 255) };
+        if let Some(t) = gfx::text_ex(&label, font, rgb) {
+            let tx = (x + (body_w - t.width() as f32) / 2.0).round();
+            let ty = (y + (h - t.height() as f32) / 2.0).round();
+            pm.draw_pixmap(tx as i32, ty as i32, t.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         }
     }
 }

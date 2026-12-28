@@ -76,7 +76,7 @@ fn pick_file(spec_low: &str, exe_low: &str) -> Option<&'static str> {
     if has("windowscommunicationsapps") || has("outlook") || has("olk.exe") || has("thunderbird") {
         return Some("mail.png");
     }
-    if has("whatsapp") || has("telegram") || has("messages") {
+    if has("messages") {
         return Some("messages.png");
     }
     if has("windows.photos") || has("photosapp") || has("fotos") {

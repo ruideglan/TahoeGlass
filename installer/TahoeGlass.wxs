@@ -2,7 +2,7 @@
   <Package
     Name="TahoeGlass"
     Manufacturer="TahoeGlass"
-    Version="0.6.0.0"
+    Version="0.7.0.0"
     UpgradeCode="9f4a2e6d-8c3b-4f1a-a5e7-2b8d6c1e9f04"
     Scope="perUser"
     Language="1046"
