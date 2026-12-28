@@ -1104,9 +1104,12 @@ impl MenuBar {
                     (Entry::item(crate::i18n::fill("Hide {}", &app)).icon('\u{E70A}'), Do::HideApp),
                     (Entry::item("Hide Others").icon('\u{E70B}'), Do::HideOthers),
                 ];
-                if app == "Finder" && crate::config::Config::load().menu_task_mgr {
+                let is_shell_app = ["Finder", "Explorer", "Explorador de Arquivos", "Arke", "Área de Trabalho", "Desktop"]
+                    .iter()
+                    .any(|n| app.eq_ignore_ascii_case(n));
+                if is_shell_app && crate::config::Config::load().menu_task_mgr {
                     rows.push((Entry::Sep, Do::None));
-                    rows.push((Entry::item("Task Manager").icon('\u{E9D9}').gesture("Ctrl+Shift+Esc"), Do::Launch("taskmgr.exe")));
+                    rows.push((Entry::item("Gerenciador de Tarefas").icon('\u{E9D9}').gesture("Ctrl+Shift+Esc"), Do::Launch("taskmgr.exe")));
                 }
                 rows.push((Entry::Sep, Do::None));
                 rows.push((Entry::item(crate::i18n::fill("Quit {}", &app)).icon('\u{E8BB}'), Do::QuitApp));

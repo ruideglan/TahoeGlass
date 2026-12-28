@@ -492,11 +492,6 @@ impl Config {
         b("DockCalc", &mut c.dock_calc);
         b("DockTerminal", &mut c.dock_terminal);
         b("DockSnip", &mut c.dock_snip);
-        if let Some(s) = v.remove("DockClock").and_then(|x| x.as_str().map(String::from)) {
-            if DOCK_CLOCKS.contains(&s.as_str()) {
-                c.dock_clock = s;
-            }
-        }
         b("BatteryPercent", &mut c.battery_percent);
         b("SecondaryDocks", &mut c.secondary_docks);
         b("DesktopWidgets", &mut c.desktop_widgets);
@@ -516,6 +511,11 @@ impl Config {
         b("MenuBarFullscreen", &mut c.menu_bar_fullscreen);
         b("MenuTaskManager", &mut c.menu_task_mgr);
         b("DynamicIsland", &mut c.dynamic_island);
+        if let Some(s) = v.remove("DockClock").and_then(|x| x.as_str().map(String::from)) {
+            if DOCK_CLOCKS.contains(&s.as_str()) {
+                c.dock_clock = s;
+            }
+        }
         if let Some(s) = v.remove("Seasonal").and_then(|x| x.as_str().map(String::from)) {
             if ["auto", "on", "off"].contains(&s.as_str()) {
                 c.seasonal = s;

@@ -1052,16 +1052,24 @@ impl Content for Settings {
         let top = TITLE_H + 14.0;
         let bottom = top + PANE_H;
         let mut sy = py + 44.0;
-        for (i, &(name, icon, (r, g, b))) in PANES.iter().enumerate() {
+        for (i, &(name, icon, (_r, _g, _b))) in PANES.iter().enumerate() {
             let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 30.0);
             if i == self.pane {
                 ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
             } else if hov {
                 ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, pill_bg);
             }
-            ui.fill(7.0, sy + 5.0, 20.0, 20.0, 5.5, (r, g, b, 255));
-            ui.glyph(17.0, sy + 15.0, icon, 11.0, white(0xFF));
-            ui.text_mid(36.0, sy + 15.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 42.0);
+            // Exact macOS Golden Gate sidebar icons: subtle neutral grey circles in rest state, crisp white when active
+            let badge_bg = if i == self.pane {
+                (255, 255, 255, 0x38)
+            } else if dark {
+                (255, 255, 255, 0x22)
+            } else {
+                (0x8E, 0x8E, 0x93, 0xFF)
+            };
+            ui.circle(16.0, sy + 15.0, 10.0, badge_bg);
+            ui.glyph(16.0, sy + 15.0, icon, 10.5, white(0xFF));
+            ui.text_mid(34.0, sy + 15.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 40.0);
             sy += 33.0;
         }
         let due = self.restart_due();
@@ -1083,19 +1091,21 @@ impl Content for Settings {
         ui.text_mid(x + 68.0, top - 7.0, t(pname), 16.5, 700, fg(0xFF), pw - 74.0);
         let mut y = top + 20.0;
 
-        // Visual Appearance Thumbnail Cards on Appearance tab (identical concept to macOS Golden Gate)
+        // Exact macOS Golden Gate Appearance hero card (Appearance thumbnails + Liquid Glass preview + real Tint Strength slider)
         if self.pane == 1 {
-            let card_bg = if dark { (0x29, 0x2A, 0x30, 0xEE) } else { (255, 255, 255, 0xFF) };
-            let card_border = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
-            let ch = 92.0;
-            ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, GROUP_R + 1.0, card_border);
-            ui.fill(x, y, pw, ch, GROUP_R, card_bg);
-            ui.text_mid(x + INSET, y + ch / 2.0, t("Appearance"), 13.0, 500, fg(0xF5), 110.0);
+            let card_bg = if dark { (0x26, 0x27, 0x2D, 0xF2) } else { (255, 255, 255, 0xFF) };
+            let card_border = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x10) };
+            let inner_div = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x0C) };
+            let ch = 228.0;
+            ui.fill(x - 1.0, y - 1.0, pw + 2.0, ch + 2.0, 13.0, card_border);
+            ui.fill(x, y, pw, ch, 12.0, card_bg);
 
+            // Row 1: Appearance thumbnails (Light / Dark / Auto)
+            ui.text_mid(x + 16.0, y + 44.0, t("Appearance"), 13.0, 500, fg(0xF5), 110.0);
             let tw = 64.0;
             let th = 44.0;
             let gap = 12.0;
-            let tx0 = x + pw - INSET - (3.0 * tw + 2.0 * gap);
+            let tx0 = x + pw - 16.0 - (3.0 * tw + 2.0 * gap);
             let cur_app = self.cfg.appearance.as_str();
             let app_row = CHOICES.iter().position(|&k| k == Key::Appearance).unwrap() as u32;
             for (j, (code, label)) in [("light", "Claro"), ("dark", "Escuro"), ("auto", "Auto")].iter().enumerate() {
@@ -1109,24 +1119,60 @@ impl Content for Settings {
                 }
                 match *code {
                     "light" => {
-                        ui.fill(tx, ty, tw, th, 7.0, (0xE0, 0xEE, 0xFC, 0xFF));
+                        ui.fill(tx, ty, tw, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
                         ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (255, 255, 255, 0xFF));
+                        ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
+                        ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
+                        ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
                     }
                     "dark" => {
-                        ui.fill(tx, ty, tw, th, 7.0, (0x1D, 0x20, 0x2E, 0xFF));
-                        ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (0x2D, 0x30, 0x3E, 0xFF));
+                        ui.fill(tx, ty, tw, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
+                        ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (0x2C, 0x30, 0x3F, 0xFF));
+                        ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
+                        ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
+                        ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
                     }
                     _ => {
-                        ui.fill(tx, ty, tw / 2.0, th, 7.0, (0xE0, 0xEE, 0xFC, 0xFF));
-                        ui.fill(tx + tw / 2.0, ty, tw / 2.0, th, 7.0, (0x1D, 0x20, 0x2E, 0xFF));
+                        ui.fill(tx, ty, tw / 2.0, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
+                        ui.fill(tx + tw / 2.0, ty, tw / 2.0, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
                         ui.fill(tx + 8.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (255, 255, 255, 0xFF));
-                        ui.fill(tx + tw / 2.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (0x2D, 0x30, 0x3E, 0xFF));
+                        ui.fill(tx + tw / 2.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (0x2C, 0x30, 0x3F, 0xFF));
                     }
                 }
-                let lw = ui.text_w(label, 11.0, if active { 700 } else { 400 });
-                ui.text(tx + (tw - lw) / 2.0, ty + th + 6.0, label, 11.0, if active { 700 } else { 400 }, if active { fg(0xFF) } else { fg_muted(0xE0) }, 0.0);
+                let lw = ui.text_w(label, 11.0, if active { 600 } else { 400 });
+                ui.text(tx + (tw - lw) / 2.0, ty + th + 6.0, label, 11.0, if active { 600 } else { 400 }, if active { fg(0xFF) } else { fg_muted(0xE0) }, 0.0);
             }
-            y += ch + 14.0;
+
+            // Divider
+            ui.fill(x + 16.0, y + 88.0, pw - 32.0, 1.0, 0.0, inner_div);
+
+            // Row 2: Liquid Glass live preview banner + real glass strength slider
+            ui.text(x + 16.0, y + 104.0, "Liquid Glass", 13.0, 500, fg(0xF5), 110.0);
+            let px0 = x + pw - 16.0 - 216.0;
+            let py0 = y + 104.0;
+            let pbw = 216.0;
+            let pbh = 80.0;
+            // Stylized bright landscape preview background
+            ui.fill(px0, py0, pbw, pbh, 12.0, (0x5A, 0x9E, 0xDF, 0xFF));
+            ui.fill(px0, py0 + 44.0, pbw, pbh - 44.0, 8.0, (0x3D, 0x7A, 0x42, 0xFF));
+            ui.fill(px0 + 110.0, py0 + 16.0, 94.0, 40.0, 18.0, (0xE8, 0xEE, 0xF5, 0xD8));
+            // Floating glass pills inside preview (reacting to DockTintStrength)
+            let ga = (0x55 as f32 + self.cfg.dock_tint_strength as f32 * 130.0).clamp(60.0, 220.0) as u8;
+            let glass_pill = if dark { (0x1C, 0x1E, 0x24, ga) } else { (255, 255, 255, ga) };
+            ui.fill(px0 + 10.0, py0 + 10.0, 62.0, 26.0, 13.0, glass_pill);
+            ui.glyph(px0 + 26.0, py0 + 23.0, '\u{E72D}', 11.0, fg(0xE0));
+            ui.glyph(px0 + 52.0, py0 + 23.0, '\u{E712}', 11.0, fg(0xE0));
+            ui.fill(px0 + 82.0, py0 + 10.0, 28.0, 26.0, 13.0, glass_pill);
+            ui.glyph(px0 + 96.0, py0 + 23.0, '\u{E8C8}', 10.5, fg(0xE0));
+            ui.fill(px0 + 118.0, py0 + 10.0, 88.0, 26.0, 13.0, glass_pill);
+            ui.glyph(px0 + 132.0, py0 + 23.0, '\u{E721}', 10.0, fg_muted(0xE0));
+            ui.text_mid(px0 + 144.0, py0 + 23.0, "Buscar", 10.5, 400, fg_muted(0xE0), 50.0);
+
+            // Real interactive Tint Strength slider directly under the preview
+            let frac = self.cfg.dock_tint_strength.clamp(0.0, 1.0) as f32;
+            slider(ui, id_of(Key::DockTintStrength), px0, py0 + pbh + 14.0, pbw, frac);
+
+            y += ch + 16.0;
         }
 
         // Crisp Live Dock Preview card on the Dock page

@@ -389,8 +389,8 @@ fn paint(
         paint.set_color(fallback);
         pm.fill_path(&panel, &paint, FillRule::Winding, base, None);
     }
-    // Diagonal specular rim highlight
-    gfx::specular_rim(&mut pm, gx, gy, gw, gh, r * s, 1.15 * s, if dark { 0x8E } else { 0xD0 }, if dark { 0x42 } else { 0x78 });
+    // Ultra-subtle specular hairline (no harsh border around menus)
+    gfx::specular_rim(&mut pm, gx, gy, gw, gh, r * s, 0.55 * s, if dark { 0x28 } else { 0x12 }, if dark { 0x0E } else { 0x06 });
 
     let (left, top) = (MARGIN + PAD, MARGIN + PAD);
     let mut y = top;

@@ -1,7 +1,7 @@
 //! macOS-style folder icons, live Dock clocks (analog & digital styles), and quick-action tiles.
 
 use tiny_skia::{
-    Color, FillRule, GradientSpread, LinearGradient, Paint, PathBuilder, Pixmap, Point, Stroke, Transform,
+    Color, FillRule, LinearGradient, Paint, PathBuilder, Pixmap, Point, SpreadMode, Stroke, Transform,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -31,7 +31,7 @@ fn fill_rr_grad_v(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, top: 
                 tiny_skia::GradientStop::new(0.0, top),
                 tiny_skia::GradientStop::new(1.0, bot),
             ],
-            GradientSpread::Pad,
+            SpreadMode::Pad,
             Transform::identity(),
         ) {
             paint.shader = sh;
@@ -106,7 +106,7 @@ pub fn folder_icon(px: u32, downloads: bool) -> Option<Pixmap> {
                 tiny_skia::GradientStop::new(0.0, c_rgb(0x4D, 0xA8, 0xF2, 0xFF)),
                 tiny_skia::GradientStop::new(1.0, c_rgb(0x2B, 0x82, 0xDA, 0xFF)),
             ],
-            GradientSpread::Pad,
+            SpreadMode::Pad,
             Transform::identity(),
         ) {
             paint.shader = sh;

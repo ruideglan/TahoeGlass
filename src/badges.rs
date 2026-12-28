@@ -109,6 +109,108 @@ fn read_toasts(db_path: &str) -> Vec<(String, i64)> {
     list
 }
 
+/// Real toast notification details from Windows Action Center (`wpndatabase.db`).
+/// Returns `(app_name, title, body, arrival_filetime)` newest first.
+pub fn toast_details(limit: usize) -> Vec<(String, String, String, i64)> {
+    let db_path = format!("{}\\Microsoft\\Windows\\Notifications\\wpndatabase.db", std::env::var("LOCALAPPDATA").unwrap_or_default());
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(lib) = LoadLibraryW(w!("winsqlite3.dll")) else { return out };
+        macro_rules! f {
+            ($name:expr, $t:ty) => {
+                match GetProcAddress(lib, $name) {
+                    Some(p) => std::mem::transmute::<_, $t>(p),
+                    None => return out,
+                }
+            };
+        }
+        let open: Open = f!(s!("sqlite3_open_v2"), Open);
+        let close: Close = f!(s!("sqlite3_close"), Close);
+        let busy: Busy = f!(s!("sqlite3_busy_timeout"), Busy);
+        let prepare: Prepare = f!(s!("sqlite3_prepare_v2"), Prepare);
+        let step: Step = f!(s!("sqlite3_step"), Step);
+        let finalize: Finalize = f!(s!("sqlite3_finalize"), Finalize);
+        let col_text: ColText = f!(s!("sqlite3_column_text"), ColText);
+        let col_i64: ColI64 = f!(s!("sqlite3_column_int64"), ColI64);
+
+        let Ok(path) = CString::new(db_path) else { return out };
+        let mut db = std::ptr::null_mut();
+        if open(path.as_ptr(), &mut db, 1 /* READONLY */, std::ptr::null()) != 0 {
+            if !db.is_null() {
+                close(db);
+            }
+            return out;
+        }
+        busy(db, 200);
+        let sql = CString::new(
+            "select h.PrimaryId, n.Payload, n.ArrivalTime \
+             from Notification n join NotificationHandler h on h.RecordId = n.HandlerId \
+             where n.Type = 'toast' order by n.ArrivalTime desc limit 30",
+        ).unwrap();
+        let mut st = std::ptr::null_mut();
+        if prepare(db, sql.as_ptr(), -1, &mut st, std::ptr::null_mut()) == 0 {
+            while step(st) == 100 && out.len() < limit {
+                let app_ptr = col_text(st, 0);
+                let payload_ptr = col_text(st, 1);
+                let arrival = col_i64(st, 2);
+                if app_ptr.is_null() {
+                    continue;
+                }
+                let raw_app = CStr::from_ptr(app_ptr).to_string_lossy().into_owned();
+                let xml = if payload_ptr.is_null() {
+                    String::new()
+                } else {
+                    CStr::from_ptr(payload_ptr).to_string_lossy().into_owned()
+                };
+                let texts = extract_xml_texts(&xml);
+                let title = texts.first().cloned().unwrap_or_default();
+                let body = if texts.len() > 1 { texts[1..].join(" ") } else { String::new() };
+                if title.is_empty() && body.is_empty() {
+                    continue;
+                }
+                let app_name = friendly_app_id(&raw_app);
+                out.push((app_name, title, body, arrival));
+            }
+            finalize(st);
+        }
+        close(db);
+    }
+    out
+}
+
+fn friendly_app_id(raw: &str) -> String {
+    let clean = raw.split('!').next().unwrap_or(raw);
+    let clean = clean.split('_').next().unwrap_or(clean);
+    let last = clean.rsplit('.').next().unwrap_or(clean);
+    if last.is_empty() { raw.to_string() } else { last.to_string() }
+}
+
+fn unescape_xml(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+}
+
+fn extract_xml_texts(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<text") {
+        let after = &rest[start..];
+        let Some(gt) = after.find('>') else { break };
+        let content_start = &after[gt + 1..];
+        let Some(end) = content_start.find("</text>") else { break };
+        let txt = unescape_xml(content_start[..end].trim());
+        if !txt.is_empty() {
+            out.push(txt);
+        }
+        rest = &content_start[end + 7..];
+    }
+    out
+}
+
 // ---------- when each app was last looked at, so toasts already seen don't keep a badge up
 
 pub struct Seen {
