@@ -14,8 +14,6 @@ use crate::flyout::{ink, white, Cmd, Content, Ui, ACCENT4};
 use crate::menubar::net;
 use crate::sysctl;
 
-const OFF: (u8, u8, u8, u8) = (255, 255, 255, 0x30);
-
 const ID_WIFI_DOT: u32 = 1;
 const ID_WIFI_TEXT: u32 = 2;
 const ID_BT_DOT: u32 = 3;
@@ -860,8 +858,8 @@ fn choice_row(ui: &mut Ui, id: u32, y: f32, w: f32, g: char, title: &str, sub: O
     let h = if sub.is_some() { 42.0 } else { 36.0 };
     ui.row(id, 0.0, y, w, h);
     let cy = y + h / 2.0;
-    ui.circle(24.0, cy, 13.0, if on { ACCENT4 } else { OFF });
-    ui.glyph(24.0, cy, g, 12.0, white(0xFF));
+    ui.circle(24.0, cy, 13.0, if on { ACCENT4 } else { ink(0x18) });
+    ui.glyph(24.0, cy, g, 12.0, if on { white(0xFF) } else { ink(0xEC) });
     let tx = 46.0;
     let tw = w - tx - 30.0;
     match sub {
@@ -951,25 +949,31 @@ fn tahoe_quick_circle(ui: &mut Ui, id: u32, x: f32, y: f32, d: f32, g: char, tin
     hov
 }
 
-/// Sleek Tahoe 26 thin horizontal slider bar inside the glass pill.
+/// Sleek Tahoe 26 / Golden Gate 27 horizontal slider bar inside the glass pill.
 fn tahoe_slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, v: f32, dark: bool) -> bool {
-    let h = 7.0;
+    let h = 8.0;
     let r = h / 2.0;
     let hov = ui.hit(id, x, y - 11.0, w, h + 22.0);
-    ui.fill(x, y, w, h, r, if dark { white(0x38) } else { (18, 20, 26, 0x28) });
+    ui.fill(x, y, w, h, r, if dark { white(0x36) } else { (18, 20, 26, 0x24) });
     let fw = (w * v.clamp(0.0, 1.0)).max(h);
     ui.fill(x, y, fw, h, r, if dark { white(0xFF) } else { ACCENT4 });
+    if hov {
+        let kx = (x + fw - r).clamp(x + r, x + w - r);
+        ui.circle(kx, y + r, r + 2.0, white(0xFF));
+        ui.outline(kx - (r + 2.0), y + r - (r + 2.0), (r + 2.0) * 2.0, (r + 2.0) * 2.0, r + 2.0, 0.75, (0, 0, 0, 0x28));
+    }
     hov
 }
 
-/// macOS slider (used on sub-pages): thick rounded track, white fill that never shrinks below a circle, icon inside on the left.
+/// macOS slider (used on sub-pages): thick rounded track, crisp white fill that never shrinks below a circle, icon inside on the left.
 fn slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, v: f32, g: char) {
     let h = 26.0;
     ui.hit(id, x, y, w, h);
-    ui.fill(x, y, w, h, 13.0, OFF);
+    ui.fill(x, y, w, h, 13.0, ink(0x18));
+    ui.outline(x, y, w, h, 13.0, 0.75, ink(0x16));
     let fw = h + (w - h) * v.clamp(0.0, 1.0);
     ui.fill(x, y, fw, h, 13.0, white(0xFF));
-    ui.glyph(x + 8.0 + 6.0, y + h / 2.0, g, 12.0, (0x55, 0x55, 0x5A, 0xFF));
+    ui.glyph(x + 8.0 + 6.0, y + h / 2.0, g, 12.0, (0x3A, 0x3D, 0x45, 0xFF));
 }
 
 #[cfg(test)]

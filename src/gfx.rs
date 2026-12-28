@@ -731,9 +731,12 @@ pub fn saturate(pm: &mut Pixmap, factor: f32) {
 #[allow(clippy::too_many_arguments)]
 pub fn specular_rim(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, strong: u8, soft: u8) {
     let Some(path) = rrect(x + width * 0.5, y + width * 0.5, (w - width).max(0.0), (h - width).max(0.0), r) else { return };
+    let mid = soft / 5;
     let stops = vec![
         tiny_skia::GradientStop::new(0.0, tiny_skia::Color::from_rgba8(255, 255, 255, strong)),
-        tiny_skia::GradientStop::new(0.45, tiny_skia::Color::from_rgba8(255, 255, 255, soft / 2)),
+        tiny_skia::GradientStop::new(0.28, tiny_skia::Color::from_rgba8(255, 255, 255, soft / 2)),
+        tiny_skia::GradientStop::new(0.55, tiny_skia::Color::from_rgba8(255, 255, 255, mid)),
+        tiny_skia::GradientStop::new(0.82, tiny_skia::Color::from_rgba8(255, 255, 255, (soft / 2).max(mid))),
         tiny_skia::GradientStop::new(1.0, tiny_skia::Color::from_rgba8(255, 255, 255, soft)),
     ];
     let Some(shader) = tiny_skia::LinearGradient::new(
@@ -1328,16 +1331,23 @@ pub fn liquid_glass(
                 let ty = scy - fy;
                 let (sy0, sy1) = ((fy as i32).clamp(0, sh - 1), (fy as i32 + 1).clamp(0, sh - 1));
                 let lit = (0.35 + 0.65 * (-ny * 0.85).max(0.0)).min(1.0);
+                let bounce = (0.28 * (ny * 0.9).max(0.0)).min(0.28);
                 let s = (1.0 - depth / (band * 0.35)).max(0.0);
-                let spec = s * s * s * lit * 150.0;
+                let spec = s * s * s * (lit * 155.0 + bounce * 95.0);
+                let disp = if e > 0.18 { (ny * (band * 0.045) * e * e).round() as i32 } else { 0 };
                 let (r0, r1) = ((sy0 * sw) as usize * 4, (sy1 * sw) as usize * 4);
+                let (rb0, rb1) = (((sy0 + disp).clamp(0, sh - 1) * sw) as usize * 4, ((sy1 + disp).clamp(0, sh - 1) * sw) as usize * 4);
+                let (rr0, rr1) = (((sy0 - disp).clamp(0, sh - 1) * sw) as usize * 4, ((sy1 - disp).clamp(0, sh - 1) * sw) as usize * 4);
                 for i in ix0..ix1 {
                     let sx = (offx + i).clamp(0, sw - 1) as usize * 4;
                     let o = ((j * pw + i) * 4) as usize;
-                    for k in 0..3 {
-                        let (a, b) = (sd[r0 + sx + k] as f32, sd[r1 + sx + k] as f32);
-                        od[o + k] = ((a + (b - a) * ty + spec).min(255.0) * cov) as u8;
-                    }
+                    // BGRA with subtle prismatic rim dispersion (B outward, G center, R inward)
+                    let b = sd[rb0 + sx] as f32 + (sd[rb1 + sx] as f32 - sd[rb0 + sx] as f32) * ty;
+                    let g = sd[r0 + sx + 1] as f32 + (sd[r1 + sx + 1] as f32 - sd[r0 + sx + 1] as f32) * ty;
+                    let r = sd[rr0 + sx + 2] as f32 + (sd[rr1 + sx + 2] as f32 - sd[rr0 + sx + 2] as f32) * ty;
+                    od[o] = ((b + spec).min(255.0) * cov) as u8;
+                    od[o + 1] = ((g + spec).min(255.0) * cov) as u8;
+                    od[o + 2] = ((r + spec).min(255.0) * cov) as u8;
                     od[o + 3] = (255.0 * cov) as u8;
                 }
             }
@@ -1372,10 +1382,19 @@ pub fn liquid_glass(
             for k in 0..4 {
                 col[k] = (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c[k] * (1.0 - tx) + dd[k] * tx) * ty;
             }
-            // specular rim: light from above, a little from the left
+            // specular rim: primary light from top-left, subtle caustic bounce on bottom-right
             let lit = (0.35 + 0.65 * (-ny * 0.85 - nx * 0.15).max(0.0)).min(1.0);
+            let bounce = (0.28 * (ny * 0.8 + nx * 0.25).max(0.0)).min(0.28);
             let s = (1.0 - depth / (band * 0.35)).max(0.0);
-            let spec = s * s * s * lit * 150.0;
+            let spec = s * s * s * (lit * 155.0 + bounce * 95.0);
+            // subtle chromatic dispersion on curved Liquid Glass corners (B outward, R inward)
+            if e > 0.18 {
+                let dpx = band * 0.045 * e * e;
+                let pb = px_at((scx + nx * dpx).round() as i32, (scy + ny * dpx).round() as i32);
+                let pr = px_at((scx - nx * dpx).round() as i32, (scy - ny * dpx).round() as i32);
+                col[0] = col[0] * 0.55 + pb[0] * 0.45;
+                col[2] = col[2] * 0.55 + pr[2] * 0.45;
+            }
             let cov = (0.5 - d).clamp(0.0, 1.0); // anti-aliased edge
             let o = ((j * pw + i) * 4) as usize;
             for k in 0..3 {

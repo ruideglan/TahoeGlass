@@ -911,8 +911,10 @@ impl Settings {
                         if j < config::TINT_COLORS.len() {
                             let (r, g, b) = config::TINT_COLORS[j].1;
                             ui.circle(cx, cy, R, (r, g, b, 255));
+                            ui.outline(cx - R, cy - R, 2.0 * R, 2.0 * R, R, 0.75, (0, 0, 0, 0x18));
                         } else if let Some((r, g, b)) = custom {
                             ui.circle(cx, cy, R, (r, g, b, 255));
+                            ui.outline(cx - R, cy - R, 2.0 * R, 2.0 * R, R, 0.75, (0, 0, 0, 0x18));
                         } else {
                             for (q, (_, (r, g, b))) in config::TINT_COLORS.iter().enumerate() {
                                 let a = q as f32 / config::TINT_COLORS.len() as f32 * std::f32::consts::TAU;
@@ -1047,8 +1049,9 @@ pub(crate) fn slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, f: f32) {
     let kx = x + w * f;
     ui.fill(x, cy - 2.0, (kx - x).max(4.0), 4.0, 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
     let kx = kx.clamp(x + KNOB, x + w - KNOB);
-    ui.circle(kx, cy + 1.0, KNOB + 0.5, (0, 0, 0, if dark { 0x45 } else { 0x26 }));
+    ui.circle(kx, cy + 1.0, KNOB + 0.6, (0, 0, 0, if dark { 0x45 } else { 0x22 }));
     ui.circle(kx, cy, KNOB, white(255));
+    ui.outline(kx - KNOB, cy - KNOB, 2.0 * KNOB, 2.0 * KNOB, KNOB, 0.75, if dark { (0, 0, 0, 0x28) } else { (0, 0, 0, 0x1A) });
 }
 
 pub(crate) fn button(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, text: &str, primary: bool) {
@@ -1293,17 +1296,17 @@ impl Content for Settings {
                     match *code {
                         "light" => {
                             ui.fill(tx, ty, tw, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
-                            ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (255, 255, 255, 0xFF));
-                            ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
-                            ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
-                            ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
+                            ui.fill(tx + 8.0, ty + 12.0, tw - 16.0, th - 12.0, 5.0, (255, 255, 255, 0xFF));
+                            ui.circle(tx + 14.0, ty + 18.0, 2.0, (0xFF, 0x5F, 0x57, 0xFF));
+                            ui.circle(tx + 20.0, ty + 18.0, 2.0, (0xFE, 0xBC, 0x2E, 0xFF));
+                            ui.circle(tx + 26.0, ty + 18.0, 2.0, (0x28, 0xC8, 0x40, 0xFF));
                         }
                         "dark" => {
                             ui.fill(tx, ty, tw, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
-                            ui.fill(tx + 8.0, ty + 14.0, tw - 16.0, th - 14.0, 4.0, (0x2C, 0x30, 0x3F, 0xFF));
-                            ui.circle(tx + 14.0, ty + 32.0, 2.2, (0xFF, 0x5F, 0x57, 0xFF));
-                            ui.circle(tx + 21.0, ty + 32.0, 2.2, (0xFE, 0xBC, 0x2E, 0xFF));
-                            ui.circle(tx + 28.0, ty + 32.0, 2.2, (0x28, 0xC8, 0x40, 0xFF));
+                            ui.fill(tx + 8.0, ty + 12.0, tw - 16.0, th - 12.0, 5.0, (0x2C, 0x30, 0x3F, 0xFF));
+                            ui.circle(tx + 14.0, ty + 18.0, 2.0, (0xFF, 0x5F, 0x57, 0xFF));
+                            ui.circle(tx + 20.0, ty + 18.0, 2.0, (0xFE, 0xBC, 0x2E, 0xFF));
+                            ui.circle(tx + 26.0, ty + 18.0, 2.0, (0x28, 0xC8, 0x40, 0xFF));
                         }
                         _ => {
                             ui.fill(tx, ty, tw / 2.0, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));

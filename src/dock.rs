@@ -2843,11 +2843,12 @@ impl Dock {
         }
 
         if let Some(plate) = &plate {
-            // soft drop shadow: stacked, growing, faint pills (cheap stand-in for a blur, redrawn every frame).
+            // macOS 27 Golden Gate floating shadow: wide ambient falloff + tighter contact depth.
             // Only the ring outside the plate is filled: the glass covers the rest.
-            for i in (1..=6).filter(|_| !partial) {
-                let g = i as f32 * 1.0;
-                let ring = gfx::rrect(pl - g, pt - g + 1.5, pwid + g * 2.0, phgt + g * 2.0, RADIUS as f32 + g).map(|outer| {
+            for i in (1..=8).filter(|_| !partial) {
+                let g = i as f32 * 1.15;
+                let y_off = 1.6 + i as f32 * 0.35;
+                let ring = gfx::rrect(pl - g, pt - g + y_off, pwid + g * 2.0, phgt + g * 2.0, RADIUS as f32 + g).map(|outer| {
                     let mut pb = PathBuilder::new();
                     pb.push_path(&outer);
                     pb.push_path(plate);
@@ -2856,7 +2857,8 @@ impl Dock {
                 if let Some(p) = ring.flatten() {
                     let mut paint = Paint::default();
                     paint.anti_alias = true;
-                    paint.set_color(Color::from_rgba8(0, 0, 0, 0x03));
+                    let a = match i { 1 => 0x07, 2 => 0x06, 3 => 0x05, 4 => 0x04, 5 => 0x03, 6 => 0x02, _ => 0x01 };
+                    paint.set_color(Color::from_rgba8(0, 0, 0, a));
                     pm.fill_path(&p, &paint, FillRule::EvenOdd, base, None);
                 }
             }
@@ -2996,35 +2998,35 @@ impl Dock {
                 vec![GradientStop::new(0.0, white(a)), GradientStop::new(1.0, white(b))],
                 SpreadMode::Pad, Transform::identity(),
             );
-            // macOS edge: a faint dark outline for separation, and a thin light rim just inside it,
-            // brightest along the top like light catching glass
+            // macOS 27 Golden Gate edge: subtle dark outline for separation + diagonal Liquid Glass specular rim
             let hair = Stroke { width: 1.0 / dpi as f32, ..Default::default() };
             if let Some(edge) = gfx::rrect(pl, pt, pwid, phgt, RADIUS as f32) {
                 let mut dark = Paint::default();
                 dark.anti_alias = true;
-                dark.set_color(Color::from_rgba8(0, 0, 0, 0x38));
+                dark.set_color(Color::from_rgba8(0, 0, 0, 0x2A));
                 pm.stroke_path(&edge, &dark, &hair, base, None);
             }
             let inset = 1.0 / dpi as f32;
-            if let (Some(g), Some(rim)) = (grad(0x66, 0x14), gfx::rrect(pl + inset, pt + inset, pwid - inset * 2.0, phgt - inset * 2.0, RADIUS as f32 - inset)) {
-                paint.shader = g;
-                pm.stroke_path(&rim, &paint, &hair, base, None);
-            }
+            let (sx0, sy0, sw0, sh0) = ((pl + inset) * d, (pt + inset) * d, (pwid - inset * 2.0) * d, (phgt - inset * 2.0) * d);
+            let sr0 = (RADIUS as f32 - inset) * d;
+            gfx::specular_rim(&mut pm, sx0 + (sox as f32) * d, sy0 + (soy as f32) * d, sw0, sh0, sr0, 1.15 * d, 0x8E, 0x3C);
+            let _ = (paint, grad);
             if self.cfg.festive() && self.cfg.snow && !vertical {
                 // Christmas: snow lying along the top of the dock (the pointer brushes it off)
                 self.snow.draw(&mut pm, base, crate::dock_snow::Plate { left: pl, top: pt, width: pwid, radius: RADIUS as f32 }, !self.system_dark);
             }
         }
         for &sx in &self.seps {
-            let r = if vertical {
-                Rect::from_xywh(pl + 11.0, sx as f32, pwid - 22.0, 1.0)
+            let p = if vertical {
+                gfx::rrect(pl + 12.0, sx as f32, pwid - 24.0, 1.25, 0.625)
             } else {
-                Rect::from_xywh(sx as f32, pt + 11.0, 1.0, phgt - 22.0)
+                gfx::rrect(sx as f32, pt + 12.0, 1.25, phgt - 24.0, 0.625)
             };
-            if let Some(r) = r {
+            if let Some(p) = p {
                 let mut paint = Paint::default();
-                paint.set_color(if self.system_dark { white(0x70) } else { Color::from_rgba8(32, 32, 32, 0x50) });
-                pm.fill_rect(r, &paint, base, None);
+                paint.anti_alias = true;
+                paint.set_color(if self.system_dark { white(0x5C) } else { Color::from_rgba8(24, 26, 32, 0x42) });
+                pm.fill_path(&p, &paint, FillRule::Winding, base, None);
             }
         }
 

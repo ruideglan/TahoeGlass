@@ -1648,6 +1648,13 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
                 // a maximized window under the bar: a solid bar fades in over it, dark or light by the system theme
                 let v = if self.solid_dark { 30 } else { 246 };
                 pm.fill(Color::from_rgba8(v, v, v, (self.solid_mix * 255.0).round().max(1.0) as u8));
+                // crisp macOS 27 hairline separator along the bottom edge
+                let sep_a = (self.solid_mix * if self.solid_dark { 36.0 } else { 28.0 }).round() as u8;
+                let mut sp = Paint::default();
+                sp.set_color_rgba8(if self.solid_dark { 255 } else { 0 }, if self.solid_dark { 255 } else { 0 }, if self.solid_dark { 255 } else { 0 }, sep_a);
+                if let Some(sr) = tiny_skia::Rect::from_xywh(0.0, h as f32 - dpi.max(1.0), w as f32, dpi.max(1.0)) {
+                    pm.fill_rect(sr, &sp, Transform::identity(), None);
+                }
             }
         }
         let mut content = Pixmap::new(w, h).unwrap();
@@ -1666,7 +1673,8 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
             }
             let lit = if self.open == Some(i) { 0x40 } else if self.hover == Some(i) { 0x30 } else { 0 };
             if lit > 0 {
-                if let Some(p) = gfx::rrect(s.x as f32 * dpi, 3.0 * dpi, s.w as f32 * dpi, (H as f32 - 6.0) * dpi, 5.0 * dpi) {
+                let ph = (H as f32 - 6.0) * dpi;
+                if let Some(p) = gfx::rrect(s.x as f32 * dpi, 3.0 * dpi, s.w as f32 * dpi, ph, ph / 2.0) {
                     let mut paint = Paint::default();
                     if text_dark {
                         paint.set_color_rgba8(0, 0, 0, lit / 2);
@@ -1675,6 +1683,12 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
                     }
                     paint.anti_alias = true;
                     pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+                    if self.open == Some(i) {
+                        let mut rim = Paint::default();
+                        rim.anti_alias = true;
+                        rim.set_color_rgba8(255, 255, 255, if text_dark { 0x55 } else { 0x44 });
+                        pm.stroke_path(&p, &rim, &Stroke { width: 0.9 * dpi, ..Default::default() }, Transform::identity(), None);
+                    }
                 }
             }
             let cx = (s.x + PAD_X) as f32 * dpi; // content left
