@@ -467,6 +467,7 @@ impl Config {
         b("WindowDots", &mut c.window_dots);
         b("ClickCycles", &mut c.click_cycles);
         b("MenuBarFullscreen", &mut c.menu_bar_fullscreen);
+        b("MenuTaskManager", &mut c.menu_task_mgr);
         if let Some(s) = v.remove("Seasonal").and_then(|x| x.as_str().map(String::from)) {
             if ["auto", "on", "off"].contains(&s.as_str()) {
                 c.seasonal = s;
@@ -483,7 +484,6 @@ impl Config {
         f("AutoHideSpeed", &mut c.hide_speed, SPEED.0, SPEED.1);
         f("DockTintStrength", &mut c.dock_tint_strength, 0.0, 1.0);
         f("ControlCenterScale", &mut c.cc_scale, CC_SCALE.0, CC_SCALE.1);
-        b("MenuTaskManager", &mut c.menu_task_mgr);
         if let Some(s) = v.remove("Appearance").and_then(|x| x.as_str().map(String::from)) {
             if APPEARANCES.contains(&s.as_str()) {
                 c.appearance = s;
