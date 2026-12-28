@@ -22,6 +22,8 @@ mod fly_ai;
 mod fly_battery;
 mod fly_cal;
 mod fly_cc;
+mod fly_island;
+mod fly_notif;
 mod fly_settings;
 mod fly_tray;
 mod fly_update;

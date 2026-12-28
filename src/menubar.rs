@@ -49,6 +49,7 @@ const VK_F11: u8 = 0x7A;
 
 pub enum BarEv {
     UpdateDone,
+    Down(i32),
     Move(i32),
     Leave,
     Up(i32),
@@ -57,6 +58,7 @@ pub enum BarEv {
     AppBar(usize, isize),
     Display,
     Wallpaper,
+    SpotlightShortcut,
 }
 
 /// What the bar asks the app to do.
@@ -119,6 +121,7 @@ enum Item {
     Cc,
     Update,
     Clock,
+    Notif,
     Island,
 }
 
@@ -463,6 +466,7 @@ pub fn heal_login() {
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let x = (l.0 & 0xFFFF) as i16 as i32;
     match msg {
+        WM_LBUTTONDOWN => push(Ev::Bar(BarEv::Down(x))),
         WM_MOUSEMOVE => push(Ev::Bar(BarEv::Move(x))),
         WM_MOUSELEAVE => push(Ev::Bar(BarEv::Leave)),
         WM_LBUTTONUP => push(Ev::Bar(BarEv::Up(x))),
@@ -534,6 +538,8 @@ pub struct MenuBar {
     battery: Option<(u8, bool, bool)>,
     net: Net,
     island: Option<IslandMedia>,
+    edit_mode: bool,
+    drag_item: Option<Item>,
     tracking: bool,
     dirty: bool,
     pub auto_hide_dock: bool,
@@ -557,6 +563,8 @@ impl MenuBar {
             surface: None, dark_text: false, slots: Vec::new(), hover: None, open: None, target: HWND::default(),
             app_name: "File Explorer".into(), names: HashMap::new(), clock: clock_text(), update: false, battery: b, net: n,
             island: island_now(),
+            edit_mode: false,
+            drag_item: None,
             tracking: false, dirty: true, auto_hide_dock: false,
             solid_opt: false, covered: false, solid_mix: 0.0, solid_dark: false, reduce_motion: false,
         }
@@ -776,6 +784,15 @@ impl MenuBar {
 
     pub fn handle(&mut self, e: BarEv) -> Option<BarAct> {
         match e {
+            BarEv::Down(x) => {
+                if self.edit_mode {
+                    if let Some(i) = self.slot_at(x) {
+                        self.drag_item = Some(self.slots[i].item);
+                        self.dirty = true;
+                        self.render();
+                    }
+                }
+            }
             BarEv::Move(x) => {
                 if !self.tracking {
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd, dwHoverTime: 0 };
@@ -798,16 +815,49 @@ impl MenuBar {
                 }
             }
             BarEv::Up(x) => {
+                if self.edit_mode {
+                    if let Some(it) = self.drag_item.take() {
+                        let frac = (x as f64 / self.dpi) / self.screen_w.max(1.0);
+                        let zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
+                        let mut cfg = crate::config::Config::load();
+                        match it {
+                            Item::Logo => cfg.menu_pos_logo = zone.into(),
+                            Item::App => cfg.menu_pos_app = zone.into(),
+                            Item::Menu(_) => cfg.menu_pos_menus = zone.into(),
+                            Item::Island => cfg.menu_pos_island = zone.into(),
+                            Item::Clock | Item::Notif => cfg.menu_pos_clock = zone.into(),
+                            _ => cfg.menu_pos_status = zone.into(),
+                        }
+                        cfg.save();
+                        self.dirty = true;
+                        self.render();
+                        return None;
+                    }
+                    // Clicking outside items exits edit mode
+                    self.edit_mode = false;
+                    self.dirty = true;
+                    self.render();
+                    return None;
+                }
                 let i = self.slot_at(x)?;
                 return self.click(i, x);
             }
             BarEv::RightUp(x) => {
-                let i = self.slot_at(x)?;
-                match self.slots[i].item {
-                    Item::Battery => shell::launch("ms-settings:batterysaver"),
-                    Item::Net => shell::launch("ms-settings:network-wifi"),
-                    _ => {}
+                if let Some(i) = self.slot_at(x) {
+                    match self.slots[i].item {
+                        Item::Battery => { shell::launch("ms-settings:batterysaver"); return None; }
+                        Item::Net => { shell::launch("ms-settings:network-wifi"); return None; }
+                        _ => {}
+                    }
                 }
+                // Toggle drag-to-reorder Edit Mode on right-click of the bar
+                self.edit_mode = !self.edit_mode;
+                self.drag_item = None;
+                self.dirty = true;
+                self.render();
+            }
+            BarEv::SpotlightShortcut => {
+                return Some(BarAct::Flyout(Extra::Spotlight, self.px(self.screen_w / 2.0), self.px(self.screen_w / 2.0)));
             }
             BarEv::Timer(TIMER_TICK) => self.tick(),
             BarEv::Timer(TIMER_DISPLAY) => {
@@ -985,7 +1035,6 @@ impl MenuBar {
             Item::Net => return Some(BarAct::Flyout(Extra::Wifi, l, r)),
             Item::Cc => return Some(BarAct::Flyout(Extra::ControlCenter, l, r)),
             Item::Island => {
-                // Right 28 DIPs of the Dynamic Island toggle Play/Pause; clicking the rest opens Control Center
                 let rel = x_px as f64 / self.dpi - s.x;
                 if rel >= s.w - 28.0 {
                     island_toggle_play();
@@ -996,7 +1045,13 @@ impl MenuBar {
                     }
                     return None;
                 }
-                return Some(BarAct::Flyout(Extra::ControlCenter, l, r));
+                let cx = self.px(s.x + s.w / 2.0);
+                crate::fly_island::toggle(self.hwnd, cx, self.px(H));
+                return None;
+            }
+            Item::Notif => {
+                crate::fly_notif::toggle(self.hwnd, r, self.px(H));
+                return None;
             }
             Item::Update => {
                 if let Some((v, url)) = crate::update::available() {
@@ -1341,6 +1396,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
                 self.text_w(lbl, self.font(600)) + 10.0
             }
             Item::Clock => self.text_w(&self.clock, self.font(400)),
+            Item::Notif => self.text_w("\u{EA8F}", self.glyph_font(GLYPH_PX)),
         }
     }
 
@@ -1378,7 +1434,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
             status.push(Item::Update);
         }
         push_zone(&cfg.menu_pos_status, &status);
-        push_zone(&cfg.menu_pos_clock, &[Item::Clock]);
+        push_zone(&cfg.menu_pos_clock, &[Item::Clock, Item::Notif]);
 
         let mut slots = Vec::new();
 
@@ -1446,6 +1502,18 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
         }
         let mut content = Pixmap::new(w, h).unwrap();
         for (i, s) in self.slots.iter().enumerate() {
+            if self.edit_mode {
+                if let Some(p) = gfx::rrect(s.x as f32 * dpi, 2.5 * dpi, s.w as f32 * dpi, (H as f32 - 5.0) * dpi, 6.0 * dpi) {
+                    let mut fill_p = Paint::default();
+                    fill_p.anti_alias = true;
+                    fill_p.set_color_rgba8(0xFF, 0x84, 0x0A, if self.drag_item == Some(s.item) { 0x60 } else { 0x26 });
+                    pm.fill_path(&p, &fill_p, FillRule::Winding, Transform::identity(), None);
+                    let mut rim_p = Paint::default();
+                    rim_p.anti_alias = true;
+                    rim_p.set_color_rgba8(0xFF, 0xA8, 0x40, 0xD0);
+                    pm.stroke_path(&p, &rim_p, &Stroke { width: 1.0 * dpi, ..Default::default() }, Transform::identity(), None);
+                }
+            }
             let lit = if self.open == Some(i) { 0x40 } else if self.hover == Some(i) { 0x30 } else { 0 };
             if lit > 0 {
                 if let Some(p) = gfx::rrect(s.x as f32 * dpi, 3.0 * dpi, s.w as f32 * dpi, (H as f32 - 6.0) * dpi, 5.0 * dpi) {
@@ -1554,6 +1622,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
                     self.draw_text(&mut content, lbl, self.font(600), cx + 2.0 * dpi, mid);
                 }
                 Item::Clock => self.draw_text(&mut content, &self.clock, self.font(400), cx, mid),
+                Item::Notif => self.draw_text(&mut content, "\u{EA8F}", self.glyph_font(GLYPH_PX), cx, mid),
             }
         }
         if text_dark {

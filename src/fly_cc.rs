@@ -520,6 +520,20 @@ impl ControlCenter {
             Some(t) => (t, 0x12, 0x06),
             None => if dark { ((0x1C, 0x2E, 0x46, 0x36), 0x24, 0x10) } else { ((0xF4, 0xF7, 0xFC, 0x6E), 0x4A, 0x2E) },
         };
+        // Compute readable foreground polarity from both Appearance mode and user's DockTint luminance
+        let effective_dark = if let Some((r, g, b, a)) = user_tint {
+            if a >= 60 {
+                let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+                lum < 150.0
+            } else {
+                dark
+            }
+        } else {
+            dark
+        };
+        let fg = |a: u8| if effective_dark { (255u8, 255u8, 255u8, a) } else { (18u8, 20u8, 26u8, a) };
+        let fg_sub = |a: u8| if effective_dark { (235u8, 238u8, 245u8, a) } else { (45u8, 50u8, 62u8, a) };
+        let mut tip: Option<&'static str> = None;
 
         // Top row:
         // Left: Wi-Fi stadium pill + 2 large floating circular toggles (Bluetooth & Power Mode)
@@ -531,53 +545,60 @@ impl ControlCenter {
         // Wi-Fi stadium pill
         ui.glass_pill(0.0, 0.0, col, pill_h, pill_h / 2.0, tint, a0, a1);
         let wifi_sub = st.wifi_sub.clone();
-        tahoe_pill_toggle(ui, 9.0, 0.0, col - 18.0, pill_h, 44.0, '\u{E701}', "Wi-Fi", Some(&wifi_sub), st.wifi_on == Some(true), ID_WIFI_DOT, ID_WIFI_TEXT);
+        if tahoe_pill_toggle(ui, 9.0, 0.0, col - 18.0, pill_h, 44.0, '\u{E701}', "Wi-Fi", Some(&wifi_sub), st.wifi_on == Some(true), ID_WIFI_DOT, ID_WIFI_TEXT, effective_dark) {
+            tip = Some("Ligar/desligar ou abrir redes Wi-Fi");
+        }
 
         // Two large floating circles directly below Wi-Fi: Bluetooth + Power Mode
         let cy_row = pill_h + gap;
         let bt_on = st.bt == Some(true);
-        tahoe_circle_btn(ui, ID_BT_DOT, ID_BT_TEXT, 0.0, cy_row, circle_d, '\u{E702}', bt_on, tint);
+        if tahoe_circle_btn(ui, ID_BT_DOT, ID_BT_TEXT, 0.0, cy_row, circle_d, '\u{E702}', bt_on, tint, effective_dark) {
+            tip = Some("Bluetooth (ligar/desligar ou dispositivos)");
+        }
         let pg = match self.power {
             0 => '\u{EC0A}',
             _ => '\u{E945}',
         };
         let p_on = self.power != 1 || st.saver.unwrap_or(self.saver);
-        tahoe_circle_btn(ui, ID_POWER_DOT, ID_POWER_TEXT, circle_d + gap, cy_row, circle_d, pg, p_on, tint);
+        if tahoe_circle_btn(ui, ID_POWER_DOT, ID_POWER_TEXT, circle_d + gap, cy_row, circle_d, pg, p_on, tint, effective_dark) {
+            tip = Some("Modo de Energia / Desempenho");
+        }
 
         // Right: Now Playing Liquid Glass card (artwork top-left, full-width title/artist below)
         let rx = col + gap;
         ui.glass_pill(rx, 0.0, col, left_h, 28.0, tint, a0, a1);
         let (ax, ay, art_sz) = (rx + 14.0, 14.0, 46.0);
-        ui.fill(ax, ay, art_sz, art_sz, 11.0, white(0x28));
+        ui.fill(ax, ay, art_sz, art_sz, 11.0, fg(0x22));
         if let Some(m) = &st.media {
             if let Some(a) = &m.art {
                 let side = a.width().min(a.height()) as f32;
                 let (sw, sh) = (art_sz * a.width() as f32 / side, art_sz * a.height() as f32 / side);
                 ui.image_rounded(a, ax - (sw - art_sz) / 2.0, ay - (sh - art_sz) / 2.0, sw, sh, (ax, ay, art_sz, art_sz), 11.0);
             } else {
-                ui.glyph(ax + art_sz / 2.0, ay + art_sz / 2.0, '\u{E8D6}', 20.0, white(0xDD));
+                ui.glyph(ax + art_sz / 2.0, ay + art_sz / 2.0, '\u{E8D6}', 20.0, fg(0xDD));
             }
             let tw = col - 28.0;
-            ui.text(ax, ay + art_sz + 8.0, &m.title, 13.0, 600, white(0xFA), tw);
-            ui.text(ax, ay + art_sz + 26.0, &m.artist, 11.0, 400, white(0xCC), tw);
+            ui.text(ax, ay + art_sz + 8.0, &m.title, 13.0, 600, fg(0xFA), tw);
+            ui.text(ax, ay + art_sz + 26.0, &m.artist, 11.0, 400, fg_sub(0xCC), tw);
         } else {
-            ui.glyph(ax + art_sz / 2.0, ay + art_sz / 2.0, '\u{E8D6}', 20.0, white(0x99));
-            ui.text(ax, ay + art_sz + 12.0, crate::i18n::t("Nothing Playing"), 12.0, 500, white(0xC0), col - 28.0);
+            ui.glyph(ax + art_sz / 2.0, ay + art_sz / 2.0, '\u{E8D6}', 20.0, fg(0x99));
+            ui.text(ax, ay + art_sz + 12.0, crate::i18n::t("Nothing Playing"), 12.0, 500, fg_sub(0xC0), col - 28.0);
         }
         // Media transport controls along the bottom of the card
         let playing = st.media.as_ref().is_some_and(|m| m.playing);
         let ctrl_w = 3.0 * 32.0 + 2.0 * 8.0;
         let mut bx = rx + (col - ctrl_w) / 2.0;
         let by = left_h - 36.0;
-        for (id, g, size) in [
-            (ID_PREV, '\u{E892}', 13.0),
-            (ID_PLAY, if playing { '\u{E769}' } else { '\u{E768}' }, 17.0),
-            (ID_NEXT, '\u{E893}', 13.0),
+        for (id, g, size, label) in [
+            (ID_PREV, '\u{E892}', 13.0, "Faixa anterior"),
+            (ID_PLAY, if playing { '\u{E769}' } else { '\u{E768}' }, 17.0, if playing { "Pausar mídia" } else { "Reproduzir mídia" }),
+            (ID_NEXT, '\u{E893}', 13.0, "Próxima faixa"),
         ] {
             if ui.hit(id, bx, by, 32.0, 28.0) {
-                ui.fill(bx, by, 32.0, 28.0, 14.0, white(0x28));
+                ui.fill(bx, by, 32.0, 28.0, 14.0, fg(0x22));
+                tip = Some(label);
             }
-            ui.glyph(bx + 16.0, by + 14.0, g, size, white(0xFF));
+            ui.glyph(bx + 16.0, by + 14.0, g, size, fg(0xFF));
             bx += 40.0;
         }
         let mut y = left_h + gap;
@@ -585,16 +606,22 @@ impl ControlCenter {
         // Second row: Dark Mode stadium pill (left) + 2 large floating circles (right)
         let r2_h = 66.0;
         ui.glass_pill(0.0, y, col, r2_h, r2_h / 2.0, tint, a0, a1);
-        tahoe_pill_toggle(
+        if tahoe_pill_toggle(
             ui, 10.0, y, col - 20.0, r2_h, 40.0, '\u{E708}',
             crate::i18n::t("Dark Mode"), None,
-            self.dark, ID_DARK, ID_DARK,
-        );
+            self.dark, ID_DARK, ID_DARK, effective_dark,
+        ) {
+            tip = Some("Alternar tema claro / escuro");
+        }
 
         let saver_on = st.saver_tile.unwrap_or(st.saver.unwrap_or(self.saver));
         let r2_gap = col - 2.0 * r2_h; // 18.0
-        tahoe_circle_btn(ui, ID_SAVER_DOT, ID_SAVER_TEXT, rx, y, r2_h, '\u{EC0A}', saver_on, tint);
-        tahoe_circle_btn(ui, ID_DISPLAY_TEXT, ID_DISPLAY_TEXT, rx + r2_h + r2_gap, y, r2_h, '\u{E7F4}', false, tint);
+        if tahoe_circle_btn(ui, ID_SAVER_DOT, ID_SAVER_TEXT, rx, y, r2_h, '\u{EC0A}', saver_on, tint, effective_dark) {
+            tip = Some("Economia de Energia");
+        }
+        if tahoe_circle_btn(ui, ID_DISPLAY_TEXT, ID_DISPLAY_TEXT, rx + r2_h + r2_gap, y, r2_h, '\u{E7F4}', false, tint, effective_dark) {
+            tip = Some("Configurações de Tela e Monitores");
+        }
         y += r2_h + gap;
 
         // Display & Sound full-width Liquid Glass stadium slider pills
@@ -609,25 +636,29 @@ impl ControlCenter {
             }
             ui.glass_pill(0.0, y, w, sh, sh / 2.0, tint, a0, a1);
             if ui.hit(text_id, 14.0, y + 4.0, w - 56.0, 22.0) {
-                ui.fill(14.0, y + 4.0, w - 56.0, 22.0, 9.0, white(0x18));
+                ui.fill(14.0, y + 4.0, w - 56.0, 22.0, 9.0, fg(0x16));
+                tip = Some(if is_sound { "Abrir dispositivos de saída de áudio" } else { "Abrir controles de tela e brilho" });
             }
-            ui.text(20.0, y + 10.0, crate::i18n::t(title), 13.0, 600, white(0xFA), 0.0);
+            ui.text(20.0, y + 10.0, crate::i18n::t(title), 13.0, 600, fg(0xFA), 0.0);
             let v = self.drag.filter(|d| d.0 == id).map(|d| d.1).or(v).unwrap_or(0.0);
             let bar_y = y + 41.0;
             let bar_x = 42.0;
             let bar_w = if is_sound { w - bar_x - 76.0 } else { w - bar_x - 42.0 };
             let left_g = if is_sound { '\u{E992}' } else { '\u{E706}' };
             let right_g = if is_sound { vol_glyph(v.max(0.7)) } else { '\u{E706}' };
-            ui.glyph(24.0, bar_y + 3.5, left_g, if is_sound { 11.0 } else { 11.0 }, white(0xE0));
-            tahoe_slider(ui, id, bar_x, bar_y, bar_w, v);
-            ui.glyph(bar_x + bar_w + 18.0, bar_y + 3.5, right_g, 15.0, white(0xF8));
+            ui.glyph(24.0, bar_y + 3.5, left_g, 11.0, fg_sub(0xE0));
+            if tahoe_slider(ui, id, bar_x, bar_y, bar_w, v, effective_dark) {
+                tip = Some(if is_sound { "Ajustar volume do sistema" } else { "Ajustar brilho da tela" });
+            }
+            ui.glyph(bar_x + bar_w + 18.0, bar_y + 3.5, right_g, 15.0, fg(0xF8));
             if is_sound {
                 // Small circular Audio Output button on the right edge (opens Sound page)
                 let bx = w - 16.0 - 28.0;
                 let by = bar_y + 3.5 - 14.0;
                 let hov = ui.hit(ID_SOUND_TEXT, bx, by, 28.0, 28.0);
-                ui.circle(bx + 14.0, by + 14.0, 14.0, white(if hov { 0x42 } else { 0x26 }));
-                ui.glyph(bx + 14.0, by + 14.0, '\u{E7F6}', 12.0, white(0xFA));
+                if hov { tip = Some("Escolher saída de áudio"); }
+                ui.circle(bx + 14.0, by + 14.0, 14.0, fg(if hov { 0x36 } else { 0x1E }));
+                ui.glyph(bx + 14.0, by + 14.0, '\u{E7F6}', 12.0, fg(0xFA));
             }
             y += sh + gap;
         }
@@ -635,17 +666,19 @@ impl ControlCenter {
         // Bottom quick-action row: 4 large floating Liquid Glass circles
         let qd = 66.0;
         let qgap = (w - 4.0 * qd) / 3.0; // 16.0
-        for (i, (id, g)) in [
-            (ID_QUICK_WINSET, '\u{E713}'),  // Settings
-            (ID_QUICK_CALC, '\u{E8EF}'),    // Calculator
-            (ID_QUICK_CLOCK, '\u{E823}'),   // Clock / Timer
-            (ID_QUICK_SHOT, '\u{E722}'),    // Screenshot / Camera
+        for (i, (id, g, qtip)) in [
+            (ID_QUICK_WINSET, '\u{E713}', "Configurações do Windows"),
+            (ID_QUICK_CALC, '\u{E8EF}', "Abrir Calculadora"),
+            (ID_QUICK_CLOCK, '\u{E823}', "Relógio e Alarmes"),
+            (ID_QUICK_SHOT, '\u{E722}', "Captura de Tela"),
         ]
         .iter()
         .enumerate()
         {
             let qx = i as f32 * (qd + qgap);
-            tahoe_quick_circle(ui, *id, qx, y, qd, *g, tint);
+            if tahoe_quick_circle(ui, *id, qx, y, qd, *g, tint, effective_dark) {
+                tip = Some(*qtip);
+            }
         }
         y += qd + gap;
 
@@ -656,11 +689,22 @@ impl ControlCenter {
         let bh = 34.0;
         ui.glass_pill(bx, y, bw, bh, bh / 2.0, tint, a0, a1);
         if ui.hit(ID_EDIT_CONTROLS, bx, y, bw, bh) {
-            ui.fill(bx, y, bw, bh, bh / 2.0, white(0x20));
+            ui.fill(bx, y, bw, bh, bh / 2.0, fg(0x1E));
+            tip = Some("Abrir Configurações do Golden Glass");
         }
         let tw = ui.text_w(lbl, 12.5, 600);
-        ui.text_mid(bx + (bw - tw) / 2.0, y + bh / 2.0, lbl, 12.5, 600, white(0xFA), bw - 12.0);
-        y + bh + 4.0
+        ui.text_mid(bx + (bw - tw) / 2.0, y + bh / 2.0, lbl, 12.5, 600, fg(0xFA), bw - 12.0);
+        y += bh + 6.0;
+
+        // Hover legend tooltip pill
+        if let Some(t) = tip {
+            let tw = ui.text_w(t, 11.0, 500) + 20.0;
+            let tx = ((w - tw) / 2.0).max(0.0);
+            ui.fill(tx, y, tw.min(w), 22.0, 11.0, if effective_dark { (20, 22, 28, 0xDF) } else { (255, 255, 255, 0xEC) });
+            ui.text_mid(tx + 10.0, y + 11.0, t, 11.0, 500, fg(0xF5), w - 20.0);
+            y += 26.0;
+        }
+        y
     }
 
     fn draw_power(&mut self, ui: &mut Ui, st: &State) -> f32 {
@@ -848,67 +892,74 @@ fn footer(ui: &mut Ui, y: f32, w: f32, label: &str) -> f32 {
 
 /// Stadium pill toggle matching macOS Tahoe 26: solid white circle with blue icon when ON.
 #[allow(clippy::too_many_arguments)]
-fn tahoe_pill_toggle(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, d: f32, g: char, title: &str, sub: Option<&str>, on: bool, dot_id: u32, text_id: u32) {
+fn tahoe_pill_toggle(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, d: f32, g: char, title: &str, sub: Option<&str>, on: bool, dot_id: u32, text_id: u32, dark: bool) -> bool {
     let cy = y + h / 2.0;
     let r = d / 2.0;
-    ui.hit(text_id, x, y, w, h);
-    ui.hit(dot_id, x, cy - r, d, d);
+    let h_text = ui.hit(text_id, x, y, w, h);
+    let h_dot = ui.hit(dot_id, x, cy - r, d, d);
+    let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (18u8, 20u8, 26u8, a) };
+    let fg_sub = |a: u8| if dark { (220u8, 226u8, 236u8, a) } else { (48u8, 54u8, 66u8, a) };
     if on {
-        ui.circle(x + r, cy, r, white(0xFF));
-        ui.glyph(x + r, cy, g, if d >= 42.0 { 18.0 } else { 16.0 }, ACCENT4);
+        ui.circle(x + r, cy, r, if dark { white(0xFF) } else { ACCENT4 });
+        ui.glyph(x + r, cy, g, if d >= 42.0 { 18.0 } else { 16.0 }, if dark { ACCENT4 } else { white(0xFF) });
     } else {
-        ui.circle(x + r, cy, r, white(0x28));
-        ui.glyph(x + r, cy, g, if d >= 42.0 { 18.0 } else { 16.0 }, white(0xFF));
+        ui.circle(x + r, cy, r, fg(0x20));
+        ui.glyph(x + r, cy, g, if d >= 42.0 { 18.0 } else { 16.0 }, fg(0xF5));
     }
     let tx = x + d + 10.0;
     let tw = (w - (tx - x)).max(0.0);
     if let Some(s) = sub {
         let (h1, h2) = (ui.line_h(13.0, 600), ui.line_h(11.0, 400));
         let ty = cy - (h1 + h2) / 2.0;
-        ui.text(tx, ty, title, 13.0, 600, white(0xFA), tw);
-        ui.text(tx, ty + h1, s, 11.0, 400, white(0xD4), tw);
+        ui.text(tx, ty, title, 13.0, 600, fg(0xFA), tw);
+        ui.text(tx, ty + h1, s, 11.0, 400, fg_sub(0xD4), tw);
     } else {
-        ui.text_mid(tx, cy, title, 12.5, 600, white(0xFA), tw);
+        ui.text_mid(tx, cy, title, 12.5, 600, fg(0xFA), tw);
     }
+    h_text || h_dot
 }
 
-/// Large floating Liquid Glass circle toggle: solid white disc with blue glyph when ON.
+/// Large floating Liquid Glass circle toggle: solid white/accent disc when ON.
 #[allow(clippy::too_many_arguments)]
-fn tahoe_circle_btn(ui: &mut Ui, dot_id: u32, text_id: u32, x: f32, y: f32, d: f32, g: char, on: bool, tint: (u8, u8, u8, u8)) {
+fn tahoe_circle_btn(ui: &mut Ui, dot_id: u32, text_id: u32, x: f32, y: f32, d: f32, g: char, on: bool, tint: (u8, u8, u8, u8), dark: bool) -> bool {
     let r = d / 2.0;
     let hov = ui.hit(text_id, x, y, d, d);
-    ui.hit(dot_id, x, y, d, d);
+    let hdot = ui.hit(dot_id, x, y, d, d);
+    let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (18u8, 20u8, 26u8, a) };
     if on {
-        ui.circle(x + r, y + r, r, white(0xFF));
-        ui.glyph(x + r, y + r, g, 24.0, ACCENT4);
+        ui.circle(x + r, y + r, r, if dark { white(0xFF) } else { ACCENT4 });
+        ui.glyph(x + r, y + r, g, 24.0, if dark { ACCENT4 } else { white(0xFF) });
     } else {
-        ui.glass_pill(x, y, d, d, r, tint, 0x36, 0x24);
+        ui.glass_pill(x, y, d, d, r, tint, if dark { 0x36 } else { 0x48 }, if dark { 0x24 } else { 0x2E });
         if hov {
-            ui.circle(x + r, y + r, r, white(0x20));
+            ui.circle(x + r, y + r, r, fg(0x1C));
         }
-        ui.glyph(x + r, y + r, g, 23.0, white(0xFA));
+        ui.glyph(x + r, y + r, g, 23.0, fg(0xFA));
     }
+    hov || hdot
 }
 
-fn tahoe_quick_circle(ui: &mut Ui, id: u32, x: f32, y: f32, d: f32, g: char, tint: (u8, u8, u8, u8)) {
+fn tahoe_quick_circle(ui: &mut Ui, id: u32, x: f32, y: f32, d: f32, g: char, tint: (u8, u8, u8, u8), dark: bool) -> bool {
     let r = d / 2.0;
     let hov = ui.hit(id, x, y, d, d);
-    ui.glass_pill(x, y, d, d, r, tint, 0x38, 0x26);
+    let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (18u8, 20u8, 26u8, a) };
+    ui.glass_pill(x, y, d, d, r, tint, if dark { 0x38 } else { 0x48 }, if dark { 0x26 } else { 0x2E });
     if hov {
-        ui.circle(x + r, y + r, r, white(0x22));
+        ui.circle(x + r, y + r, r, fg(0x1E));
     }
-    ui.glyph(x + r, y + r, g, 22.0, white(0xFA));
+    ui.glyph(x + r, y + r, g, 22.0, fg(0xFA));
+    hov
 }
 
 /// Sleek Tahoe 26 thin horizontal slider bar inside the glass pill.
-fn tahoe_slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, v: f32) {
+fn tahoe_slider(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, v: f32, dark: bool) -> bool {
     let h = 7.0;
     let r = h / 2.0;
-    // Generous vertical hit target around the thin bar
-    ui.hit(id, x, y - 11.0, w, h + 22.0);
-    ui.fill(x, y, w, h, r, white(0x38));
+    let hov = ui.hit(id, x, y - 11.0, w, h + 22.0);
+    ui.fill(x, y, w, h, r, if dark { white(0x38) } else { (18, 20, 26, 0x28) });
     let fw = (w * v.clamp(0.0, 1.0)).max(h);
-    ui.fill(x, y, fw, h, r, white(0xFF));
+    ui.fill(x, y, fw, h, r, if dark { white(0xFF) } else { ACCENT4 });
+    hov
 }
 
 /// macOS slider (used on sub-pages): thick rounded track, white fill that never shrinks below a circle, icon inside on the left.
