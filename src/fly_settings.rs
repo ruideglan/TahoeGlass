@@ -401,15 +401,15 @@ const ID_DOCK_POS: u32 = 115;
 const ID_SEARCH: u32 = 116;
 const ID_SEARCH_CLEAR: u32 = 117;
 
-const W: f32 = 700.0;
-const COL_GAP: f32 = 22.0;
-const SWITCH_H: f32 = 36.0;
-const SLIDER_H: f32 = 56.0;
-const CHOICE_H: f32 = 44.0;
-const GROUP_R: f32 = 10.0;
-const INSET: f32 = 12.0;
+const W: f32 = 820.0;
+const COL_GAP: f32 = 26.0;
+const SWITCH_H: f32 = 34.0;
+const SLIDER_H: f32 = 50.0;
+const CHOICE_H: f32 = 40.0;
+const GROUP_R: f32 = 12.0;
+const INSET: f32 = 16.0;
 /// the title row, which drags the window
-const TITLE_H: f32 = 22.0;
+const TITLE_H: f32 = 30.0;
 
 /// The sidebar's pages: title, icon (Segoe Fluent glyph) and its tile colour.
 const PANES: [(&str, char, (u8, u8, u8)); 6] = [
@@ -421,9 +421,9 @@ const PANES: [(&str, char, (u8, u8, u8)); 6] = [
     ("General", '\u{E713}', (142, 142, 147)),
 ];
 const ID_PANE: u32 = 120; // 120 + page
-const SIDE_W: f32 = 172.0;
-/// Tall enough so Dock extras don't clip at the bottom.
-const PANE_H: f32 = 720.0;
+const SIDE_W: f32 = 212.0;
+/// Matches the wider horizontal macOS System Settings layout without clipping on 1080p screens.
+const PANE_H: f32 = 580.0;
 
 /// A page's groups: (title, rows); rows that do nothing in the current setup are left out.
 fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
@@ -642,8 +642,8 @@ impl Settings {
         let fg = |a: u8| if dark { (255u8, 255u8, 255u8, a) } else { (24u8, 26u8, 32u8, a) };
         let fg_muted = |a: u8| if dark { (175u8, 180u8, 192u8, a) } else { (98u8, 102u8, 114u8, a) };
         let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
-        let card_border = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0B) };
-        let sep_col = if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0C) };
+        let card_border = if dark { (255, 255, 255, 0x0C) } else { (0, 0, 0, 0x05) };
+        let sep_col = if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x09) };
         let ctrl_bg = if dark { (255, 255, 255, 0x18) } else { (0, 0, 0, 0x0B) };
         let ctrl_hov = if dark { (255, 255, 255, 0x28) } else { (0, 0, 0, 0x14) };
         let seg_active = if dark { (255, 255, 255, 0x46) } else { (255, 255, 255, 0xFF) };
@@ -926,9 +926,9 @@ pub(crate) fn button_red(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, text: &st
 
 /// Close, minimize, zoom: macOS window buttons at the left of the title row, their marks shown on hover.
 pub(crate) fn traffic_lights(ui: &mut Ui, cy: f32) {
-    const R: f32 = 6.0;
-    const STEP: f32 = 20.0;
-    let x0 = 2.0 + R;
+    const R: f32 = 6.8;
+    const STEP: f32 = 22.0;
+    let x0 = 4.0 + R;
     // one hover for the group, like macOS: all three marks show together
     let over: Vec<bool> = (0..3).map(|i| ui.hit(ID_CLOSE + i, x0 + i as f32 * STEP - R - 2.0, cy - R - 3.0, 2.0 * R + 4.0, 2.0 * R + 6.0)).collect();
     let hov = over.iter().any(|&h| h);
@@ -974,8 +974,8 @@ impl Content for Settings {
 
     fn left_sidebar(&self) -> Option<(f32, (u8, u8, u8, u8))> {
         let dark = self.cfg.is_dark(crate::sysctl::dark());
-        let side_bg = if dark { (0x21, 0x22, 0x27, 0xF2) } else { (0xEF, 0xEF, 0xED, 0xF7) };
-        Some((SIDE_W + 32.0, side_bg))
+        let side_bg = if dark { (0x22, 0x23, 0x28, 0xEC) } else { (0xF2, 0xF2, 0xF0, 0xF4) };
+        Some((SIDE_W + 36.0, side_bg))
     }
 
     fn char(&mut self, c: char) -> Cmd {
@@ -1022,55 +1022,52 @@ impl Content for Settings {
         let div_col = if dark { (255, 255, 255, 0x16) } else { (0, 0, 0, 0x12) };
         let pill_bg = if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x0A) };
 
-        traffic_lights(ui, TITLE_H / 2.0);
-        let ver = format!("v{}", crate::update::CURRENT);
-        let vw = ui.text_w(&ver, 11.0, 500);
-        ui.text_mid(cw - vw, TITLE_H / 2.0, &ver, 11.0, 500, fg_muted(0xD0), 0.0);
+        traffic_lights(ui, TITLE_H / 2.0 + 2.0);
 
-        // Functional live Search pill inside sidebar (pure white pill like macOS reference)
-        let sby = TITLE_H + 8.0;
-        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 27.0);
+        // Translucent macOS-style Search pill inside sidebar
+        let sby = TITLE_H + 14.0;
+        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 30.0);
         if self.search_focus {
-            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 30.0, 15.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xC0));
+            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 33.0, 16.5, (ACCENT.0, ACCENT.1, ACCENT.2, 0xB8));
         } else {
-            ui.fill(-0.8, sby - 0.8, SIDE_W + 1.6, 28.6, 14.3, if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x14) });
+            ui.fill(-0.6, sby - 0.6, SIDE_W + 1.2, 31.2, 15.6, if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x0A) });
         }
-        ui.fill(0.0, sby, SIDE_W, 27.0, 13.5, if dark { (0x2B, 0x2C, 0x33, 0xFF) } else { (255, 255, 255, 0xFF) });
-        ui.glyph(12.0, sby + 13.5, '\u{E721}', 11.0, fg_muted(0xD0));
+        ui.fill(0.0, sby, SIDE_W, 30.0, 15.0, if dark { (255, 255, 255, 0x0E) } else { (0, 0, 0, 0x08) });
+        ui.glyph(13.0, sby + 15.0, '\u{E721}', 11.5, fg_muted(0xD8));
         let query_show = if self.search.is_empty() {
             if self.search_focus { "|" } else { "Buscar" }
         } else {
             self.search.as_str()
         };
         let qcol = if self.search.is_empty() && !self.search_focus { fg_muted(0xD0) } else { fg(0xFF) };
-        ui.text_mid(26.0, sby + 13.0, query_show, 12.0, 400, qcol, SIDE_W - 48.0);
+        ui.text_mid(29.0, sby + 14.5, query_show, 12.5, 400, qcol, SIDE_W - 50.0);
         if !self.search.is_empty() {
-            ui.hit(ID_SEARCH_CLEAR, SIDE_W - 22.0, sby + 3.0, 20.0, 20.0);
-            ui.text_mid(SIDE_W - 15.0, sby + 13.0, "×", 13.0, 600, fg_muted(0xE0), 0.0);
+            ui.hit(ID_SEARCH_CLEAR, SIDE_W - 24.0, sby + 4.0, 20.0, 20.0);
+            ui.text_mid(SIDE_W - 16.0, sby + 14.5, "×", 13.5, 600, fg_muted(0xE0), 0.0);
         }
 
         // Profile / Golden Glass brand row
-        let py = sby + 36.0;
-        ui.circle(16.0, py + 15.0, 15.0, (0x34, 0xC7, 0x59, 0xFF));
-        ui.glyph(16.0, py + 15.0, '\u{E790}', 14.0, white(0xFF));
-        ui.text(38.0, py + 1.0, "Golden Glass", 13.0, 700, fg(0xFF), SIDE_W - 40.0);
-        ui.text(38.0, py + 17.0, "Personalização", 10.5, 400, fg_muted(0xD0), SIDE_W - 40.0);
+        let py = sby + 42.0;
+        ui.circle(17.0, py + 16.0, 16.0, (0x34, 0xC7, 0x59, 0xFF));
+        ui.glyph(17.0, py + 16.0, '\u{E790}', 14.5, white(0xFF));
+        ui.text(40.0, py + 1.0, "Golden Glass", 13.5, 700, fg(0xFF), SIDE_W - 42.0);
+        ui.text(40.0, py + 18.0, "Personalização", 11.0, 400, fg_muted(0xD0), SIDE_W - 42.0);
 
         let top = TITLE_H + 14.0;
         let bottom = top + PANE_H;
-        let mut sy = py + 44.0;
+        let mut sy = py + 48.0;
         for (i, &(name, icon, (r, g, b))) in PANES.iter().enumerate() {
-            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 30.0);
+            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, 33.0);
             if i == self.pane {
-                ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+                ui.fill(0.0, sy, SIDE_W, 33.0, 8.5, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
             } else if hov {
-                ui.fill(0.0, sy, SIDE_W, 30.0, 8.0, pill_bg);
+                ui.fill(0.0, sy, SIDE_W, 33.0, 8.5, pill_bg);
             }
             // Exact macOS reference sidebar icons: colored rounded-square tiles
-            ui.fill(7.0, sy + 5.0, 20.0, 20.0, 5.5, (r, g, b, 255));
-            ui.glyph(17.0, sy + 15.0, icon, 11.0, white(0xFF));
-            ui.text_mid(35.0, sy + 15.0, t(name), 13.0, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 41.0);
-            sy += 33.0;
+            ui.fill(7.0, sy + 5.5, 22.0, 22.0, 6.0, (r, g, b, 255));
+            ui.glyph(18.0, sy + 16.5, icon, 11.5, white(0xFF));
+            ui.text_mid(37.0, sy + 16.5, t(name), 13.5, if i == self.pane { 600 } else { 400 }, if i == self.pane { white(0xFF) } else { fg(0xEE) }, SIDE_W - 43.0);
+            sy += 36.0;
         }
         let due = self.restart_due();
         if due {
@@ -1081,18 +1078,19 @@ impl Content for Settings {
         }
 
         // Right content pane header: crisp "< | >" pill + bold page title (matching macOS Golden Gate)
-        let x = SIDE_W + COL_GAP + 6.0;
+        let x = SIDE_W + COL_GAP + 8.0;
         let pw = cw - x;
         let (pname, _, _) = PANES[self.pane];
-        let nav_border = if dark { (255, 255, 255, 0x1A) } else { (0, 0, 0, 0x14) };
-        let nav_bg = if dark { (255, 255, 255, 0x10) } else { (255, 255, 255, 0xFF) };
-        ui.fill(x - 0.8, top - 20.8, 57.6, 27.6, 13.8, nav_border);
-        ui.fill(x, top - 20.0, 56.0, 26.0, 13.0, nav_bg);
-        ui.glyph(x + 15.0, top - 7.0, '\u{E76B}', 10.0, fg_muted(0xC0));
-        ui.fill(x + 28.0, top - 14.0, 1.0, 14.0, 0.0, div_col);
-        ui.glyph(x + 41.0, top - 7.0, '\u{E76C}', 10.0, fg_muted(0x80));
-        ui.text_mid(x + 68.0, top - 7.0, t(pname), 16.5, 700, fg(0xFF), pw - 74.0);
-        let mut y = top + 20.0;
+        let nav_border = if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) };
+        let nav_bg = if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xFF) };
+        let hy = TITLE_H / 2.0 + 2.0;
+        ui.fill(x - 0.8, hy - 15.8, 65.6, 31.6, 15.8, nav_border);
+        ui.fill(x, hy - 15.0, 64.0, 30.0, 15.0, nav_bg);
+        ui.text_mid(x + 11.5, hy - 1.0, "‹", 18.0, 500, fg(0xE6), 0.0);
+        ui.fill(x + 32.0, hy - 8.0, 1.0, 16.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) });
+        ui.text_mid(x + 44.5, hy - 1.0, "›", 18.0, 500, fg_muted(0xA8), 0.0);
+        ui.text_mid(x + 78.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 84.0);
+        let mut y = top + 18.0;
 
         // Exact macOS Golden Gate Appearance hero card (Appearance thumbnails + Liquid Glass preview + real Tint Strength slider)
         if self.pane == 1 {
