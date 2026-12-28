@@ -118,6 +118,12 @@ pub struct Config {
     /// away with the dock until that app leaves). Exclusive full screen, which nothing can be drawn over, still
     /// sends it away.
     pub menu_bar_fullscreen: bool,
+    /// Visual appearance polarity: "auto" (follow Windows), "light", or "dark".
+    pub appearance: String,
+    /// Control Center scale multiplier (0.85 to 1.25).
+    pub cc_scale: f64,
+    /// Show "Task Manager" shortcut in the Finder/desktop menu bar.
+    pub menu_task_mgr: bool,
     /// Keys we don't know (written by a newer build) survive a save.
     extra: Map<String, Value>,
 }
@@ -130,6 +136,10 @@ pub const HIDE_DELAY_MS: (f64, f64) = (0.0, 2000.0);
 pub const SPEED: (f64, f64) = (0.25, 4.0);
 /// Settings slider range for the gap under the dock, in DIPs
 pub const DOCK_GAP: (f64, f64) = (0.0, 24.0);
+/// Control Center scale slider range.
+pub const CC_SCALE: (f64, f64) = (0.85, 1.25);
+/// `Appearance` values, in the order Settings shows them.
+pub const APPEARANCES: [&str; 3] = ["auto", "light", "dark"];
 
 /// `DockPosition` values, in the order Settings shows them.
 pub const POSITIONS: [&str; 3] = ["left", "bottom", "right"];
@@ -289,6 +299,14 @@ pub fn tint_rgb(s: &str) -> Option<(u8, u8, u8)> {
 
 impl Config {
     /// The colour laid over the dock's glass (RGBA), or None for clear glass.
+    pub fn is_dark(&self, system_dark: bool) -> bool {
+        match self.appearance.as_str() {
+            "light" => false,
+            "dark" => true,
+            _ => system_dark,
+        }
+    }
+
     pub fn dock_tint_rgba(&self, system_dark: bool) -> Option<(u8, u8, u8, u8)> {
         const DARK: (u8, u8, u8) = (36, 31, 28);
         const LIGHT: (u8, u8, u8) = (249, 247, 245);
@@ -375,6 +393,9 @@ impl Default for Config {
             window_dots: false,
             click_cycles: false,
             menu_bar_fullscreen: false, // a full-screen video keeps the whole screen unless asked
+            appearance: "auto".into(),
+            cc_scale: 1.0,
+            menu_task_mgr: true,
             extra: Map::new(),
         }
     }
@@ -461,6 +482,13 @@ impl Config {
         f("AutoHideDelay", &mut c.hide_delay_ms, HIDE_DELAY_MS.0, HIDE_DELAY_MS.1);
         f("AutoHideSpeed", &mut c.hide_speed, SPEED.0, SPEED.1);
         f("DockTintStrength", &mut c.dock_tint_strength, 0.0, 1.0);
+        f("ControlCenterScale", &mut c.cc_scale, CC_SCALE.0, CC_SCALE.1);
+        b("MenuTaskManager", &mut c.menu_task_mgr);
+        if let Some(s) = v.remove("Appearance").and_then(|x| x.as_str().map(String::from)) {
+            if APPEARANCES.contains(&s.as_str()) {
+                c.appearance = s;
+            }
+        }
         if let Some(Value::String(face)) = v.remove("InterfaceFont") {
             c.interface_font = face;
         }
@@ -593,6 +621,9 @@ impl Config {
         // written apart: one more key in the json! above overflows the macro's recursion limit
         m.insert("DockGap".into(), json!(self.dock_gap));
         m.insert("DockPosition".into(), json!(self.dock_position));
+        m.insert("Appearance".into(), json!(self.appearance));
+        m.insert("ControlCenterScale".into(), json!(self.cc_scale));
+        m.insert("MenuTaskManager".into(), json!(self.menu_task_mgr));
         m.insert("MenuBarSolidWhenMaximized".into(), json!(self.menu_bar_solid));
         Value::Object(m)
     }

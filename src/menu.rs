@@ -273,11 +273,12 @@ fn track(owner: HWND, entries: &[Entry], at: Anchor, dpi: f64, from_bar: bool) -
         gfx::saturate(&mut u, 1.6);
         u
     });
-    let dark = crate::sysctl::dark();
+    let cfg = crate::config::Config::load();
+    let dark = cfg.is_dark(crate::sysctl::dark());
     unsafe {
         let draw = |surface: &mut Option<Surface>, hover: Option<usize>| {
             if let Some(sf) = surface.as_mut() {
-                paint(sf, entries, &texts, hover, content_w, dpi, under.as_ref(), dark);
+                paint(sf, entries, &texts, hover, content_w, dpi, under.as_ref(), dark, cfg.dock_tint_rgba(dark));
                 sf.present(hwnd, x, yy);
             }
         };
@@ -351,6 +352,7 @@ fn paint(
     dpi: f64,
     under: Option<&Pixmap>,
     dark: bool,
+    user_tint: Option<(u8, u8, u8, u8)>,
 ) {
     let s = dpi as f32;
     let (pw, ph) = (sf.w as f64 / dpi - 2.0 * MARGIN, sf.h as f64 / dpi - 2.0 * MARGIN);
@@ -369,7 +371,6 @@ fn paint(
     let mut paint = Paint::default();
     paint.anti_alias = true;
     // Frosted Liquid Glass body with vibrancy and the user's configured DockTint ("Tom do vidro")
-    let user_tint = crate::config::Config::load().dock_tint_rgba(dark);
     let (tint, a0, a1, fallback) = if let Some(t) = user_tint {
         let fb = Color::from_rgba8(t.2, t.1, t.0, t.3.max(0xC8));
         (t, if dark { 0x22u8 } else { 0x52u8 }, if dark { 0x12u8 } else { 0x34u8 }, fb)

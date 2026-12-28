@@ -606,6 +606,10 @@ pub trait Content {
     fn bare_glass(&self) -> bool {
         false
     }
+    /// Extra UI scale factor applied on top of DPI (e.g., Control Center size slider).
+    fn panel_scale(&self) -> f32 {
+        1.0
+    }
     fn centered_work_area(&self) -> Option<(windows::Win32::Foundation::RECT, f64)> {
         None
     }
@@ -1131,7 +1135,7 @@ impl Flyout {
         }
         let w = self.content.width() - 2.0 * MARGIN; // the width includes the shadow margin, as in Flyout.cs
         let (padx, pady) = self.content.padding();
-        let s = self.dpi;
+        let s = self.dpi * self.content.panel_scale();
         // measure pass: draw into a scratch pixmap sized for the tallest panel, keep the height
         let cw = w - 2.0 * padx;
         let max_h = 1000.0; // the tallest a panel measures; a shorter screen cuts it further below
@@ -1182,8 +1186,9 @@ impl Flyout {
         } else if !self.window {
             // Non-window flyouts (Wi-Fi selector, Bluetooth, Battery, Sound, Display, Clock) share the same
             // live Liquid Glass + vibrancy + user's DockTint ("Tom do vidro") as Control Center.
-            let dark = crate::sysctl::dark();
-            let user_tint = crate::config::Config::load().dock_tint_rgba(dark);
+            let cfg = crate::config::Config::load();
+            let dark = cfg.is_dark(crate::sysctl::dark());
+            let user_tint = cfg.dock_tint_rgba(dark);
             if self.under.as_ref().is_none_or(|u| u.width() != pw || u.height() != total_h) {
                 let mut u = gfx::capture_screen(x, y, pw, total_h).or_else(|| {
                     let mut p = Pixmap::new(pw, total_h)?;

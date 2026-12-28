@@ -303,6 +303,9 @@ impl Content for ControlCenter {
     fn bare_glass(&self) -> bool {
         self.page == Page::Main
     }
+    fn panel_scale(&self) -> f32 {
+        crate::config::Config::load().cc_scale.clamp(0.85, 1.25) as f32
+    }
     fn period_ms(&self) -> u32 {
         2000
     }
@@ -509,11 +512,10 @@ impl ControlCenter {
         let w = ui.w; // 312.0
         let gap = 12.0;
         let col = (w - gap) / 2.0; // 150.0
-        // Respect the user's configured "Tom do vidro" (DockTint / DockTintColor / DockTintStrength)
-        let dark = crate::sysctl::dark();
-        let tint = crate::config::Config::load()
-            .dock_tint_rgba(dark)
-            .unwrap_or((0x1C, 0x2E, 0x46, 0x36));
+        // Respect the user's configured "Tom do vidro" and "Appearance" polarity
+        let cfg = crate::config::Config::load();
+        let dark = cfg.is_dark(crate::sysctl::dark());
+        let tint = cfg.dock_tint_rgba(dark).unwrap_or((0x1C, 0x2E, 0x46, 0x36));
         let (a0, a1) = (0x24, 0x10);
 
         // Top row:

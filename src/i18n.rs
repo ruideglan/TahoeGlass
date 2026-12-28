@@ -351,6 +351,10 @@ fn pt_br(s: &str) -> Option<&'static str> {
         "Use Arke as Finder" => "Usar Arke como Finder",
         "Nothing Playing" => "Nada reproduzindo",
         "Edit Controls" => "Editar Controles",
+        "Appearance" => "Aparência",
+        "Control Center size" => "Tamanho da Central de Controle",
+        "Task Manager in desktop menu" => "Gerenciador de Tarefas no menu da área de trabalho",
+        "Task Manager" => "Gerenciador de Tarefas",
         // Wi-Fi
         "Wi-Fi is off" => "Wi-Fi desligado",
         "Searching…" => "Procurando…",

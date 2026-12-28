@@ -949,12 +949,19 @@ impl MenuBar {
         let app = self.display_app_name().to_string();
         match item {
             Item::Logo => self.system_menu(),
-            Item::App => split(vec![
-                (Entry::item(crate::i18n::fill("Hide {}", &app)), Do::HideApp),
-                (Entry::item("Hide Others"), Do::HideOthers),
-                (Entry::Sep, Do::None),
-                (Entry::item(crate::i18n::fill("Quit {}", &app)), Do::QuitApp),
-            ]),
+            Item::App => {
+                let mut rows = vec![
+                    (Entry::item(crate::i18n::fill("Hide {}", &app)).icon('\u{E70A}'), Do::HideApp),
+                    (Entry::item("Hide Others").icon('\u{E70B}'), Do::HideOthers),
+                ];
+                if app == "Finder" && crate::config::Config::load().menu_task_mgr {
+                    rows.push((Entry::Sep, Do::None));
+                    rows.push((Entry::item("Task Manager").icon('\u{E9D9}').gesture("Ctrl+Shift+Esc"), Do::Launch("taskmgr.exe")));
+                }
+                rows.push((Entry::Sep, Do::None));
+                rows.push((Entry::item(crate::i18n::fill("Quit {}", &app)).icon('\u{E8BB}'), Do::QuitApp));
+                split(rows)
+            }
             Item::Menu("File") => split(vec![
                 (Entry::item("New Window").icon('\u{E8A7}').gesture("Ctrl+N"), Do::Keys(&[VK_CONTROL, b'N'])),
                 (Entry::item("New Tab").icon('\u{E710}').gesture("Ctrl+T"), Do::Keys(&[VK_CONTROL, b'T'])),

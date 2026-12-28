@@ -79,6 +79,12 @@ pub enum Key {
     MenuBarFullscreen,
     /// Alt+` cycles through an app's windows while the switcher is on
     AltBacktick,
+    /// index into config::APPEARANCES (0 auto, 1 light, 2 dark)
+    Appearance,
+    /// Control Center scale slider (0.85..=1.25)
+    ControlCenterScale,
+    /// Show Task Manager in the Finder/desktop menu bar
+    MenuTaskMgr,
 }
 
 pub enum Change {
@@ -102,7 +108,8 @@ const PREVIEWS: [&str; 2] = ["fan", "picker"];
 const PREVIEW_NAMES: [&str; 2] = ["Fan", "Previews"];
 const POS_NAMES: [&str; 3] = ["Left", "Bottom", "Right"];
 /// the choice rows, in the order their option ids are numbered (ID_CHOICE + 10 * row + option)
-const CHOICES: [Key; 5] = [Key::LaunchpadStyle, Key::Seasonal, Key::DockTint, Key::DockTintColor, Key::WindowPreview];
+const CHOICES: [Key; 6] = [Key::LaunchpadStyle, Key::Seasonal, Key::DockTint, Key::DockTintColor, Key::WindowPreview, Key::Appearance];
+const APPEARANCE_NAMES: [&str; 3] = ["Auto", "Light", "Dark"];
 const TINT_NAMES: [&str; 5] = ["None", "Auto", "Dark", "Light", "Colour"];
 const TINT_COLOR_NAMES: [&str; 6] = ["Blue", "Purple", "Pink", "Orange", "Green", "Custom…"];
 /// Tint colour option that opens the Windows colour picker (any colour)
@@ -209,6 +216,19 @@ pub fn apply(c: &mut Config, k: Key, v: f64) -> bool {
             c.dock_tint_strength = s;
             return changed;
         }
+        Key::Appearance => {
+            let s = config::APPEARANCES[(v.round() as usize).min(config::APPEARANCES.len() - 1)];
+            let changed = c.appearance != s;
+            c.appearance = s.into();
+            return changed;
+        }
+        Key::ControlCenterScale => {
+            let s = ((v * 20.0).round() / 20.0).clamp(config::CC_SCALE.0, config::CC_SCALE.1);
+            let changed = (c.cc_scale - s).abs() > f64::EPSILON;
+            c.cc_scale = s;
+            return changed;
+        }
+        Key::MenuTaskMgr => Some(&mut c.menu_task_mgr),
         Key::Snow => Some(&mut c.snow),
         Key::AutoHide => Some(&mut c.auto_hide),
         Key::Recents => Some(&mut c.show_recents),
@@ -360,12 +380,14 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
         }
         1 => {
             let mut glass = vec![
+                Row::Choice(Key::Appearance, "Appearance", &APPEARANCE_NAMES),
                 Row::Switch(Key::LiveGlass, "Show windows through the glass"),
                 Row::Switch(Key::Tiles, "Icons on rounded tiles"),
                 Row::Choice(Key::DockTint, "Glass tint", &TINT_NAMES),
             ];
             if c.dock_tint == "color" { glass.push(Row::Swatches(Key::DockTintColor, "Tint colour")); }
             if c.dock_tint != "none" { glass.push(Row::Slider(Key::DockTintStrength, "Tint strength", 0.0, 1.0)); }
+            glass.push(Row::Slider(Key::ControlCenterScale, "Control Center size", config::CC_SCALE.0, config::CC_SCALE.1));
             v.push(("Glass", glass));
             v.push(("", vec![Row::Dropdown(Key::InterfaceFont), Row::Choice(Key::LaunchpadStyle, "All apps", &STYLE_NAMES)]));
             let mut xmas = vec![Row::Choice(Key::Seasonal, "Christmas theme", &SEASON_NAMES)];
@@ -381,6 +403,7 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
                 if c.ai_usage { bar.push(Row::Switch(Key::ClaudeOAuth, "Claude limits from your Claude login")); }
                 bar.push(Row::Switch(Key::MenuBarSolid, "Solid menu bar when a window is maximized"));
                 bar.push(Row::Switch(Key::MenuBarFullscreen, "Menu bar over full-screen apps"));
+                bar.push(Row::Switch(Key::MenuTaskMgr, "Task Manager in desktop menu"));
             }
             v.push(("", bar));
             v.push(("", vec![Row::Switch(Key::HideTaskbar, "Hide the Windows taskbar")]));
@@ -682,6 +705,9 @@ fn value_of(c: &Config, k: Key) -> f64 {
         // a #RRGGBB from config.json highlights none of the named ones
         Key::DockTintColor => config::TINT_COLORS.iter().position(|(n, _)| n.eq_ignore_ascii_case(&c.dock_tint_color)).map_or(TINT_CUSTOM as f64, |i| i as f64),
         Key::DockTintStrength => c.dock_tint_strength,
+        Key::Appearance => config::APPEARANCES.iter().position(|l| *l == c.appearance).unwrap_or(0) as f64,
+        Key::ControlCenterScale => c.cc_scale,
+        Key::MenuTaskMgr => b(c.menu_task_mgr),
         Key::DockGap => c.dock_gap,
         Key::Snow => b(c.snow),
         Key::AutoHide => b(c.auto_hide),
@@ -720,13 +746,14 @@ fn note_h(ui: &Ui, s: &str, w: f32) -> f32 {
     lines.len() as f32 * ui.line_h(11.5, 400) + 16.0
 }
 
-const ALL: [Key; 49] = [
+const ALL: [Key; 52] = [
     Key::IconSize, Key::Magnify, Key::AutoHide, Key::Recents, Key::WindowFan, Key::Downloads, Key::Batteries, Key::Tiles, Key::Badges,
     Key::HideTaskbar, Key::MenuBar, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::UseArke, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
     Key::TrayIcons, Key::SecondaryDocks, Key::Genie, Key::GenieMs, Key::MagnifySpeed, Key::HideDelay, Key::HideSpeed, Key::ReduceMotion,
     Key::Language, Key::InterfaceFont, Key::LaunchpadStyle, Key::Seasonal, Key::Snow, Key::LiveGlass, Key::LaunchBounce, Key::BounceUntilOpened,
     Key::DockTint, Key::DockTintColor, Key::DockTintStrength, Key::DockGap, Key::DockPosition, Key::MenuBarSolid,
     Key::FullscreenReveal, Key::WindowPreview, Key::WindowDots, Key::ClickCycles, Key::MenuBarFullscreen,
+    Key::Appearance, Key::ControlCenterScale, Key::MenuTaskMgr,
 ];
 
 fn id_of(k: Key) -> u32 {
