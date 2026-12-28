@@ -1045,13 +1045,13 @@ impl Dock {
         // Only reveal when the pointer overlaps the Dock's own span (not the empty corners of the screen edge).
         let (start, end) = match self.edge() {
             DockEdge::Bottom => {
-                let s = self.display.rect.left + (self.plate_left * self.dpi).round() as i32;
-                let e = s + (self.plate_w * self.dpi).round() as i32;
+                let s = ((self.win_x() + self.plate_left) * self.dpi).round() as i32;
+                let e = ((self.win_x() + self.plate_left + self.plate_w) * self.dpi).round() as i32;
                 (s, e)
             }
             DockEdge::Left | DockEdge::Right => {
-                let s = self.display.rect.top + (self.plate_left * self.dpi).round() as i32;
-                let e = s + (self.plate_w * self.dpi).round() as i32;
+                let s = ((self.win_y() + self.plate_left) * self.dpi).round() as i32;
+                let e = ((self.win_y() + self.plate_left + self.plate_w) * self.dpi).round() as i32;
                 (s, e)
             }
         };
@@ -2074,10 +2074,23 @@ impl Dock {
             Some(i) => {
                 let it = &self.items[i];
                 if it.key == "dock_clock" {
+                    let dark = self.cfg.is_dark(self.system_dark);
+                    let pv_px = (64.0 * self.dpi).round().max(48.0) as u32;
+                    let show_txt = self.cfg.dock_clock_show_text;
                     add(Entry::item("Abrir Relógio"), Some(Do::Launch));
                     add(Entry::Sep, None);
-                    add(Entry::item("Exibir dia/data").checked(self.cfg.dock_clock_show_text), Some(Do::ClockToggleText));
-                    add(Entry::item("Estilos com prévia visual…"), Some(Do::Settings));
+                    for &(code, label) in &[
+                        ("analog", "Analógico"),
+                        ("digital_minimal", "Minimalista"),
+                        ("digital_inline", "Digital (hh:mm)"),
+                        ("digital_flip", "Flip"),
+                        ("digital_neon", "Neon"),
+                    ] {
+                        let pv = crate::dock_extras::clock_icon_ex(pv_px, code, dark, show_txt);
+                        add(Entry::item(label).checked(self.cfg.dock_clock == code).preview(pv), Some(Do::ClockStyle(code)));
+                    }
+                    add(Entry::Sep, None);
+                    add(Entry::item("Exibir dia/data").checked(show_txt), Some(Do::ClockToggleText));
                     add(Entry::Sep, None);
                     add(Entry::item("Remover da Dock"), Some(Do::ClockStyle("off")));
                 } else if it.stack {
@@ -3066,7 +3079,7 @@ impl Dock {
             let _ = (paint, grad);
             if self.cfg.festive() && self.cfg.snow && !vertical {
                 // Christmas: snow lying along the top of the dock (the pointer brushes it off)
-                self.snow.draw(&mut pm, base, crate::dock_snow::Plate { left: pl, top: pt, width: pwid, radius: RADIUS as f32 }, !self.system_dark);
+                self.snow.draw_themed(&mut pm, base, crate::dock_snow::Plate { left: pl, top: pt, width: pwid, radius: RADIUS as f32 }, !self.system_dark, &self.cfg.seasonal);
             }
         }
         for &sx in &self.seps {
@@ -3234,7 +3247,7 @@ impl Dock {
             }
         }
 
-        if self.cfg.festive() && self.cfg.snow && !vertical {
+        if self.cfg.festive() && self.cfg.snow && !vertical && matches!(self.cfg.seasonal.as_str(), "auto" | "on" | "christmas") {
             self.snow.draw_flakes(&mut pm, base, self.win_h as f32, !self.system_dark);
         }
         }

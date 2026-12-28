@@ -335,9 +335,222 @@ impl Pile {
         Some((cap, db.finish()))
     }
 
-    /// Draw the drift (light: the glass behind is pale, so it gets a cool shade and a firmer outline to stay
-    /// visible against it). Colours are BGRA.
+    /// Draw the seasonal top-edge decoration (light: pale glass behind). Colours are BGRA.
     pub fn draw(&self, pm: &mut PixmapMut, base: Transform, p: Plate, light: bool) {
+        self.draw_themed(pm, base, p, light, "christmas");
+    }
+
+    pub fn draw_themed(&self, pm: &mut PixmapMut, base: Transform, p: Plate, light: bool, theme: &str) {
+        match theme {
+            "newyear" => {
+                // Festive golden champagne garland lights + confetti strip
+                let (x0, x1) = p.span();
+                let mut paint = Paint { anti_alias: true, ..Default::default() };
+                // Subtle golden wire along the top edge
+                let mut wire = PathBuilder::new();
+                let mut x = x0 + 8.0;
+                wire.move_to(x, p.edge(x) - 1.5);
+                let step = 28.0;
+                while x + step <= x1 - 8.0 {
+                    let mid = x + step * 0.5;
+                    let nx = x + step;
+                    wire.quad_to(mid, p.edge(mid) + 5.0, nx, p.edge(nx) - 1.5);
+                    x = nx;
+                }
+                if let Some(wp) = wire.finish() {
+                    paint.set_color(Color::from_rgba8(0x38, 0xA8, 0xE8, 0xC0));
+                    pm.stroke_path(&wp, &paint, &Stroke { width: 1.0, ..Default::default() }, base, None);
+                }
+                let palette = [
+                    (0x37, 0xD4, 0xFF), // gold (BGRA)
+                    (0x9E, 0xE6, 0xFF), // champagne
+                    (0xFF, 0xFF, 0xFF), // white sparkle
+                    (0x52, 0x9C, 0xFF), // amber
+                ];
+                let mut bx = x0 + 18.0;
+                let mut idx = 0usize;
+                while bx < x1 - 16.0 {
+                    let by = p.edge(bx) + 1.5 + ((idx as f32 * 1.4).sin() * 1.5);
+                    let (b, g, r) = palette[idx % palette.len()];
+                    if let Some(glow) = PathBuilder::from_circle(bx, by, 5.2) {
+                        paint.set_color(Color::from_rgba8(b, g, r, 0x45));
+                        pm.fill_path(&glow, &paint, FillRule::Winding, base, None);
+                    }
+                    if let Some(bulb) = PathBuilder::from_circle(bx, by, 2.5) {
+                        paint.set_color(Color::from_rgba8(b, g, r, 0xFF));
+                        pm.fill_path(&bulb, &paint, FillRule::Winding, base, None);
+                    }
+                    bx += 28.0;
+                    idx += 1;
+                }
+                return;
+            }
+            "easter" => {
+                // Soft green grass ribbon + pastel painted Easter eggs peeking over the edge
+                let (x0, x1) = p.span();
+                let mut paint = Paint { anti_alias: true, ..Default::default() };
+                // Grass tufts
+                let mut gb = PathBuilder::new();
+                let mut gx = x0 + 10.0;
+                while gx < x1 - 10.0 {
+                    let gy = p.edge(gx) + 1.0;
+                    gb.move_to(gx, gy);
+                    gb.line_to(gx + 3.0, gy - 5.5);
+                    gb.line_to(gx + 6.0, gy);
+                    gx += 9.0;
+                }
+                if let Some(grass) = gb.finish() {
+                    paint.set_color(Color::from_rgba8(0x5A, 0xC8, 0x5E, 0xEE));
+                    pm.fill_path(&grass, &paint, FillRule::Winding, base, None);
+                }
+                let eggs = [
+                    (0xB8, 0xA8, 0xFF), // pastel pink (BGRA)
+                    (0xFF, 0xD8, 0x8A), // baby blue
+                    (0x8E, 0xE8, 0xFF), // butter yellow
+                    (0xFF, 0xB8, 0xD8), // lavender
+                    (0xB0, 0xF0, 0xA8), // mint
+                ];
+                let mut ex = x0 + 28.0;
+                let mut i = 0usize;
+                while ex < x1 - 24.0 {
+                    let ey = p.edge(ex) - 2.0;
+                    let (b, g, r) = eggs[i % eggs.len()];
+                    if let Some(c) = PathBuilder::from_circle(ex, ey, 4.6) {
+                        paint.set_color(Color::from_rgba8(b, g, r, 0xFF));
+                        pm.fill_path(&c, &paint, FillRule::Winding, base, None);
+                        // tiny white stripe on egg
+                        let mut sb = PathBuilder::new();
+                        sb.move_to(ex - 4.0, ey);
+                        sb.line_to(ex + 4.0, ey);
+                        if let Some(stripe) = sb.finish() {
+                            paint.set_color(Color::from_rgba8(0xFF, 0xFF, 0xFF, 0xCC));
+                            pm.stroke_path(&stripe, &paint, &Stroke { width: 1.4, ..Default::default() }, base, None);
+                        }
+                    }
+                    ex += 54.0;
+                    i += 1;
+                }
+                return;
+            }
+            "cats" => {
+                // Cute little cat silhouettes & paw prints peeking over the Dock's top edge
+                let (x0, x1) = p.span();
+                let mut paint = Paint { anti_alias: true, ..Default::default() };
+                let fur_cols = [
+                    (0x28, 0x28, 0x2E), // tuxedo dark
+                    (0x52, 0x9C, 0xE8), // ginger tabby (BGRA)
+                    (0x98, 0x98, 0xA4), // grey British
+                ];
+                let mut cx = x0 + 36.0;
+                let mut idx = 0usize;
+                while cx < x1 - 32.0 {
+                    let cy = p.edge(cx) + 1.0;
+                    let (b, g, r) = fur_cols[idx % fur_cols.len()];
+                    // Head dome
+                    if let Some(head) = PathBuilder::from_circle(cx, cy - 1.5, 6.2) {
+                        paint.set_color(Color::from_rgba8(b, g, r, 0xF5));
+                        pm.fill_path(&head, &paint, FillRule::Winding, base, None);
+                    }
+                    // Left & right ears
+                    let mut eb = PathBuilder::new();
+                    eb.move_to(cx - 6.0, cy - 3.5);
+                    eb.line_to(cx - 7.5, cy - 11.5);
+                    eb.line_to(cx - 1.2, cy - 6.2);
+                    eb.close();
+                    eb.move_to(cx + 6.0, cy - 3.5);
+                    eb.line_to(cx + 7.5, cy - 11.5);
+                    eb.line_to(cx + 1.2, cy - 6.2);
+                    eb.close();
+                    if let Some(ears) = eb.finish() {
+                        paint.set_color(Color::from_rgba8(b, g, r, 0xF5));
+                        pm.fill_path(&ears, &paint, FillRule::Winding, base, None);
+                    }
+                    // Little glowing eyes
+                    paint.set_color(Color::from_rgba8(0x66, 0xEE, 0xFF, 0xFF));
+                    if let Some(el) = PathBuilder::from_circle(cx - 2.3, cy - 2.8, 1.1) {
+                        pm.fill_path(&el, &paint, FillRule::Winding, base, None);
+                    }
+                    if let Some(er) = PathBuilder::from_circle(cx + 2.3, cy - 2.8, 1.1) {
+                        pm.fill_path(&er, &paint, FillRule::Winding, base, None);
+                    }
+                    // Little paw print beside the cat
+                    if cx + 38.0 < x1 - 24.0 {
+                        let px = cx + 38.0;
+                        let py = p.edge(px) + 0.5;
+                        paint.set_color(Color::from_rgba8(0xC0, 0xA8, 0xFF, 0xB8));
+                        if let Some(pad) = PathBuilder::from_circle(px, py, 2.0) {
+                            pm.fill_path(&pad, &paint, FillRule::Winding, base, None);
+                        }
+                        for &(dx, dy) in &[(-2.2, -2.5), (0.0, -3.2), (2.2, -2.5)] {
+                            if let Some(toe) = PathBuilder::from_circle(px + dx, py + dy, 0.9) {
+                                pm.fill_path(&toe, &paint, FillRule::Winding, base, None);
+                            }
+                        }
+                    }
+                    cx += 82.0;
+                    idx += 1;
+                }
+                return;
+            }
+            "robots" => {
+                // Sleek neon-cyan circuit track & mini robot heads peeking over the top edge
+                let (x0, x1) = p.span();
+                let mut paint = Paint { anti_alias: true, ..Default::default() };
+                // Circuit track line
+                let mut track = PathBuilder::new();
+                track.move_to(x0 + 8.0, p.edge(x0 + 8.0));
+                track.line_to(x1 - 8.0, p.edge(x1 - 8.0));
+                if let Some(tp) = track.finish() {
+                    paint.set_color(Color::from_rgba8(0xF8, 0xBD, 0x38, 0xB0));
+                    pm.stroke_path(&tp, &paint, &Stroke { width: 1.5, ..Default::default() }, base, None);
+                }
+                let mut rx = x0 + 34.0;
+                let mut idx = 0usize;
+                while rx < x1 - 30.0 {
+                    let ry = p.edge(rx) - 1.0;
+                    // Antenna
+                    let mut ab = PathBuilder::new();
+                    ab.move_to(rx, ry - 9.0);
+                    ab.line_to(rx, ry - 14.0);
+                    if let Some(ap) = ab.finish() {
+                        paint.set_color(Color::from_rgba8(0xD0, 0xD4, 0xDC, 0xEE));
+                        pm.stroke_path(&ap, &paint, &Stroke { width: 1.1, ..Default::default() }, base, None);
+                    }
+                    let tip_col = if idx % 2 == 0 { (0xFF, 0xC4, 0x38) } else { (0x3A, 0x9E, 0xFF) };
+                    if let Some(tip) = PathBuilder::from_circle(rx, ry - 14.5, 1.7) {
+                        paint.set_color(Color::from_rgba8(tip_col.0, tip_col.1, tip_col.2, 0xFF));
+                        pm.fill_path(&tip, &paint, FillRule::Winding, base, None);
+                    }
+                    // Rounded metallic robot head
+                    if let Some(head) = crate::gfx::rrect(rx - 7.5, ry - 9.5, 15.0, 10.5, 3.0) {
+                        paint.set_color(Color::from_rgba8(0x52, 0x48, 0x42, 0xF5));
+                        pm.fill_path(&head, &paint, FillRule::Winding, base, None);
+                    }
+                    // Visor eyes
+                    paint.set_color(Color::from_rgba8(tip_col.0, tip_col.1, tip_col.2, 0xFF));
+                    if let Some(el) = PathBuilder::from_circle(rx - 3.0, ry - 4.5, 1.5) {
+                        pm.fill_path(&el, &paint, FillRule::Winding, base, None);
+                    }
+                    if let Some(er) = PathBuilder::from_circle(rx + 3.0, ry - 4.5, 1.5) {
+                        pm.fill_path(&er, &paint, FillRule::Winding, base, None);
+                    }
+                    // Circuit LED dots between robots
+                    if rx + 36.0 < x1 - 24.0 {
+                        paint.set_color(Color::from_rgba8(0xF8, 0xBD, 0x38, 0xD8));
+                        if let Some(d1) = PathBuilder::from_circle(rx + 28.0, ry + 1.0, 1.6) {
+                            pm.fill_path(&d1, &paint, FillRule::Winding, base, None);
+                        }
+                        if let Some(d2) = PathBuilder::from_circle(rx + 42.0, ry + 1.0, 1.6) {
+                            pm.fill_path(&d2, &paint, FillRule::Winding, base, None);
+                        }
+                    }
+                    rx += 78.0;
+                    idx += 1;
+                }
+                return;
+            }
+            _ => {}
+        }
         let Some((cap, icicles)) = self.paths(p) else { return };
         let mut paint = Paint { anti_alias: true, ..Default::default() };
         // a soft shadow under it

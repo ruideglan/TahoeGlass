@@ -123,6 +123,8 @@ pub enum Change {
     EditWidgets(usize),
     /// Persist and hot-reload custom keyboard shortcut remaps.
     SyncRemaps(Vec<config::KeyRemap>),
+    /// Persist and immediately redraw Menu Bar status icons order.
+    SyncStatusOrder(Vec<String>),
 }
 
 const STYLES: [&str; 2] = ["apps", "classic"];
@@ -448,14 +450,14 @@ const ID_REMAP_DEL: u32 = 640; // 640..672
 const ID_REMAP_TARGET: u32 = 680; // 680..712
 const ID_REMAP_BROWSE: u32 = 720; // 720..752
 
-/// Exact 1:1 square visible panel: W - 2*MARGIN = 680, TITLE_H + 14 + PANE_H + 28 = 680.
-const W: f32 = 706.0;
-const COL_GAP: f32 = 24.0;
+/// Exact 1:1 square visible panel: W - 2*MARGIN = 620, TITLE_H + 14 + PANE_H + 28 = 620.
+const W: f32 = 646.0;
+const COL_GAP: f32 = 20.0;
 const SWITCH_H: f32 = 34.0;
 const SLIDER_H: f32 = 50.0;
 const CHOICE_H: f32 = 40.0;
 const GROUP_R: f32 = 12.0;
-const INSET: f32 = 16.0;
+const INSET: f32 = 14.0;
 /// the title row, which drags the window
 const TITLE_H: f32 = 30.0;
 
@@ -473,9 +475,9 @@ const PANES: [(&str, u8, (u8, u8, u8)); 10] = [
     ("General", 9, (142, 142, 147)),
 ];
 const ID_PANE: u32 = 120; // 120 + page
-const SIDE_W: f32 = 198.0;
-/// Exact 1:1 square height so visible panel is 680 × 680 DIP.
-const PANE_H: f32 = 608.0;
+const SIDE_W: f32 = 190.0;
+/// Exact 1:1 square height so visible panel is 620 × 620 DIP (fits cleanly on 1080p@150%).
+const PANE_H: f32 = 548.0;
 
 /// Custom vector icons matching the macOS 27 System Settings sidebar screenshot.
 fn draw_macos_icon(ui: &mut Ui, id: u8, x: f32, y: f32, sz: f32, (r, g, b): (u8, u8, u8)) {
@@ -1559,42 +1561,12 @@ impl Content for Settings {
                         }
                         let cx = tx + tw / 2.0;
                         let cy = y + th / 2.0;
-                        match style {
-                            "off" => {
-                                ui.outline(cx - 10.0, cy - 10.0, 20.0, 20.0, 10.0, 1.6, fg_muted(0x88));
-                                ui.line(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0, 1.6, fg_muted(0x88));
-                            }
-                            "analog" => {
-                                ui.circle(cx, cy, 16.0, if dark { white(0x16) } else { (0, 0, 0, 0x08) });
-                                ui.outline(cx - 16.0, cy - 16.0, 32.0, 32.0, 16.0, 1.4, fg(0xE0));
-                                ui.line(cx, cy, cx, cy - 10.0, 1.6, fg(0xF5));
-                                ui.line(cx, cy, cx + 7.5, cy + 3.0, 1.4, fg(0xF5));
-                                ui.line(cx, cy, cx - 5.0, cy + 8.0, 1.0, (0xFF, 0x55, 0x45, 255));
-                            }
-                            "digital_minimal" => {
-                                ui.text_mid(cx - 9.0, cy - 8.0, "15", 13.0, 700, fg(0xF5), 0.0);
-                                ui.text_mid(cx - 9.0, cy + 8.0, "06", 13.0, 400, fg_muted(0xCC), 0.0);
-                            }
-                            "digital_inline" => {
-                                ui.fill(cx - 22.0, cy - 11.0, 44.0, 22.0, 6.0, if dark { white(0x12) } else { (0, 0, 0, 0x07) });
-                                let lbl = "15:06";
-                                let lw = ui.text_w(lbl, 11.5, 700);
-                                ui.text_mid(cx - lw / 2.0, cy, lbl, 11.5, 700, fg(0xF5), 0.0);
-                            }
-                            "digital_flip" => {
-                                ui.fill(cx - 19.0, cy - 10.0, 17.0, 20.0, 4.0, (0x1B, 0x1D, 0x24, 0xFF));
-                                ui.fill(cx + 2.0, cy - 10.0, 17.0, 20.0, 4.0, (0x1B, 0x1D, 0x24, 0xFF));
-                                ui.text_mid(cx - 16.5, cy, "15", 9.5, 700, white(0xF5), 0.0);
-                                ui.text_mid(cx + 4.5, cy, "06", 9.5, 700, white(0xF5), 0.0);
-                                ui.fill(cx - 19.0, cy - 0.4, 38.0, 0.8, 0.0, (0, 0, 0, 0xAA));
-                            }
-                            "digital_neon" => {
-                                ui.fill(cx - 22.0, cy - 12.0, 44.0, 24.0, 6.0, (0x0E, 0x12, 0x1E, 0xFF));
-                                let lbl = "15:06";
-                                let lw = ui.text_w(lbl, 11.0, 700);
-                                ui.text_mid(cx - lw / 2.0, cy, lbl, 11.0, 700, (0x38, 0xE8, 0xFF, 255), 0.0);
-                            }
-                            _ => {}
+                        if style == "off" {
+                            ui.outline(cx - 10.0, cy - 10.0, 20.0, 20.0, 10.0, 1.6, fg_muted(0x88));
+                            ui.line(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0, 1.6, fg_muted(0x88));
+                        } else if let Some(pv) = crate::dock_extras::clock_icon_ex(96, style, dark, self.cfg.dock_clock_show_text) {
+                            let isz = 38.0;
+                            ui.image(&pv, cx - isz / 2.0, cy - isz / 2.0, isz, isz);
                         }
                     }
                     y += th + 14.0;
@@ -1877,17 +1849,17 @@ impl Content for Settings {
         if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
             if let Some(cur) = self.status_drag {
                 let len = self.cfg.menu_status_order.len();
-                let target = if fx < -0.25 && cur > 0 {
-                    Some(cur - 1)
-                } else if fx > 1.25 && cur + 1 < len {
-                    Some(cur + 1)
-                } else {
-                    None
-                };
-                if let Some(t) = target {
-                    self.cfg.menu_status_order.swap(cur, t);
-                    self.status_drag = Some(t);
-                    self.status_flash = Some((t, std::time::Instant::now()));
+                let start_idx = (id - ID_STATUS_ITEM) as isize;
+                // Compute target slot from drag offset relative to the originally grabbed chip
+                let delta = (fx - 0.5).round() as isize;
+                let desired = (start_idx + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
+                if desired != cur && desired < len {
+                    let item = self.cfg.menu_status_order.remove(cur);
+                    self.cfg.menu_status_order.insert(desired, item);
+                    self.status_drag = Some(desired);
+                    self.status_flash = Some((desired, std::time::Instant::now()));
+                    self.cfg.save();
+                    push(Ev::Settings(Change::SyncStatusOrder(self.cfg.menu_status_order.clone())));
                 }
             }
             return;
@@ -1899,6 +1871,7 @@ impl Content for Settings {
         if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
             if self.status_drag.take().is_some() {
                 self.cfg.save();
+                push(Ev::Settings(Change::SyncStatusOrder(self.cfg.menu_status_order.clone())));
             }
             return;
         }
@@ -2133,15 +2106,7 @@ impl Content for Settings {
                 self.set(Key::DockClock, idx as f64, true);
             }
             id if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) => {
-                // Click fallback: swap right (wraps to start) so single clicks also work effortlessly
-                let idx = (id - ID_STATUS_ITEM) as usize;
-                let len = self.cfg.menu_status_order.len();
-                if idx < len && len > 1 {
-                    let target = if idx + 1 < len { idx + 1 } else { 0 };
-                    self.cfg.menu_status_order.swap(idx, target);
-                    self.cfg.save();
-                    self.status_flash = Some((target, std::time::Instant::now()));
-                }
+                // Drag-only reordering: a plain click must never randomly swap icons.
             }
             _ if (ID_PANE..ID_PANE + PANES.len() as u32).contains(&id) => {
                 let next = (id - ID_PANE) as usize;

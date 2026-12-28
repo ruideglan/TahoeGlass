@@ -27,8 +27,8 @@ const ID_GLASS: u32 = 1620;
 const ID_POS: u32 = 1630;
 const ID_RESET: u32 = 1700;
 const ID_DONE: u32 = 1701;
-const ID_BACK: u32 = 1702;
 const ID_NOTEPAD: u32 = 1702;
+const ID_BACK: u32 = 1703;
 const ID_CLOSE: u32 = 110; // the traffic lights, as in Settings
 const ID_MIN: u32 = 111;
 const ID_ZOOM: u32 = 112;
@@ -375,13 +375,16 @@ impl Content for EditWidgets {
         let cw = ui.w;
         let col = (cw - COL_GAP) / 2.0;
         traffic_lights(ui, TITLE_H / 2.0);
-        let back_lbl = "‹ Configurações";
-        let back_w = ui.text_w(back_lbl, 12.0, 500) + 16.0;
-        let back_x = 80.0;
-        if ui.hit(ID_BACK, back_x, 2.0, back_w, TITLE_H - 4.0) {
-            ui.fill(back_x, 2.0, back_w, TITLE_H - 4.0, 6.0, Self::ctrl_bg(0x22, 0x10));
+        // Apple-style '<' chevron back button
+        let back_x = 76.0;
+        let back_w = 28.0;
+        let cy = TITLE_H / 2.0;
+        if ui.hit(ID_BACK, back_x, 0.0, back_w, TITLE_H) {
+            ui.fill(back_x, 1.0, back_w, TITLE_H - 2.0, 7.0, Self::ctrl_bg(0x22, 0x10));
         }
-        ui.text_mid(back_x + 8.0, TITLE_H / 2.0, back_lbl, 12.0, 500, (0x0A, 0x84, 0xFF, 255), 0.0);
+        let col = Self::fg(0xE0);
+        ui.line(back_x + 17.0, cy - 6.0, back_x + 10.5, cy, 1.9, col);
+        ui.line(back_x + 10.5, cy, back_x + 17.0, cy + 6.0, 1.9, col);
         let title = t("Edit Widgets");
         let tw = ui.text_w(title, 13.0, 600);
         ui.text_mid((cw - tw) / 2.0, TITLE_H / 2.0, title, 13.0, 600, Self::fg(0xEC), 0.0);

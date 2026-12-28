@@ -373,25 +373,48 @@ impl App {
         if let Some(w) = self.win.as_mut().filter(|_| !self.win_widgets) {
             return w.raise();
         }
+        let from_widgets = self.win_widgets && self.win.is_some();
         if let Some(mut w) = self.win.take() {
-            self.settings_pos = Some(w.pos());
+            if from_widgets {
+                self.settings_pos = Some(w.pos());
+            }
             w.close();
         }
         self.win_widgets = false;
         self.close_flyout();
         let mut s = fly_settings::Settings::new(self.dock.config());
         s.set_started(self.started);
-        let (anchor_x, top, dpi) = if let Some((px, py)) = self.settings_pos {
-            (px, py, self.dock.dpi)
-        } else {
-            match self.bar.as_ref() {
-                Some(b) => (0, b.bottom_px() + (40.0 * b.dpi()) as i32, b.dpi()),
-                None => (0, (80.0 * self.dock.dpi) as i32, self.dock.dpi),
+        // When returning from Edit Widgets, stay in the same spot.
+        // Otherwise open centered on the ACTIVE monitor (where the user just clicked)!
+        let (anchor_x, top, dpi, keep_pos) = if from_widgets {
+            if let Some((px, py)) = self.settings_pos {
+                (px, py, self.dock.dpi, Some((px, py)))
+            } else {
+                (0, (60.0 * self.dock.dpi) as i32, self.dock.dpi, None)
             }
+        } else {
+            let mut cur = POINT::default();
+            unsafe { let _ = GetCursorPos(&mut cur); }
+            let mon = unsafe {
+                let hm = windows::Win32::Graphics::Gdi::MonitorFromPoint(cur, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);
+                let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO { cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32, ..Default::default() };
+                if windows::Win32::Graphics::Gdi::GetMonitorInfoW(hm, &mut mi).as_bool() {
+                    mi.rcWork
+                } else {
+                    RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+                }
+            };
+            let dpi = self.dock.dpi;
+            let cx = mon.left + (mon.right - mon.left) / 2;
+            let panel_px = (646.0 * dpi) as i32;
+            let cy = mon.top + ((mon.bottom - mon.top - panel_px) / 2).max(8);
+            (cx, cy, dpi, None)
         };
         let mut win = flyout::Flyout::open(menubar::Extra::Settings, Box::new(s), anchor_x, top, dpi);
-        if let Some((px, py)) = self.settings_pos {
+        if let Some((px, py)) = keep_pos {
             win.set_moved(px, py);
+        } else {
+            self.settings_pos = Some(win.pos());
         }
         self.win = Some(win);
     }
@@ -508,6 +531,14 @@ impl App {
             Change::SyncRemaps(remaps) => {
                 self.dock.update_config(|c| c.key_remaps = remaps.clone());
                 winkey::set_remaps(&remaps);
+                return true;
+            }
+            Change::SyncStatusOrder(order) => {
+                self.dock.update_config(|c| c.menu_status_order = order.clone());
+                self.sync_config(self.dock.hwnd, true);
+                if let Some(b) = self.bar.as_mut() {
+                    b.redraw();
+                }
                 return true;
             }
             Change::Set(k, v, d) => {
@@ -798,10 +829,17 @@ impl App {
             Ev::Fly(h, fe) if self.win.as_ref().is_some_and(|w| w.hwnd.0 as isize == h) => {
                 // the Settings window: only its red light (or Esc) ends it
                 if let Some(cmd) = self.win.as_mut().and_then(|w| w.handle(fe)) {
-                    if matches!(cmd, flyout::Cmd::Close) {
-                        if let Some(mut w) = self.win.take() {
-                            w.close();
+                    match cmd {
+                        flyout::Cmd::Close => {
+                            if let Some(mut w) = self.win.take() {
+                                self.settings_pos = Some(w.pos());
+                                w.close();
+                            }
                         }
+                        flyout::Cmd::Settings => {
+                            self.open_settings();
+                        }
+                        _ => {}
                     }
                 }
             }

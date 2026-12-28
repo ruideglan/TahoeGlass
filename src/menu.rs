@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::gfx::{self, Font, Surface};
 
 pub enum Entry {
-    Item { text: String, gesture: String, enabled: bool, checked: bool, icon: Option<char> },
+    Item { text: String, gesture: String, enabled: bool, checked: bool, icon: Option<char>, preview: Option<Pixmap> },
     Sep,
 }
 
@@ -28,7 +28,13 @@ impl Entry {
     /// A filename or window title supplied by the user or another application.
     pub fn named(text: impl Into<String>) -> Entry {
         let text = text.into();
-        Entry::Item { text, gesture: String::new(), enabled: true, checked: false, icon: None }
+        Entry::Item { text, gesture: String::new(), enabled: true, checked: false, icon: None, preview: None }
+    }
+    pub fn preview(mut self, pm: Option<Pixmap>) -> Entry {
+        if let Entry::Item { preview, .. } = &mut self {
+            *preview = pm;
+        }
+        self
     }
     pub fn gesture(mut self, g: &str) -> Entry {
         if let Entry::Item { gesture, .. } = &mut self {
@@ -204,17 +210,23 @@ fn track(owner: HWND, entries: &[Entry], at: Anchor, dpi: f64, from_bar: bool) -
     // texts first: their widths size the panel
     let mut texts: Vec<Option<(Pixmap, Option<Pixmap>)>> = Vec::new();
     let mut rows = Vec::new();
-    let (mut y, mut text_w, mut gest_w) = (0.0, 0.0f64, 0.0f64);
+    let (mut y, mut text_w, mut gest_w, mut has_preview) = (0.0, 0.0f64, 0.0f64, false);
     for e in entries {
         match e {
-            Entry::Item { text, gesture, enabled, .. } => {
+            Entry::Item { text, gesture, enabled, preview, .. } => {
+                let rh = if preview.is_some() {
+                    has_preview = true;
+                    40.0
+                } else {
+                    ITEM_H
+                };
                 let t = gfx::smooth_text(text, font);
                 let g = if gesture.is_empty() { None } else { gfx::smooth_text(gesture, font) };
                 text_w = text_w.max(t.as_ref().map(|p| p.width() as f64 / dpi).unwrap_or(0.0));
                 gest_w = gest_w.max(g.as_ref().map(|p| p.width() as f64 / dpi + 28.0).unwrap_or(0.0));
                 texts.push(t.map(|t| (t, g)));
-                rows.push((y, ITEM_H, *enabled));
-                y += ITEM_H;
+                rows.push((y, rh, *enabled));
+                y += rh;
             }
             Entry::Sep => {
                 texts.push(None);
@@ -223,7 +235,8 @@ fn track(owner: HWND, entries: &[Entry], at: Anchor, dpi: f64, from_bar: bool) -
             }
         }
     }
-    let content_w = (8.0 + 26.0 + text_w + gest_w + 14.0).max(MIN_W).ceil();
+    let extra_left = if has_preview { 24.0 } else { 0.0 };
+    let content_w = (8.0 + 26.0 + extra_left + text_w + gest_w + 14.0).max(MIN_W).ceil();
     let (pw, ph) = (content_w + 2.0 * (PAD + MARGIN), y + 2.0 * (PAD + MARGIN));
     let (wpx, hpx) = ((pw * dpi).ceil() as i32, (ph * dpi).ceil() as i32);
 
@@ -418,18 +431,20 @@ fn paint(
                 }
                 y += SEP_H;
             }
-            Entry::Item { enabled, checked, icon, .. } => {
+            Entry::Item { enabled, checked, icon, preview, .. } => {
+                let rh = if preview.is_some() { 40.0 } else { ITEM_H };
                 let op = if *enabled { 1.0 } else { 0.40 };
                 if hover == Some(i) && *enabled {
-                    if let Some(hl) = gfx::rrect(left as f32, y as f32, cw as f32, ITEM_H as f32, 9.0) {
+                    if let Some(hl) = gfx::rrect(left as f32, y as f32, cw as f32, rh as f32, 9.0) {
                         paint.set_color(hover_color);
                         pm.fill_path(&hl, &paint, FillRule::Winding, base, None);
                     }
                 }
                 if let Some((t, g)) = &texts[i] {
-                    let ty = ((y + (ITEM_H - t.height() as f64 / dpi) / 2.0) * dpi).round() as f32;
+                    let ty = ((y + (rh - t.height() as f64 / dpi) / 2.0) * dpi).round() as f32;
                     let pp = PixmapPaint { opacity: op, ..Default::default() };
-                    let text_x = ((left + 32.0) * dpi).round() as f32;
+                    let text_off = if preview.is_some() { 58.0 } else { 32.0 };
+                    let text_x = ((left + text_off) * dpi).round() as f32;
                     let t_img = if dark { t.clone() } else { icon_tint(t, fg_rgb) };
                     pm.draw_pixmap(0, 0, t_img.as_ref(), &pp, Transform::from_translate(text_x, ty), None);
                     if let Some(g) = g {
@@ -438,21 +453,31 @@ fn paint(
                         let g_img = if dark { g.clone() } else { icon_tint(g, fg_rgb) };
                         pm.draw_pixmap(0, 0, g_img.as_ref(), &gp, Transform::from_translate(gx, ty), None);
                     }
-                    let icon_cx = ((left + 16.0) * dpi).round() as f32;
-                    let icon_cy = ((y + ITEM_H / 2.0) * dpi).round() as f32;
+                    let icon_cx = ((left + 14.0) * dpi).round() as f32;
+                    let icon_cy = ((y + rh / 2.0) * dpi).round() as f32;
                     if *checked {
                         if let Some(c) = &check {
                             let c_img = if dark { c.clone() } else { icon_tint(c, fg_rgb) };
                             pm.draw_pixmap(0, 0, c_img.as_ref(), &pp, Transform::from_translate(icon_cx - c.width() as f32 / 2.0, icon_cy - c.height() as f32 / 2.0), None);
                         }
                     } else if let Some(ch) = icon {
-                        if let Some(ic) = gfx::text_ex(&ch.to_string(), icon_font, fg_rgb) {
-                            let ip = PixmapPaint { opacity: op * 0.92, ..Default::default() };
-                            pm.draw_pixmap(0, 0, ic.as_ref(), &ip, Transform::from_translate(icon_cx - ic.width() as f32 / 2.0, icon_cy - ic.height() as f32 / 2.0), None);
+                        if preview.is_none() {
+                            if let Some(ic) = gfx::text_ex(&ch.to_string(), icon_font, fg_rgb) {
+                                let ip = PixmapPaint { opacity: op * 0.92, ..Default::default() };
+                                pm.draw_pixmap(0, 0, ic.as_ref(), &ip, Transform::from_translate(icon_cx - ic.width() as f32 / 2.0, icon_cy - ic.height() as f32 / 2.0), None);
+                            }
                         }
                     }
+                    if let Some(pv) = preview {
+                        let target_px = (30.0 * dpi) as f32;
+                        let sc = target_px / pv.width().max(1) as f32;
+                        let px = ((left + 23.0) * dpi).round() as f32;
+                        let py = ((y + (rh - 30.0) / 2.0) * dpi).round() as f32;
+                        let tf = Transform::from_scale(sc, sc).post_translate(px, py);
+                        pm.draw_pixmap(0, 0, pv.as_ref(), &PixmapPaint { opacity: op, quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() }, tf, None);
+                    }
                 }
-                y += ITEM_H;
+                y += rh;
             }
         }
     }
