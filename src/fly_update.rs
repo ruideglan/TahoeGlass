@@ -231,13 +231,13 @@ fn render() {
         let fg = if dark { (255u8, 255u8, 255u8) } else { (20u8, 20u8, 26u8) };
         let muted = if dark { (185u8, 190u8, 205u8) } else { (85u8, 90u8, 102u8) };
 
-        let draw_text = |pm: &mut Pixmap, text: &str, px: f32, weight: i32, rgb: (u8, u8, u8), x: f32, y: f32| {
+        let draw_text = |pm: &mut tiny_skia::PixmapMut<'_>, text: &str, px: f32, weight: i32, rgb: (u8, u8, u8), x: f32, y: f32| {
             let f = Font { face: gfx::ui_face(), px: (px * s).round() as i32, weight };
             if let Some(t) = gfx::text_ex(text, f, rgb) {
                 gfx::blit_over(pm, &t, ((ox + x) * s).round() as i32, ((oy + y) * s).round() as i32);
             }
         };
-        let fill_rr = |pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, bgra: (u8, u8, u8, u8)| {
+        let fill_rr = |pm: &mut tiny_skia::PixmapMut<'_>, x: f32, y: f32, w: f32, h: f32, r: f32, bgra: (u8, u8, u8, u8)| {
             if let Some(p) = gfx::rrect((ox + x) * s, (oy + y) * s, w * s, h * s, r * s) {
                 let mut paint = Paint::default();
                 paint.anti_alias = true;
@@ -274,7 +274,7 @@ fn render() {
 
                 let by = H_DIP - 54.0;
                 let bh = 32.0;
-                let draw_btn = |pm: &mut Pixmap, spots: &mut Vec<(u32, f32, f32, f32, f32)>, id: u32, x: f32, w: f32, label: &str, primary: bool, hover: bool| {
+                let draw_btn = |pm: &mut tiny_skia::PixmapMut<'_>, spots: &mut Vec<(u32, f32, f32, f32, f32)>, id: u32, x: f32, w: f32, label: &str, primary: bool, hover: bool| {
                     let bg = if primary {
                         if hover { (0xFF, 0x98, 0x30, 0xFF) } else { (0xFF, 0x84, 0x0A, 0xFF) }
                     } else if dark {
