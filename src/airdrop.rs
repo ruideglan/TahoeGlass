@@ -80,9 +80,10 @@ pub fn prompt_rename() {
         use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
         use windows::Win32::Graphics::Gdi::{CreateFontW, GetStockObject, DEFAULT_GUI_FONT};
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
-            GetWindowLongPtrW, GetWindowTextW, PostQuitMessage, RegisterClassW, SendMessageW, SetFocus,
+            GetWindowLongPtrW, GetWindowTextW, PostQuitMessage, RegisterClassW, SendMessageW,
             SetWindowLongPtrW, ShowWindow, TranslateMessage, CW_USEDEFAULT, ES_AUTOHSCROLL, GWLP_USERDATA,
             MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_SETFONT,
             WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,

@@ -572,9 +572,6 @@ impl Config {
         b("DockCalc", &mut c.dock_calc);
         b("DockTerminal", &mut c.dock_terminal);
         b("DockSnip", &mut c.dock_snip);
-        if let Some(s) = v.remove("AirDropName").and_then(|x| x.as_str().map(String::from)) {
-            c.airdrop_name = s.trim().chars().take(40).collect();
-        }
         b("BatteryPercent", &mut c.battery_percent);
         b("SecondaryDocks", &mut c.secondary_docks);
         b("DesktopWidgets", &mut c.desktop_widgets);
@@ -595,6 +592,9 @@ impl Config {
         b("MenuTaskManager", &mut c.menu_task_mgr);
         b("DynamicIsland", &mut c.dynamic_island);
         b("DockClockShowText", &mut c.dock_clock_show_text);
+        if let Some(s) = v.remove("AirDropName").and_then(|x| x.as_str().map(String::from)) {
+            c.airdrop_name = s.trim().chars().take(40).collect();
+        }
         c.dynamic_island_mode = if c.dynamic_island { "media".into() } else { "never".into() };
         if let Some(s) = v.remove("DynamicIslandMode").and_then(|x| x.as_str().map(String::from)) {
             if ISLAND_MODES.contains(&s.as_str()) {
