@@ -1665,7 +1665,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
         push_zone(&cfg.menu_pos_logo, &[Item::Logo]);
         push_zone(&cfg.menu_pos_app, &[Item::App]);
         push_zone(&cfg.menu_pos_menus, &[Item::Menu("File"), Item::Menu("Edit"), Item::Menu("View"), Item::Menu("Window"), Item::Menu("Help")]);
-        if cfg.menu_task_mgr {
+        if cfg.menu_task_mgr && self.app_name == "Finder" {
             push_zone(&cfg.menu_pos_menus, &[Item::TaskMgr]);
         }
 
