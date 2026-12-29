@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.GoldenGlassAirDrop" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#0A0F1D</item>
+        <item name="android:statusBarColor">#0A0F1D</item>
+        <item name="android:navigationBarColor">#0A0F1D</item>
+        <item name="colorPrimary">#0A84FF</item>
+        <item name="colorAccent">#0A84FF</item>
+    </style>
+</resources>

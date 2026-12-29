@@ -1,6 +1,6 @@
-//! Golden Glass AirDrop: zero-app local Wi-Fi file sharing for iPhone, Android, Mac, and PC.
-//! Starts a tiny HTTP server on the LAN when turned on, renders a scannable QR code straight in
-//! Control Center, and also exposes one-click shortcuts to Windows Nearby Sharing / Bluetooth.
+//! Golden Glass AirDrop: automatic LAN discovery (UDP beacon) + direct Wi-Fi file transfer
+//! (no browser required with the Golden Glass AirDrop Android APK, plus QR fallback for any device).
+//! Starts an HTTP transfer server (TCP 45123) and UDP auto-discovery beacon (UDP 45124).
 
 use std::fs;
 use std::io::{Read, Write};
@@ -8,12 +8,59 @@ use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const HTTP_PORT: u16 = 45123;
+pub const DISCOVERY_PORT: u16 = 45124;
+const PROTO: &str = "goldenglass-airdrop-v1";
+const PEER_TTL: Duration = Duration::from_secs(12);
+
+#[derive(Clone, Debug)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub ip: String,
+    pub port: u16,
+    pub last_seen: Instant,
+}
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static URL: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
 static RECEIVED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 static SHARED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
+static PEERS: LazyLock<Mutex<Vec<Peer>>> = LazyLock::new(Default::default);
+static STATUS_MSG: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
+static DEVICE_ID: LazyLock<String> = LazyLock::new(|| {
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let pid = std::process::id();
+    format!("pc-{pid}-{ts:x}")
+});
+
+pub fn device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Golden Glass PC".to_string())
+}
+
+pub fn peers() -> Vec<Peer> {
+    let now = Instant::now();
+    let mut g = PEERS.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|p| now.duration_since(p.last_seen) <= PEER_TTL);
+    let mut out = g.clone();
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+pub fn status_msg() -> Option<String> {
+    STATUS_MSG.lock().ok()?.clone()
+}
+
+fn set_status(msg: Option<String>) {
+    *STATUS_MSG.lock().unwrap_or_else(|e| e.into_inner()) = msg;
+}
 
 pub fn is_running() -> bool {
     RUNNING.load(Ordering::Relaxed)
@@ -99,7 +146,7 @@ pub fn start() -> bool {
     if RUNNING.swap(true, Ordering::AcqRel) {
         return true;
     }
-    let listener = match TcpListener::bind("0.0.0.0:45123").or_else(|_| TcpListener::bind("0.0.0.0:0")) {
+    let listener = match TcpListener::bind(("0.0.0.0", HTTP_PORT)).or_else(|_| TcpListener::bind("0.0.0.0:0")) {
         Ok(l) => l,
         Err(_) => {
             RUNNING.store(false, Ordering::Release);
@@ -117,6 +164,7 @@ pub fn start() -> bool {
     let ip = local_ip();
     let link = format!("http://{ip}:{port}/");
     *URL.lock().unwrap_or_else(|e| e.into_inner()) = Some(link);
+    set_status(None);
 
     let ok = std::thread::Builder::new().name("airdrop".into()).spawn(move || {
         while RUNNING.load(Ordering::Acquire) {
@@ -134,13 +182,163 @@ pub fn start() -> bool {
         }
         RUNNING.store(false, Ordering::Release);
         *URL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        PEERS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     });
     if ok.is_err() {
         RUNNING.store(false, Ordering::Release);
         *URL.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return false;
     }
+
+    // Automatic LAN UDP beacon broadcaster & listener (UDP 45124)
+    spawn_discovery(port);
     true
+}
+
+fn spawn_discovery(http_port: u16) {
+    let my_id = DEVICE_ID.clone();
+    let my_name = device_name();
+
+    // Listener thread
+    let my_id_rx = my_id.clone();
+    let _ = std::thread::Builder::new().name("airdrop-rx".into()).spawn(move || {
+        let Ok(sock) = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) else { return };
+        let _ = sock.set_broadcast(true);
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(600)));
+        let mut buf = [0u8; 2048];
+        while RUNNING.load(Ordering::Acquire) {
+            if let Ok((n, src)) = sock.recv_from(&mut buf) {
+                let text = String::from_utf8_lossy(&buf[..n]);
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+                if v.get("proto").and_then(|x| x.as_str()) != Some(PROTO) {
+                    continue;
+                }
+                let Some(id) = v.get("id").and_then(|x| x.as_str()) else { continue };
+                if id == my_id_rx {
+                    continue;
+                }
+                let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("Dispositivo").to_string();
+                let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("android").to_string();
+                let port = v.get("port").and_then(|x| x.as_u64()).unwrap_or(HTTP_PORT as u64) as u16;
+                let ip = src.ip().to_string();
+                let now = Instant::now();
+                let mut g = PEERS.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(p) = g.iter_mut().find(|p| p.id == id) {
+                    p.name = name;
+                    p.kind = kind;
+                    p.ip = ip;
+                    p.port = port;
+                    p.last_seen = now;
+                } else if g.len() < 16 {
+                    g.push(Peer { id: id.to_string(), name, kind, ip, port, last_seen: now });
+                }
+            }
+        }
+    });
+
+    // Broadcaster thread
+    let _ = std::thread::Builder::new().name("airdrop-tx".into()).spawn(move || {
+        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
+        let _ = sock.set_broadcast(true);
+        let payload = serde_json::json!({
+            "proto": PROTO,
+            "id": my_id,
+            "name": my_name,
+            "kind": "pc",
+            "port": http_port,
+        })
+        .to_string();
+        let bytes = payload.as_bytes();
+        while RUNNING.load(Ordering::Acquire) {
+            let _ = sock.send_to(bytes, ("255.255.255.255", DISCOVERY_PORT));
+            for _ in 0..20 {
+                if !RUNNING.load(Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn send_file_to_peer(ip: &str, port: u16, file_path: &Path) -> Result<(), String> {
+    let mut file = fs::File::open(file_path).map_err(|e| format!("Erro ao abrir arquivo: {e}"))?;
+    let meta = file.metadata().map_err(|e| format!("Erro ao ler tamanho: {e}"))?;
+    let size = meta.len();
+    let name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
+    let from = device_name();
+
+    let mut stream = TcpStream::connect((ip, port)).map_err(|e| format!("Sem conexão com {ip}:{port} ({e})"))?;
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+
+    let head = format!(
+        "POST /upload?name={}&from={} HTTP/1.1\r\nHost: {ip}:{port}\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n",
+        url_encode(name),
+        url_encode(&from),
+    );
+    stream.write_all(head.as_bytes()).map_err(|e| format!("Falha ao enviar cabeçalho: {e}"))?;
+
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("Falha ao ler arquivo: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        stream.write_all(&buf[..n]).map_err(|e| format!("Falha ao enviar dados: {e}"))?;
+    }
+    let mut resp = [0u8; 512];
+    let n = stream.read(&mut resp).unwrap_or(0);
+    let rtext = String::from_utf8_lossy(&resp[..n]);
+    if rtext.contains("200 OK") {
+        Ok(())
+    } else {
+        Err("Dispositivo recusou ou falhou ao receber.".to_string())
+    }
+}
+
+fn open_file_dialog() -> Option<PathBuf> {
+    use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let mut file = vec![0u16; 1024];
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        lpstrFile: windows::core::PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+    unsafe { GetOpenFileNameW(&mut ofn) }.as_bool().then(|| {
+        let end = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+        PathBuf::from(String::from_utf16_lossy(&file[..end]))
+    })
+}
+
+pub fn pick_and_send_to_peer(peer_id: String) {
+    let Some(peer) = peers().into_iter().find(|p| p.id == peer_id) else {
+        set_status(Some("Dispositivo não está mais na rede.".into()));
+        return;
+    };
+    let _ = std::thread::Builder::new().name("airdrop-send".into()).spawn(move || {
+        let Some(path) = open_file_dialog() else { return };
+        let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo").to_string();
+        set_status(Some(format!("Enviando {fname} para {}…", peer.name)));
+        match send_file_to_peer(&peer.ip, peer.port, &path) {
+            Ok(()) => set_status(Some(format!("Enviado: {fname} → {} ✓", peer.name))),
+            Err(e) => set_status(Some(e)),
+        }
+    });
 }
 
 fn url_decode(s: &str) -> String {
@@ -234,6 +432,18 @@ fn handle_client(mut stream: TcpStream) {
     }
 
     match (method, path) {
+        ("GET", "/ping") => {
+            let json = serde_json::json!({
+                "ok": true,
+                "proto": PROTO,
+                "id": *DEVICE_ID,
+                "name": device_name(),
+                "kind": "pc",
+                "port": HTTP_PORT,
+            })
+            .to_string();
+            send_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
+        }
         ("GET", "/") => {
             send_response(&mut stream, "200 OK", "text/html; charset=utf-8", PAGE_HTML.as_bytes());
         }

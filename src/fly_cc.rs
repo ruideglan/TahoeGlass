@@ -39,6 +39,7 @@ const ID_AIRDROP_COPY: u32 = 25;
 const ID_AIRDROP_FOLDER: u32 = 26;
 const ID_AIRDROP_NEARBY: u32 = 27;
 const ID_AIRDROP_BT: u32 = 28;
+const ID_AIRDROP_PEER: u32 = 200; // 200..216: auto-discovered LAN peers
 const ID_BACK: u32 = 20;
 const ID_FOOTER: u32 = 21;
 const ID_EDIT_CONTROLS: u32 = 22;
@@ -505,6 +506,12 @@ impl Content for ControlCenter {
             ID_AIRDROP_FOLDER => crate::airdrop::open_folder(),
             ID_AIRDROP_NEARBY => crate::airdrop::open_nearby_settings(),
             ID_AIRDROP_BT => crate::airdrop::open_bluetooth_transfer(),
+            id if (ID_AIRDROP_PEER..ID_AIRDROP_PEER + 16).contains(&id) => {
+                let idx = (id - ID_AIRDROP_PEER) as usize;
+                if let Some(peer) = crate::airdrop::peers().get(idx) {
+                    crate::airdrop::pick_and_send_to_peer(peer.id.clone());
+                }
+            }
             ID_QUICK_WINSET => return Cmd::Launch("ms-settings:".into()),
             ID_EDIT_CONTROLS => return Cmd::Settings,
             ID_PREV | ID_PLAY | ID_NEXT => self.media_cmd(id),
@@ -744,6 +751,30 @@ impl ControlCenter {
         y += pill_h + 12.0;
 
         if on {
+            let peers = crate::airdrop::peers();
+            if !peers.is_empty() {
+                ui.text(2.0, y, "DISPOSITIVOS PRÓXIMOS", 10.5, 600, ink(0x9E), w - 4.0);
+                y += 18.0;
+                for (i, peer) in peers.iter().take(16).enumerate() {
+                    let rh = 38.0;
+                    let rhov = ui.hit(ID_AIRDROP_PEER + i as u32, 0.0, y, w, rh);
+                    ui.fill(0.0, y, w, rh, 10.0, ink(if rhov { 0x26 } else { 0x12 }));
+                    let glyph = if peer.kind == "pc" { '\u{E7F4}' } else { '\u{E8EA}' };
+                    ui.circle(20.0, y + rh / 2.0, 12.0, (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, 0xCC));
+                    ui.glyph(20.0, y + rh / 2.0, glyph, 13.0, white(0xFF));
+                    ui.text_mid(40.0, y + 13.0, &peer.name, 12.5, 600, ink(0xF6), w - 50.0);
+                    let sub = format!("{} · clique para enviar", peer.ip);
+                    ui.text_mid(40.0, y + 27.0, &sub, 10.5, 400, ink(0xAA), w - 50.0);
+                    y += rh + 4.0;
+                }
+                y += 4.0;
+            } else {
+                y += note(ui, y, w, "Procurando celulares e PCs com Golden Glass AirDrop na rede…");
+            }
+            if let Some(st) = crate::airdrop::status_msg() {
+                y += note(ui, y, w, &st);
+            }
+
             if let Some(link) = crate::airdrop::url() {
                 if let Some(mat) = crate::airdrop::qr_matrix(&link) {
                     let n = mat.len();
