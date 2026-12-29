@@ -1,6 +1,7 @@
 package com.goldenglass.airdrop
 
 import android.Manifest
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -25,6 +27,7 @@ import java.io.File
 
 class MainActivity : AppCompatActivity() {
     private lateinit var scrollView: ScrollView
+    private lateinit var deviceNameBtn: TextView
     private lateinit var statusView: TextView
     private lateinit var pendingBanner: TextView
     private lateinit var progressCard: LinearLayout
@@ -245,7 +248,15 @@ class MainActivity : AppCompatActivity() {
             text = AirDropState.status
             textSize = 12.5f
             setTextColor(Color.parseColor("#64B5FF"))
-            setPadding(0, 0, 0, dp(12))
+            setPadding(0, 0, 0, dp(10))
+        }
+        deviceNameBtn = TextView(this).apply {
+            text = "Este dispositivo: ${AirDropProtocol.deviceName(this@MainActivity)} · Renomear"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#E6ECF8"))
+            setBackgroundResource(R.drawable.bg_btn_ghost)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setOnClickListener { showRenameDialog() }
         }
         pendingBanner = TextView(this).apply {
             visibility = View.GONE
@@ -352,6 +363,7 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(title)
         root.addView(sub)
+        root.addView(deviceNameBtn, marginBottom(10))
         root.addView(statusView)
         root.addView(pendingBanner, marginBottom(12))
         root.addView(progressCard, marginBottom(14))
@@ -384,7 +396,34 @@ class MainActivity : AppCompatActivity() {
         ).apply { bottomMargin = dp(mb) }
     }
 
+    private fun showRenameDialog() {
+        val input = EditText(this).apply {
+            setText(AirDropProtocol.deviceName(this@MainActivity))
+            setSelection(text.length)
+            hint = "Ex.: Celular do Rui"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Nome no AirDrop")
+            .setMessage("Como este aparelho aparece para o PC e outros celulares:")
+            .setView(input)
+            .setPositiveButton("Salvar") { _, _ ->
+                val updated = AirDropProtocol.setDeviceName(this, input.text.toString())
+                AirDropState.status = "Nome atualizado: $updated"
+                renderAll()
+                Toast.makeText(this, "Agora visível como: $updated", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Padrão") { _, _ ->
+                val updated = AirDropProtocol.setDeviceName(this, "")
+                AirDropState.status = "Nome padrão: $updated"
+                renderAll()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     private fun renderAll() {
+        deviceNameBtn.text = "Este dispositivo: ${AirDropProtocol.deviceName(this)} · Renomear"
         statusView.text = AirDropState.status
         if (pendingUris.isNotEmpty()) {
             pendingBanner.visibility = View.VISIBLE

@@ -39,6 +39,7 @@ const ID_AIRDROP_COPY: u32 = 25;
 const ID_AIRDROP_FOLDER: u32 = 26;
 const ID_AIRDROP_NEARBY: u32 = 27;
 const ID_AIRDROP_BT: u32 = 28;
+const ID_AIRDROP_RENAME: u32 = 29;
 const ID_AIRDROP_PEER: u32 = 200; // 200..216: auto-discovered LAN peers
 const ID_BACK: u32 = 20;
 const ID_FOOTER: u32 = 21;
@@ -506,6 +507,7 @@ impl Content for ControlCenter {
             ID_AIRDROP_FOLDER => crate::airdrop::open_folder(),
             ID_AIRDROP_NEARBY => crate::airdrop::open_nearby_settings(),
             ID_AIRDROP_BT => crate::airdrop::open_bluetooth_transfer(),
+            ID_AIRDROP_RENAME => crate::airdrop::prompt_rename(),
             id if (ID_AIRDROP_PEER..ID_AIRDROP_PEER + 16).contains(&id) => {
                 let idx = (id - ID_AIRDROP_PEER) as usize;
                 if let Some(peer) = crate::airdrop::peers().get(idx) {
@@ -862,7 +864,10 @@ impl ControlCenter {
         } else {
             format!("Abrir recebidos ({})", rec.len())
         };
+        let my_name = crate::airdrop::device_name();
+        let rename_lbl = format!("Nome: {my_name} (Renomear)");
         for (id, g, text) in [
+            (ID_AIRDROP_RENAME, '\u{E8AC}', rename_lbl.as_str()),
             (ID_AIRDROP_FOLDER, '\u{E8B7}', rec_lbl.as_str()),
             (ID_AIRDROP_NEARBY, '\u{E898}', "Compartilhamento por Proximidade (Windows)"),
             (ID_AIRDROP_BT, '\u{E702}', "Enviar / Receber via Bluetooth"),

@@ -105,7 +105,7 @@ class AirDropService : Service() {
     override fun onCreate() {
         super.onCreate()
         deviceId = AirDropProtocol.getOrCreateId(this)
-        deviceName = AirDropProtocol.deviceName()
+        deviceName = AirDropProtocol.deviceName(this)
         createChannel()
     }
 
@@ -196,7 +196,8 @@ class AirDropService : Service() {
             }
 
             if (method == "GET" && path == "/ping") {
-                val body = """{"ok":true,"proto":"${AirDropProtocol.PROTO}","id":"$deviceId","name":"${deviceName.replace("\"", "")}","kind":"android","port":${AirDropProtocol.HTTP_PORT}}""".toByteArray(Charsets.UTF_8)
+                val currentName = AirDropProtocol.deviceName(this).replace("\"", "")
+                val body = """{"ok":true,"proto":"${AirDropProtocol.PROTO}","id":"$deviceId","name":"$currentName","kind":"android","port":${AirDropProtocol.HTTP_PORT}}""".toByteArray(Charsets.UTF_8)
                 sendResp(out, "200 OK", "application/json; charset=utf-8", body)
                 return
             }
@@ -430,9 +431,13 @@ class AirDropService : Service() {
                 DatagramSocket().use { sock ->
                     sock.broadcast = true
                     val bcast = InetAddress.getByName("255.255.255.255")
-                    val bytes = AirDropProtocol.buildBeacon(deviceId, deviceName, AirDropProtocol.HTTP_PORT)
                     while (running.get()) {
                         try {
+                            val bytes = AirDropProtocol.buildBeacon(
+                                deviceId,
+                                AirDropProtocol.deviceName(this@AirDropService),
+                                AirDropProtocol.HTTP_PORT
+                            )
                             sock.send(DatagramPacket(bytes, bytes.size, bcast, AirDropProtocol.DISCOVERY_PORT))
                         } catch (_: Exception) {}
                         Thread.sleep(2_000)

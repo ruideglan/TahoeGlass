@@ -52,11 +52,157 @@ static DEVICE_ID: LazyLock<String> = LazyLock::new(|| {
 });
 
 pub fn device_name() -> String {
+    let custom = crate::config::Config::load().airdrop_name;
+    let trimmed = custom.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
     std::env::var("COMPUTERNAME")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Golden Glass PC".to_string())
+}
+
+pub fn set_device_name(name: String) {
+    let clean: String = name.trim().chars().take(40).collect();
+    let mut cfg = crate::config::Config::load();
+    cfg.airdrop_name = clean;
+    cfg.save();
+    let shown = device_name();
+    set_status(Some(format!("Nome no AirDrop: {shown}")));
+}
+
+pub fn prompt_rename() {
+    let current = device_name();
+    let _ = std::thread::Builder::new().name("airdrop-rename".into()).spawn(move || {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{CreateFontW, GetStockObject, DEFAULT_GUI_FONT};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
+            GetWindowLongPtrW, GetWindowTextW, PostQuitMessage, RegisterClassW, SendMessageW, SetFocus,
+            SetWindowLongPtrW, ShowWindow, TranslateMessage, CW_USEDEFAULT, ES_AUTOHSCROLL, GWLP_USERDATA,
+            MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_SETFONT,
+            WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        };
+
+        struct State {
+            edit: HWND,
+        }
+        const ID_EDIT: isize = 101;
+        const ID_SAVE: isize = 1;
+        const ID_RESET: isize = 4;
+        const ID_CANCEL: isize = 2;
+
+        unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            match msg {
+                WM_CREATE => {
+                    let cs = lp.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+                    if !cs.is_null() {
+                        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (*cs).lpCreateParams as isize);
+                    }
+                    LRESULT(0)
+                }
+                WM_COMMAND => {
+                    let id = (wp.0 & 0xFFFF) as isize;
+                    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+                    match id {
+                        ID_SAVE => {
+                            if !ptr.is_null() && !(*ptr).edit.is_invalid() {
+                                let mut buf = [0u16; 128];
+                                let n = GetWindowTextW((*ptr).edit, &mut buf);
+                                let name = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                                set_device_name(name);
+                            }
+                            let _ = DestroyWindow(hwnd);
+                            LRESULT(0)
+                        }
+                        ID_RESET => {
+                            set_device_name(String::new());
+                            let _ = DestroyWindow(hwnd);
+                            LRESULT(0)
+                        }
+                        ID_CANCEL => {
+                            let _ = DestroyWindow(hwnd);
+                            LRESULT(0)
+                        }
+                        _ => DefWindowProcW(hwnd, msg, wp, lp),
+                    }
+                }
+                WM_DESTROY => {
+                    PostQuitMessage(0);
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, msg, wp, lp),
+            }
+        }
+
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let cls: Vec<u16> = "GoldenGlassAirDropRename\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinst.into(),
+                lpszClassName: PCWSTR(cls.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            let w = 360i32;
+            let h = 160i32;
+            let x = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2).max(CW_USEDEFAULT);
+            let y = ((GetSystemMetrics(SM_CYSCREEN) - h) / 2).max(CW_USEDEFAULT);
+            let title: Vec<u16> = "Renomear no AirDrop\0".encode_utf16().collect();
+            let st_ptr = Box::into_raw(Box::new(State { edit: HWND::default() }));
+
+            if let Ok(hwnd) = CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST,
+                PCWSTR(cls.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                x, y, w, h,
+                None, None, hinst, Some(st_ptr as *const _),
+            ) {
+                let static_cls: Vec<u16> = "STATIC\0".encode_utf16().collect();
+                let edit_cls: Vec<u16> = "EDIT\0".encode_utf16().collect();
+                let btn_cls: Vec<u16> = "BUTTON\0".encode_utf16().collect();
+                let lbl: Vec<u16> = "Nome exibido no app e outros dispositivos:\0".encode_utf16().collect();
+                let init: Vec<u16> = format!("{current}\0").encode_utf16().collect();
+                let save_txt: Vec<u16> = "Salvar\0".encode_utf16().collect();
+                let reset_txt: Vec<u16> = "Padrão\0".encode_utf16().collect();
+                let cancel_txt: Vec<u16> = "Cancelar\0".encode_utf16().collect();
+
+                let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+                let font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, PCWSTR(face.as_ptr()));
+                let use_font = if !font.is_invalid() { font.0 as isize } else { GetStockObject(DEFAULT_GUI_FONT).0 as isize };
+
+                let h_lbl = CreateWindowExW(Default::default(), PCWSTR(static_cls.as_ptr()), PCWSTR(lbl.as_ptr()), WS_CHILD | WS_VISIBLE, 16, 14, 316, 20, hwnd, None, hinst, None).unwrap_or_default();
+                let h_edit = CreateWindowExW(Default::default(), PCWSTR(edit_cls.as_ptr()), PCWSTR(init.as_ptr()), WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32), 16, 40, 312, 26, hwnd, windows::Win32::UI::WindowsAndMessaging::HMENU(ID_EDIT as *mut _), hinst, None).unwrap_or_default();
+                let h_save = CreateWindowExW(Default::default(), PCWSTR(btn_cls.as_ptr()), PCWSTR(save_txt.as_ptr()), WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(1), 16, 80, 96, 28, hwnd, windows::Win32::UI::WindowsAndMessaging::HMENU(ID_SAVE as *mut _), hinst, None).unwrap_or_default();
+                let h_reset = CreateWindowExW(Default::default(), PCWSTR(btn_cls.as_ptr()), PCWSTR(reset_txt.as_ptr()), WS_CHILD | WS_VISIBLE | WS_TABSTOP, 122, 80, 96, 28, hwnd, windows::Win32::UI::WindowsAndMessaging::HMENU(ID_RESET as *mut _), hinst, None).unwrap_or_default();
+                let h_cancel = CreateWindowExW(Default::default(), PCWSTR(btn_cls.as_ptr()), PCWSTR(cancel_txt.as_ptr()), WS_CHILD | WS_VISIBLE | WS_TABSTOP, 228, 80, 100, 28, hwnd, windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CANCEL as *mut _), hinst, None).unwrap_or_default();
+
+                for hc in [h_lbl, h_edit, h_save, h_reset, h_cancel] {
+                    let _ = SendMessageW(hc, WM_SETFONT, WPARAM(use_font as usize), LPARAM(1));
+                }
+                (*st_ptr).edit = h_edit;
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetFocus(h_edit);
+
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if !font.is_invalid() {
+                    let _ = windows::Win32::Graphics::Gdi::DeleteObject(font);
+                }
+            }
+            drop(Box::from_raw(st_ptr));
+        }
+    });
 }
 
 pub fn peers() -> Vec<Peer> {
@@ -295,21 +441,22 @@ fn spawn_discovery(http_port: u16) {
         }
     });
 
-    // Broadcaster thread
+    // Broadcaster thread (rebuilds JSON each tick so renames apply immediately)
     let _ = std::thread::Builder::new().name("airdrop-tx".into()).spawn(move || {
         let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
         let _ = sock.set_broadcast(true);
-        let payload = serde_json::json!({
-            "proto": PROTO,
-            "id": my_id,
-            "name": my_name,
-            "kind": "pc",
-            "port": http_port,
-        })
-        .to_string();
-        let bytes = payload.as_bytes();
+        let _ = my_name;
         while RUNNING.load(Ordering::Acquire) {
-            let _ = sock.send_to(bytes, ("255.255.255.255", DISCOVERY_PORT));
+            let current_name = device_name();
+            let payload = serde_json::json!({
+                "proto": PROTO,
+                "id": my_id,
+                "name": current_name,
+                "kind": "pc",
+                "port": http_port,
+            })
+            .to_string();
+            let _ = sock.send_to(payload.as_bytes(), ("255.255.255.255", DISCOVERY_PORT));
             for _ in 0..20 {
                 if !RUNNING.load(Ordering::Acquire) {
                     return;

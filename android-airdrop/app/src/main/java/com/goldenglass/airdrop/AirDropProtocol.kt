@@ -47,7 +47,7 @@ object AirDropProtocol {
     const val PROTO = "goldenglass-airdrop-v1"
     const val PEER_TTL_MS = 12_000L
 
-    fun deviceName(): String {
+    fun defaultDeviceName(): String {
         val mfr = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
         val model = Build.MODEL.orEmpty()
         return when {
@@ -55,6 +55,26 @@ object AirDropProtocol {
             model.startsWith(mfr, ignoreCase = true) -> model
             else -> "$mfr $model".trim()
         }
+    }
+
+    fun deviceName(ctx: Context? = null): String {
+        if (ctx != null) {
+            val prefs = ctx.getSharedPreferences("gg_airdrop", Context.MODE_PRIVATE)
+            val custom = prefs.getString("device_name", null)?.trim()
+            if (!custom.isNullOrEmpty()) return custom
+        }
+        return defaultDeviceName()
+    }
+
+    fun setDeviceName(ctx: Context, rawName: String): String {
+        val clean = rawName.trim().take(40)
+        val prefs = ctx.getSharedPreferences("gg_airdrop", Context.MODE_PRIVATE)
+        if (clean.isEmpty()) {
+            prefs.edit().remove("device_name").apply()
+        } else {
+            prefs.edit().putString("device_name", clean).apply()
+        }
+        return deviceName(ctx)
     }
 
     fun getOrCreateId(ctx: Context): String {
@@ -142,7 +162,7 @@ object AirDropProtocol {
             val name = sanitizeFileName(queryFileName(ctx, uri))
             val size = queryFileSize(ctx, uri)
             val encName = URLEncoder.encode(name, "UTF-8")
-            val encFrom = URLEncoder.encode(deviceName(), "UTF-8")
+            val encFrom = URLEncoder.encode(deviceName(ctx), "UTF-8")
             val endpoint = URL("http://${peer.ip}:${peer.port}/upload?name=$encName&from=$encFrom")
             val conn = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

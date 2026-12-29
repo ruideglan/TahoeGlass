@@ -195,6 +195,8 @@ pub struct Config {
     pub dock_calc: bool,
     pub dock_terminal: bool,
     pub dock_snip: bool,
+    /// Custom display name advertised over Golden Glass AirDrop (empty = Windows COMPUTERNAME).
+    pub airdrop_name: String,
     /// User-defined keyboard shortcut / key remaps (native AutoHotKey-lite, active while running).
     pub key_remaps: Vec<KeyRemap>,
     /// Keys we don't know (written by a newer build) survive a save.
@@ -508,6 +510,7 @@ impl Default for Config {
             dock_calc: false,
             dock_terminal: false,
             dock_snip: false,
+            airdrop_name: String::new(),
             key_remaps: Vec::new(),
             extra: Map::new(),
         }
@@ -569,6 +572,9 @@ impl Config {
         b("DockCalc", &mut c.dock_calc);
         b("DockTerminal", &mut c.dock_terminal);
         b("DockSnip", &mut c.dock_snip);
+        if let Some(s) = v.remove("AirDropName").and_then(|x| x.as_str().map(String::from)) {
+            c.airdrop_name = s.trim().chars().take(40).collect();
+        }
         b("BatteryPercent", &mut c.battery_percent);
         b("SecondaryDocks", &mut c.secondary_docks);
         b("DesktopWidgets", &mut c.desktop_widgets);
@@ -825,6 +831,7 @@ impl Config {
         m.insert("DockCalc".into(), json!(self.dock_calc));
         m.insert("DockTerminal".into(), json!(self.dock_terminal));
         m.insert("DockSnip".into(), json!(self.dock_snip));
+        m.insert("AirDropName".into(), json!(self.airdrop_name));
         m.insert(
             "KeyRemaps".into(),
             Value::Array(
