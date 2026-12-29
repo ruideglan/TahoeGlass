@@ -2521,7 +2521,10 @@ impl Dock {
             if hovering && it.wide <= 1.0 {
                 let d = (pointer - center).abs();
                 if d < r {
-                    target = 1.0 + (mag - 1.0) * ((std::f64::consts::PI * d / r).cos() + 1.0) / 2.0;
+                    // Inverted smoothstep curve (from Muelle): tighter peak, smoother elastic shoulders
+                    let u = (d / r).min(1.0);
+                    let falloff = 1.0 - 3.0 * u * u + 2.0 * u * u * u;
+                    target = 1.0 + (mag - 1.0) * falloff;
                 }
             }
             it.scale = approach(it.scale, target, k);
