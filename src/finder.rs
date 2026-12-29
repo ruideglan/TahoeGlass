@@ -1113,17 +1113,18 @@ fn render() {
                 pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
             }
         };
-        for (i, (id, rgba, mark)) in [
-            (ID_CLOSE, (0xFF, 0x5F, 0x57, 0xFF), (0x4D, 0x00, 0x00, 0xCC)), // red #FF5F57
-            (ID_MIN, (0xFE, 0xBC, 0x2E, 0xFF), (0x7D, 0x52, 0x00, 0xCC)),   // yellow #FEBC2E
-            (ID_MAX, (0x28, 0xC8, 0x40, 0xFF), (0x00, 0x55, 0x00, 0xCC)),   // green #28C840
+        // Surface pixels are BGRA (for UpdateLayeredWindow), so pass (B, G, R, A) to tiny_skia.
+        for (i, (id, bgra, mark)) in [
+            (ID_CLOSE, (0x57, 0x5F, 0xFF, 0xFF), (0x00, 0x00, 0x4D, 0xCC)), // red #FF5F57
+            (ID_MIN, (0x2E, 0xBC, 0xFE, 0xFF), (0x00, 0x52, 0x7D, 0xCC)),   // yellow #FEBC2E
+            (ID_MAX, (0x40, 0xC8, 0x28, 0xFF), (0x00, 0x55, 0x00, 0xCC)),   // green #28C840
         ]
         .iter()
         .enumerate()
         {
             let cx = 24.0 + i as f32 * 20.0;
             let cy = 24.0;
-            fill_rr(&mut pm, cx - 6.0, cy - 6.0, 12.0, 12.0, 6.0, *rgba);
+            fill_rr(&mut pm, cx - 6.0, cy - 6.0, 12.0, 12.0, 6.0, *bgra);
             if lights_hov {
                 let d = 2.6;
                 match i {

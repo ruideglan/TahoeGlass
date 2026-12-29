@@ -20,6 +20,7 @@ use crate::config::KeyRemap;
 pub const HOTKEY_SPOTLIGHT: usize = 2;
 pub const HOTKEY_CAPTURE_DONE: usize = 3;
 pub const HOTKEY_REMAP_FIRE: usize = 4;
+pub const HOTKEY_FINDER_WIN: usize = 5;
 
 pub const MOD_CTRL: u8 = 1;
 pub const MOD_ALT: u8 = 2;
@@ -95,9 +96,7 @@ fn ensure_installed() {
 /// Call on the main thread, at start and whenever `win_spotlight` changes.
 pub fn set(on: bool) {
     ON.store(on, Ordering::Relaxed);
-    if on {
-        ensure_installed();
-    }
+    ensure_installed();
 }
 
 /// Update active keyboard remaps (safe to call from main thread at start or on config change).
@@ -312,9 +311,8 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     let want_win = ON.load(Ordering::Relaxed);
     let want_remaps = HAS_REMAPS.load(Ordering::Relaxed);
     let capturing = CAPTURING.load(Ordering::Relaxed);
-    if !want_win && !want_remaps && !capturing {
-        return CallNextHookEx(HHOOK::default(), code, wp, lp);
-    }
+    // Always inspect key events so the default Win+E -> Finder shortcut stays active.
+    let _ = (want_win, want_remaps, capturing);
     let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
     if k.flags.0 & LLKHF_INJECTED.0 != 0 {
         return CallNextHookEx(HHOOK::default(), code, wp, lp);
@@ -388,6 +386,16 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_REMAP_FIRE), LPARAM(0));
             return LRESULT(1);
         }
+    }
+
+    // 2b. Default Win+E -> Golden Glass Finder (unless overridden by a user remap above).
+    if down && mb == 0 && vk == 0x45 && mods == MOD_WIN {
+        cancel_win_menu();
+        if let Ok(mut sw) = swallowed_cell().try_lock() {
+            sw.push(vk);
+        }
+        let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_FINDER_WIN), LPARAM(0));
+        return LRESULT(1);
     }
 
     // 3. Lone Win-tap -> Spotlight.
