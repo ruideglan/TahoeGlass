@@ -1134,8 +1134,11 @@ fn render() {
                     }
                     1 => draw_line(&mut pm, cx - 3.0, cy, cx + 3.0, cy, 1.2, *mark),
                     _ => {
-                        draw_line(&mut pm, cx - 3.0, cy, cx + 3.0, cy, 1.2, *mark);
-                        draw_line(&mut pm, cx, cy - 3.0, cx, cy + 3.0, 1.2, *mark);
+                        // macOS diagonal zoom/expand chevrons
+                        draw_line(&mut pm, cx - 2.6, cy - 2.6, cx + 0.4, cy - 2.6, 1.2, *mark);
+                        draw_line(&mut pm, cx - 2.6, cy - 2.6, cx - 2.6, cy + 0.4, 1.2, *mark);
+                        draw_line(&mut pm, cx + 2.6, cy + 2.6, cx - 0.4, cy + 2.6, 1.2, *mark);
+                        draw_line(&mut pm, cx + 2.6, cy + 2.6, cx + 2.6, cy - 0.4, 1.2, *mark);
                     }
                 }
             }

@@ -1166,7 +1166,7 @@ fn main() {
                 windows::core::PCWSTR(shell::wide(i18n::t("MacDock is running at low integrity, so it cannot reserve screen space or save settings.
 
 Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDock) and start it from there.")).as_ptr()),
-                w!("MacDock"),
+                w!("Golden Glass"),
                 MB_OK | MB_ICONWARNING,
             );
         }

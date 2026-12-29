@@ -829,7 +829,7 @@ impl Spotlight {
             Mode::All => t("Spotlight Search"),
             Mode::Apps => t("Applications"),
             Mode::Files => t("Files"),
-            Mode::Actions => "Actions",
+            Mode::Actions => t("Actions"),
             Mode::Clipboard => t("Clipboard"),
         };
         let end = if self.query.is_empty() {
@@ -907,17 +907,17 @@ impl Spotlight {
                                     format!("= {:.2} {}", val, fx.to),
                                     format!("1 {} = {:.4} {}", fx.from, rate, fx.to),
                                 ),
-                                None if fx.error => (format!("{} → {} (offline)", fx.from, fx.to), "Currency".to_string()),
-                                None => (format!("{:.2} {} → {}…", fx.amount, fx.from, fx.to), "Currency".to_string()),
+                                None if fx.error => (format!("{} → {} (offline)", fx.from, fx.to), t("Currency").to_string()),
+                                None => (format!("{:.2} {} → {}…", fx.amount, fx.from, fx.to), t("Currency").to_string()),
                             }
                         } else {
-                            ("Currency".to_string(), String::new())
+                            (t("Currency").to_string(), String::new())
                         }
                     }
                     Hit::QuickAction(qi) => {
                         let qa = &QUICK_ACTIONS[qi];
                         tile(ui, qa.glyph, qa.color);
-                        (t(qa.name).to_string(), "Action".to_string())
+                        (t(qa.name).to_string(), t("Action").to_string())
                     }
                     Hit::App(ai) => {
                         let app = &apps[ai];

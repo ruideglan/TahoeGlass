@@ -441,6 +441,7 @@ const ID_CLOCK_FMT: u32 = 137;
 const ID_SEASONAL: u32 = 138;
 const ID_STATUS_ITEM: u32 = 400; // 400..420: drag/reorder status icons in Layout do Menu
 const ID_DOCK_CLOCK_TILE: u32 = 440; // 440..446: visual preview thumbnails for Dock clock
+const ID_WALLPAPER_TILE: u32 = 450; // 450..454: GoldenGate 27 bundled wallpapers (2 light, 2 dark)
 const ID_REMAP_ADD: u32 = 500;
 const ID_REMAP_PRESET_ARKE: u32 = 501;
 const ID_REMAP_TOGGLE: u32 = 520; // 520..552
@@ -1169,13 +1170,14 @@ pub(crate) fn traffic_lights(ui: &mut Ui, cy: f32) {
     let over: Vec<bool> = (0..3).map(|i| ui.hit(ID_CLOSE + i, x0 + i as f32 * STEP - R - 2.0, cy - R - 3.0, 2.0 * R + 4.0, 2.0 * R + 6.0)).collect();
     let hov = over.iter().any(|&h| h);
     let colors = [(0xFF, 0x5F, 0x57, 255), (0xFE, 0xBC, 0x2E, 255), (0x28, 0xC8, 0x40, 255)];
-    let mark = (0x4D, 0x00, 0x00, 0xCC);
+    let marks = [(0x4D, 0x00, 0x00, 0xCC), (0x7D, 0x52, 0x00, 0xCC), (0x00, 0x55, 0x00, 0xCC)];
     for (i, c) in colors.iter().enumerate() {
         let cx = x0 + i as f32 * STEP;
         ui.circle(cx, cy, R, *c);
         if !hov {
             continue;
         }
+        let mark = marks[i];
         let d = 2.6;
         match i {
             0 => {
@@ -1184,8 +1186,11 @@ pub(crate) fn traffic_lights(ui: &mut Ui, cy: f32) {
             }
             1 => ui.line(cx - 3.2, cy, cx + 3.2, cy, 1.2, mark),
             _ => {
-                ui.line(cx - 3.2, cy, cx + 3.2, cy, 1.2, mark);
-                ui.line(cx, cy - 3.2, cx, cy + 3.2, 1.2, mark);
+                // macOS diagonal zoom/expand chevrons
+                ui.line(cx - 2.6, cy - 2.6, cx + 0.4, cy - 2.6, 1.2, mark);
+                ui.line(cx - 2.6, cy - 2.6, cx - 2.6, cy + 0.4, 1.2, mark);
+                ui.line(cx + 2.6, cy + 2.6, cx - 0.4, cy + 2.6, 1.2, mark);
+                ui.line(cx + 2.6, cy + 2.6, cx + 2.6, cy - 0.4, 1.2, mark);
             }
         }
     }
@@ -1578,6 +1583,48 @@ impl Content for Settings {
                         }
                     }
                     y += th + 14.0;
+                }
+                2 => {
+                    // GoldenGate 27 bundled wallpapers (2 light, 2 dark)
+                    ui.text(x + 4.0, y, &t("Wallpapers").to_uppercase(), 11.0, 600, fg_muted(0xD8), pw - 8.0);
+                    y += 18.0;
+                    let gap = 10.0;
+                    let tw = (pw - gap) / 2.0;
+                    let th = (tw * 0.56).round();
+                    for (i, &(_, label, is_dark, _)) in crate::tahoe_pack::WALLPAPERS.iter().enumerate() {
+                        let col = (i % 2) as f32;
+                        let row = (i / 2) as f32;
+                        let tx = x + col * (tw + gap);
+                        let ty = y + row * (th + 24.0);
+                        let hov = ui.hit(ID_WALLPAPER_TILE + i as u32, tx, ty, tw, th + 18.0);
+                        let bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF2, 0xF3, 0xF7, 0xFF) };
+                        ui.fill(tx, ty, tw, th, 10.0, bg);
+                        if let Some(wp_path) = crate::tahoe_pack::wallpaper_path(i) {
+                            let s_path = wp_path.to_string_lossy().to_string();
+                            static WP_THUMBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, Option<std::sync::Arc<tiny_skia::Pixmap>>>>> =
+                                std::sync::LazyLock::new(Default::default);
+                            let thumb = {
+                                let mut cache = WP_THUMBS.lock().unwrap_or_else(|e| e.into_inner());
+                                if !cache.contains_key(&i) {
+                                    crate::tahoe_pack::ensure_wallpapers();
+                                    let pm = crate::gfx::image_file(&s_path, 320).map(std::sync::Arc::new);
+                                    cache.insert(i, pm);
+                                }
+                                cache.get(&i).cloned().flatten()
+                            };
+                            if let Some(img) = thumb {
+                                ui.image(&img, tx + 2.0, ty + 2.0, tw - 4.0, th - 4.0);
+                            }
+                        }
+                        if hov {
+                            ui.outline(tx, ty, tw, th, 10.0, 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+                        } else {
+                            ui.outline(tx, ty, tw, th, 10.0, 1.0, if dark { white(0x28) } else { (0, 0, 0, 0x1A) });
+                        }
+                        let mode_lbl = if is_dark { t("Dark") } else { t("Light") };
+                        ui.text(tx + 2.0, ty + th + 4.0, &format!("{} · {mode_lbl}", t(label)), 11.0, 500, fg(0xE8), tw - 4.0);
+                    }
+                    y += 2.0 * (th + 24.0) + 8.0;
                 }
                 4 => {
                     // Horizontal icon-only drag & drop strip for Menu Bar status icons
@@ -2121,6 +2168,12 @@ impl Content for Settings {
             id if (ID_DOCK_CLOCK_TILE..ID_DOCK_CLOCK_TILE + 6).contains(&id) => {
                 let idx = (id - ID_DOCK_CLOCK_TILE) as usize;
                 self.set(Key::DockClock, idx as f64, true);
+            }
+            id if (ID_WALLPAPER_TILE..ID_WALLPAPER_TILE + 4).contains(&id) => {
+                let idx = (id - ID_WALLPAPER_TILE) as usize;
+                if crate::tahoe_pack::apply_wallpaper(idx) {
+                    self.status_msg = Some(format!("{} ✓", t(crate::tahoe_pack::WALLPAPERS[idx].1)));
+                }
             }
             id if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) => {
                 // Drag-only reordering: a plain click must never randomly swap icons.

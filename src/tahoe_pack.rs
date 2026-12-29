@@ -41,6 +41,55 @@ pub fn icons_dir() -> PathBuf {
     base.join("MacDock").join("tahoe-icons")
 }
 
+/// 4 bundled macOS GoldenGate 27-inspired wallpapers (2 light, 2 dark).
+/// Tuple: (filename, label_key, is_dark, jpeg_bytes).
+pub const WALLPAPERS: &[(&str, &str, bool, &[u8])] = &[
+    ("goldengate_light_day.jpg", "GoldenGate Day", false, include_bytes!("../assets/wallpapers/goldengate_light_day.jpg")),
+    ("goldengate_light_pearl.jpg", "GoldenGate Pearl", false, include_bytes!("../assets/wallpapers/goldengate_light_pearl.jpg")),
+    ("goldengate_dark_night.jpg", "GoldenGate Night", true, include_bytes!("../assets/wallpapers/goldengate_dark_night.jpg")),
+    ("goldengate_dark_aurora.jpg", "GoldenGate Aurora", true, include_bytes!("../assets/wallpapers/goldengate_dark_aurora.jpg")),
+];
+
+pub fn wallpapers_dir() -> PathBuf {
+    let base = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    base.join("MacDock").join("wallpapers")
+}
+
+pub fn wallpaper_path(idx: usize) -> Option<PathBuf> {
+    let (name, _, _, _) = WALLPAPERS.get(idx)?;
+    Some(wallpapers_dir().join(name))
+}
+
+pub fn ensure_wallpapers() {
+    let dir = wallpapers_dir();
+    let _ = fs::create_dir_all(&dir);
+    for (name, _, _, bytes) in WALLPAPERS {
+        let p = dir.join(name);
+        if !p.exists() {
+            let _ = fs::write(&p, bytes);
+        }
+    }
+}
+
+/// Applies one of the bundled GoldenGate 27 wallpapers to the Windows desktop immediately.
+pub fn apply_wallpaper(idx: usize) -> bool {
+    ensure_wallpapers();
+    let Some(path) = wallpaper_path(idx) else { return false };
+    let mut wide: Vec<u16> = path.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER};
+        SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            Some(wide.as_mut_ptr() as *mut _),
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        )
+        .is_ok()
+    }
+}
+
 pub fn ensure_extracted() {
     let dir = icons_dir();
     let _ = fs::create_dir_all(&dir);
@@ -50,6 +99,7 @@ pub fn ensure_extracted() {
             let _ = fs::write(&p, bytes);
         }
     }
+    ensure_wallpapers();
 }
 
 fn pick_file(spec_low: &str, exe_low: &str) -> Option<&'static str> {

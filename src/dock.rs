@@ -152,14 +152,14 @@ fn close_all_asks(windows: usize) -> bool {
 fn confirm_close_all(owner: HWND, app: &str, windows: usize) -> bool {
     let q = crate::i18n::t("Close all {n} windows of {app}?").replace("{n}", &windows.to_string()).replace("{app}", app);
     let q = shell::wide(&q);
-    unsafe { MessageBoxW(owner, PCWSTR(q.as_ptr()), w!("MacDock"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK }
+    unsafe { MessageBoxW(owner, PCWSTR(q.as_ptr()), w!("Golden Glass"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK }
 }
 
 /// Force Quit ends the app without asking it, so it always asks here first; Cancel is the default button.
 fn confirm_force_quit(owner: HWND, app: &str) -> bool {
     let q = crate::i18n::t("Force quit {app}? It is still running in the background. Unsaved changes will be lost.").replace("{app}", app);
     let q = shell::wide(&q);
-    unsafe { MessageBoxW(owner, PCWSTR(q.as_ptr()), w!("MacDock"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST) == IDOK }
+    unsafe { MessageBoxW(owner, PCWSTR(q.as_ptr()), w!("Golden Glass"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST) == IDOK }
 }
 
 /// An app's windows are up above its icon: the picker's previews, or the fan of cards.
