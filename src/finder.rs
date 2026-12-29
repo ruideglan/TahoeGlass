@@ -659,7 +659,9 @@ struct State {
     h: f32,
     maximized: bool,
     saved_rect: (i32, i32, f32, f32),
-    under: Option<Pixmap>,
+    dark: bool,
+    surface: Option<Surface>,
+    shadow: Option<(u32, u32, Pixmap, i32, i32)>,
     loc: Location,
     history: Vec<Location>,
     hist_pos: usize,
@@ -878,7 +880,7 @@ impl State {
     }
 }
 
-pub fn open(owner: HWND, start_path: Option<PathBuf>) {
+pub fn open(_owner: HWND, start_path: Option<PathBuf>) {
     let existing = STATE.with(|s| s.borrow().as_ref().map(|st| st.hwnd));
     if let Some(h) = existing {
         if let Some(p) = start_path {
@@ -905,11 +907,7 @@ pub fn open(owner: HWND, start_path: Option<PathBuf>) {
     let x = ((sw * dpi) as i32 - pw) / 2;
     let y = ((sh * dpi) as i32 - ph) / 2;
 
-    let under = gfx::capture_screen(x, y, pw as u32, ph as u32).map(|mut u| {
-        gfx::blur(&mut u, 24.0 * s);
-        gfx::saturate(&mut u, 1.45);
-        u
-    });
+    let dark = crate::config::Config::load().is_dark(crate::sysctl::dark());
 
     let hinst = unsafe { GetModuleHandleW(None).unwrap() };
     let wc = WNDCLASSW {
@@ -923,6 +921,8 @@ pub fn open(owner: HWND, start_path: Option<PathBuf>) {
         let _ = RegisterClassW(&wc);
     }
 
+    // Pass HWND::default() (no owner) so Finder is an independent normal window and does NOT inherit
+    // WS_EX_TOPMOST from the Dock.
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_APPWINDOW,
@@ -933,7 +933,7 @@ pub fn open(owner: HWND, start_path: Option<PathBuf>) {
             y,
             pw,
             ph,
-            owner,
+            HWND::default(),
             HMENU::default(),
             hinst,
             None,
@@ -952,7 +952,9 @@ pub fn open(owner: HWND, start_path: Option<PathBuf>) {
         h,
         maximized: false,
         saved_rect: (x, y, w, h),
-        under,
+        dark,
+        surface: None,
+        shadow: None,
         loc: initial.clone(),
         history: vec![initial],
         hist_pos: 0,
@@ -1000,16 +1002,23 @@ fn render() {
         let s = st.dpi as f32;
         let pw = ((st.w + 2.0 * MARGIN) * s).ceil() as u32;
         let ph = ((st.h + 2.0 * MARGIN) * s).ceil() as u32;
-        let Some(mut sf) = Surface::new(pw, ph) else { return };
+        if st.surface.as_ref().is_none_or(|sf| sf.w != pw || sf.h != ph) {
+            st.surface = Surface::new(pw, ph);
+        }
+        let dark = st.dark;
+        let (gx, gy, gw, gh, gr) = (MARGIN * s, MARGIN * s, st.w * s, st.h * s, 20.0 * s);
+
+        if st.shadow.as_ref().is_none_or(|(sw, sh, _, _, _)| *sw != pw || *sh != ph) {
+            st.shadow = gfx::rrect_shadow(gx, gy + 8.0 * s, gw, gh, gr, 16.0 * s, (0, 0, 0, 0x80))
+                .map(|(sh, sx, sy)| (pw, ph, sh, sx.round() as i32, sy.round() as i32));
+        }
+
+        let Some(mut sf) = st.surface.take() else { return };
         let mut pm = sf.pixmap();
         pm.fill(Color::TRANSPARENT);
 
-        let cfg = crate::config::Config::load();
-        let dark = cfg.is_dark(crate::sysctl::dark());
-        let (gx, gy, gw, gh, gr) = (MARGIN * s, MARGIN * s, st.w * s, st.h * s, 20.0 * s);
-
-        if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 8.0 * s, gw, gh, gr, 16.0 * s, (0, 0, 0, 0x80)) {
-            gfx::blit_over(&mut pm, &sh, sx.round() as i32, sy.round() as i32);
+        if let Some((_, _, sh, sx, sy)) = st.shadow.as_ref() {
+            gfx::blit_over(&mut pm, sh, *sx, *sy);
         }
 
         // Main window background (light clean macOS Tahoe look, or rich dark mode)
@@ -1058,7 +1067,9 @@ fn render() {
             let f = Font { face: gfx::ui_face(), px: (px * s).round() as i32, weight };
             let mut s_out = text.to_string();
             if max_w > 0.0 && (gfx::smooth_text_width(&s_out, f) / s as f64) as f32 > max_w {
-                while s_out.len() > 2 && (gfx::smooth_text_width(&format!("{s_out}…"), f) / s as f64) as f32 > max_w {
+                let est = ((max_w / (px * 0.56)).max(3.0) as usize).min(s_out.chars().count());
+                s_out = s_out.chars().take(est).collect();
+                while s_out.chars().count() > 2 && (gfx::smooth_text_width(&format!("{s_out}…"), f) / s as f64) as f32 > max_w {
                     s_out.pop();
                 }
                 s_out.push('…');
@@ -1436,6 +1447,7 @@ fn render() {
         let _ = ID_COL_PARENT;
         st.spots = spots;
         sf.present(st.hwnd, st.x, st.y);
+        st.surface = Some(sf);
     });
 }
 
