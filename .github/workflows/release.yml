@@ -21,6 +21,9 @@ jobs:
           rustup default stable-x86_64-pc-windows-msvc
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+          cache-on-failure: false
 
       - name: Build TahoeGlass (MSVC static CRT)
         env:
@@ -53,9 +56,11 @@ jobs:
           [IO.File]::WriteAllText("$PWD\TahoeGlass-Setup.msi.sha256", "$msiHash  TahoeGlass-Setup.msi`n")
 
       - name: Upload Artifact
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: TahoeGlass-windows-x64
+          retention-days: 1
           path: |
             TahoeGlass-Setup.msi
             TahoeGlass-Setup.msi.sha256
