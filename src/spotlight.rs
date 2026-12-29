@@ -89,7 +89,7 @@ const QUICK_ACTIONS: &[QuickAction] = &[
 ];
 
 const QUICK_WORDS: &[&str] = &[
-    "finder arquivos pastas explorer gerenciador beta goldenglass golden glass",
+    "finder arquivos pastas explorer explorador gerenciador beta goldenglass golden glass",
     "airdrop compartilhar qr celular wifi enviar receber arquivos quickshare",
     "config configuracoes settings golden glass goldenglass macdock preferencias opcoes ajustes",
     "apps aplicativos launchpad programas menu iniciar",

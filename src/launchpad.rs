@@ -200,6 +200,23 @@ pub(crate) fn load_now() {
     *CATALOG.lock().unwrap() = apps;
 }
 
+/// Return all cached installed apps `(name, spec)` sorted alphabetically (starts background load if empty).
+pub(crate) fn list_apps() -> Vec<(String, String)> {
+    let cat = CATALOG.lock().unwrap();
+    if cat.is_empty() {
+        drop(cat);
+        refresh();
+        return Vec::new();
+    }
+    let mut out: Vec<(String, String)> = cat
+        .iter()
+        .filter(|a| a.spec != "macdock:settings")
+        .map(|a| (a.name.clone(), a.spec.clone()))
+        .collect();
+    out.sort_by_key(|a| a.0.to_lowercase());
+    out
+}
+
 /// Lightweight search over the cached app catalog (triggers background load if empty).
 pub(crate) fn search_apps(query: &str, limit: usize) -> Vec<(String, String)> {
     let q = query.trim();

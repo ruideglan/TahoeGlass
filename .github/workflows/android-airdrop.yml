@@ -1,10 +1,6 @@
 name: Build Android AirDrop APK
 
 on:
-  push:
-    paths:
-      - "android-airdrop/**"
-      - ".github/workflows/android-airdrop.yml"
   workflow_dispatch:
 
 permissions:

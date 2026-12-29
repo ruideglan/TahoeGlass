@@ -962,6 +962,7 @@ impl Dock {
             self.update_badges();
         }
         if old.show_recents != self.cfg.show_recents
+            || old.pinned != self.cfg.pinned
             || old.downloads_stack != self.cfg.downloads_stack
             || old.dock_batteries != self.cfg.dock_batteries
             || old.dock_clock != self.cfg.dock_clock
@@ -1901,18 +1902,30 @@ impl Dock {
     }
 
     /// Start an item that is not running. Its icon bounces until its window is there; a folder opens in
-    /// Explorer and never gets a window of its own, so it hops once.
+    /// the native Golden Glass Finder and never gets a window of its own, so it hops once.
+    fn is_default_finder_spec(spec: &str) -> bool {
+        eq_ic(spec, "shell:AppsFolder\\Microsoft.Windows.Explorer")
+    }
+
     fn launch_item(&mut self, i: usize) -> bool {
         let it = &mut self.items[i];
         let Some(l) = it.launch.clone() else { return false };
-        shell::launch(&l);
-        if it.folder {
+        if Self::is_default_finder_spec(&l) {
+            crate::finder::open(self.hwnd, None);
             it.bounce_t = 0.001;
-        } else {
-            it.launching = true;
-            it.launch_started = Instant::now();
-            it.wins_at_launch = 0;
+            self.wake();
+            return true;
         }
+        if it.folder {
+            crate::finder::open(self.hwnd, Some(std::path::PathBuf::from(&l)));
+            it.bounce_t = 0.001;
+            self.wake();
+            return true;
+        }
+        shell::launch(&l);
+        it.launching = true;
+        it.launch_started = Instant::now();
+        it.wins_at_launch = 0;
         self.wake();
         true
     }
@@ -1934,6 +1947,10 @@ impl Dock {
         }
         if it.launch.as_deref() == Some(APPS_ITEM) {
             return Some(Act::OpenLaunchpad);
+        }
+        if it.launch.as_deref().is_some_and(Self::is_default_finder_spec) {
+            crate::finder::open(self.hwnd, None);
+            return None;
         }
         if !self.items[i].running() {
             self.launch_item(i);
@@ -2180,7 +2197,13 @@ impl Dock {
                     return Some(Act::OpenLaunchpad);
                 }
                 if let Some(l) = self.items[i].launch.clone() {
-                    shell::launch(&l);
+                    if Self::is_default_finder_spec(&l) {
+                        crate::finder::open(self.hwnd, None);
+                    } else if self.items[i].folder {
+                        crate::finder::open(self.hwnd, Some(std::path::PathBuf::from(&l)));
+                    } else {
+                        shell::launch(&l);
+                    }
                 }
             }
             Do::NewWindow => self.open_new_window(i),
@@ -2404,13 +2427,13 @@ impl Dock {
             entries.push(Entry::item("No files").enabled(false));
         }
         entries.push(Entry::Sep);
-        entries.push(Entry::item("Open in Explorer"));
+        entries.push(Entry::item("Abrir no Finder"));
         let anchor = self.menu_anchor(i);
         let n = entries.len();
         let chosen = self.popup(&entries, anchor, self.dpi);
         self.wake();
         match chosen {
-            Some(c) if c == n - 1 => shell::launch(&dir),
+            Some(c) if c == n - 1 => crate::finder::open(self.hwnd, Some(std::path::PathBuf::from(&dir))),
             Some(c) if c < files.len() => shell::launch(&files[c].2),
             _ => {}
         }

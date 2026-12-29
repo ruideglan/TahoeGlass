@@ -123,6 +123,8 @@ pub enum Change {
     SyncRemaps(Vec<config::KeyRemap>),
     /// Persist and immediately redraw Menu Bar status icons order.
     SyncStatusOrder(Vec<String>),
+    /// Persist and immediately reload pinned Dock apps.
+    SyncPinned(Vec<String>),
 }
 
 const STYLES: [&str; 2] = ["apps", "classic"];
@@ -450,6 +452,7 @@ const ID_REMAP_ACTION: u32 = 600; // 600..632
 const ID_REMAP_DEL: u32 = 640; // 640..672
 const ID_REMAP_TARGET: u32 = 680; // 680..712
 const ID_REMAP_BROWSE: u32 = 720; // 720..752
+const ID_PIN_APP: u32 = 800; // 800..880: installed programs checklist to pin on Dock
 
 /// Exact 1:1 square visible panel: W - 2*MARGIN = 620, TITLE_H + 14 + PANE_H + 28 = 620.
 const W: f32 = 646.0;
@@ -801,6 +804,7 @@ impl Settings {
         if on {
             self.pane = 0;
             self.scroll = 0.0;
+            crate::launchpad::refresh();
         }
     }
 
@@ -1584,6 +1588,48 @@ impl Content for Settings {
             }
             let bw = (pw - 10.0) / 2.0;
             match self.pane {
+                0 => {
+                    // Installed apps checklist to choose which programs are pinned on the Dock
+                    let apps = crate::launchpad::list_apps();
+                    ui.text(x + 4.0, y, "FIXAR PROGRAMAS INSTALADOS NA DOCK", 11.0, 600, fg_muted(0xD8), pw - 8.0);
+                    y += 18.0;
+                    let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
+                    let sep_col = if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x09) };
+                    if apps.is_empty() {
+                        ui.fill(x, y, pw, 42.0, 12.0, card_bg);
+                        ui.text_mid(x + 14.0, y + 21.0, "Carregando programas instalados…", 12.0, 400, fg_muted(0xD8), pw - 28.0);
+                        y += 54.0;
+                    } else {
+                        let shown = apps.len().min(80);
+                        let row_h = 32.0;
+                        let card_h = shown as f32 * row_h;
+                        ui.fill(x, y, pw, card_h, 12.0, card_bg);
+                        for (i, (name, spec)) in apps.iter().take(shown).enumerate() {
+                            let ry = y + i as f32 * row_h;
+                            let hov = ui.hit(ID_PIN_APP + i as u32, x, ry, pw, row_h);
+                            if hov {
+                                ui.fill(x + 4.0, ry + 2.0, pw - 8.0, row_h - 4.0, 7.0, if dark { white(0x16) } else { (0, 0, 0, 0x08) });
+                            }
+                            let pinned = self.cfg.pinned.iter().any(|p| p.eq_ignore_ascii_case(spec));
+                            let cx = x + 18.0;
+                            let cy = ry + row_h / 2.0;
+                            if pinned {
+                                ui.circle(cx, cy, 8.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+                                ui.glyph(cx, cy, '\u{E73E}', 9.5, white(0xFF));
+                            } else {
+                                ui.outline(cx - 8.0, cy - 8.0, 16.0, 16.0, 8.0, 1.3, fg_muted(0x90));
+                            }
+                            ui.text_mid(x + 34.0, cy, name, 12.0, if pinned { 600 } else { 400 }, fg(if pinned { 0xFA } else { 0xDC }), pw - 108.0);
+                            if pinned {
+                                ui.text_mid(x + pw - 58.0, cy, "Fixado", 10.5, 500, (ACCENT.0, ACCENT.1, ACCENT.2, 255), 48.0);
+                            }
+                            if i + 1 < shown {
+                                ui.fill(x + 34.0, ry + row_h - 0.5, pw - 46.0, 1.0, 0.0, sep_col);
+                            }
+                        }
+                        y += card_h + 14.0;
+                    }
+                }
                 1 => {
                     // Visual miniature previews for the Dock Clock style (instead of text list)
                     ui.text(x + 4.0, y, "ESTILO DO RELÓGIO NA DOCK", 11.0, 600, fg_muted(0xD8), pw - 8.0);
@@ -2170,6 +2216,19 @@ impl Content for Settings {
                     });
                     self.cfg.save();
                     push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
+                }
+            }
+            id if (ID_PIN_APP..ID_PIN_APP + 80).contains(&id) => {
+                let idx = (id - ID_PIN_APP) as usize;
+                let apps = crate::launchpad::list_apps();
+                if let Some((_name, spec)) = apps.get(idx) {
+                    if let Some(pos) = self.cfg.pinned.iter().position(|p| p.eq_ignore_ascii_case(spec)) {
+                        self.cfg.pinned.remove(pos);
+                    } else {
+                        self.cfg.pinned.push(spec.clone());
+                    }
+                    self.cfg.save();
+                    push(Ev::Settings(Change::SyncPinned(self.cfg.pinned.clone())));
                 }
             }
             id if (ID_REMAP_TOGGLE..ID_REMAP_TOGGLE + 32).contains(&id) => {

@@ -360,7 +360,7 @@ impl App {
             "taskmgr" => shell::launch("taskmgr.exe"),
             "terminal" => shell::launch("wt.exe"),
             "calc" => shell::launch("calc.exe"),
-            "explorer" => shell::launch("explorer.exe"),
+            "explorer" => finder::open(self.dock.hwnd, None),
             "spotlight" => self.open_spotlight(),
             "launchpad" => {
                 let b = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::Launchpad));
@@ -555,6 +555,11 @@ impl App {
                 if let Some(b) = self.bar.as_mut() {
                     b.set_config(&cfg);
                 }
+                return true;
+            }
+            Change::SyncPinned(pins) => {
+                self.dock.update_config(|c| c.pinned = pins.clone());
+                self.sync_config(self.dock.hwnd, true);
                 return true;
             }
             Change::Set(k, v, d) => {
