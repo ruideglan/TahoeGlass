@@ -391,11 +391,50 @@ pub struct Font {
 }
 
 const UI: &str = "Segoe UI Variable Text";
+const SF_PRO: &str = "SF Pro Text";
+static SF_PRO_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FONTS_INIT: std::sync::Once = std::sync::Once::new();
 static INTERFACE_FACE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Register the bundled San Francisco Pro Text static weights (Regular, Medium, Semibold, Bold)
+/// privately for this process so GDI renders them natively without requiring system installation.
+pub fn init_fonts() {
+    FONTS_INIT.call_once(|| {
+        #[link(name = "gdi32")]
+        extern "system" {
+            fn AddFontMemResourceEx(
+                pfileview: *const c_void,
+                cjsize: u32,
+                pvreserved: *const c_void,
+                pnumfonts: *mut u32,
+            ) -> *mut c_void;
+        }
+        const WEIGHTS: &[&[u8]] = &[
+            include_bytes!("../assets/fonts/SF-Pro-Text-Regular.otf"),
+            include_bytes!("../assets/fonts/SF-Pro-Text-Medium.otf"),
+            include_bytes!("../assets/fonts/SF-Pro-Text-Semibold.otf"),
+            include_bytes!("../assets/fonts/SF-Pro-Text-Bold.otf"),
+        ];
+        let mut loaded = 0usize;
+        for bytes in WEIGHTS {
+            let mut count: u32 = 0;
+            let handle = unsafe {
+                AddFontMemResourceEx(bytes.as_ptr() as *const c_void, bytes.len() as u32, null_mut(), &mut count)
+            };
+            if !handle.is_null() && count > 0 {
+                loaded += 1;
+            }
+        }
+        if loaded > 0 {
+            SF_PRO_LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+}
 
 pub fn interface_fonts() -> &'static [String] {
     static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FAMILIES.get_or_init(|| {
+        init_fonts();
         unsafe extern "system" fn collect(font: *const LOGFONTW, _: *const TEXTMETRICW, _: u32, data: LPARAM) -> i32 {
             let face = &(*font).lfFaceName;
             let end = face.iter().position(|&c| c == 0).unwrap_or(face.len());
@@ -416,6 +455,9 @@ pub fn interface_fonts() -> &'static [String] {
         }
         fonts.sort_unstable();
         fonts.dedup();
+        if SF_PRO_LOADED.load(std::sync::atomic::Ordering::Relaxed) && !fonts.iter().any(|n| n == SF_PRO) {
+            fonts.insert(0, SF_PRO.into());
+        }
         fonts.insert(0, "auto".into());
         fonts
     })
@@ -433,6 +475,7 @@ pub fn set_interface_font(face: &str) {
 pub fn ui_face() -> &'static str {
     match INTERFACE_FACE.load(std::sync::atomic::Ordering::Relaxed) {
         0 if crate::i18n::lang() == crate::i18n::Lang::ZhCn => "Microsoft YaHei UI",
+        0 if SF_PRO_LOADED.load(std::sync::atomic::Ordering::Relaxed) => SF_PRO,
         0 => UI,
         i => &interface_fonts()[i],
     }

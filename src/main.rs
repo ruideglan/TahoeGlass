@@ -1080,6 +1080,7 @@ fn main() {
         return;
     }
     tahoe_pack::ensure_extracted();
+    gfx::init_fonts();
     // no console in a windows-subsystem exe: keep the last panic where it can be read
     std::panic::set_hook(Box::new(|info| {
         let _ = std::fs::create_dir_all(config::dir());

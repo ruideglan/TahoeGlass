@@ -179,16 +179,22 @@ fn enumerate() -> Vec<(String, String)> {
     out
 }
 
+/// Load an app's icon and shape it into the standard rounded-square (squircle) tile.
+fn load_icon(spec: &str) -> Option<Pixmap> {
+    let raw = if spec == "macdock:settings" {
+        std::env::current_exe().ok().and_then(|e| crate::shell::icon(&e.to_string_lossy(), ICON_PX))
+    } else {
+        crate::shell::icon(spec, ICON_PX)
+    }?;
+    Some(crate::tile::make(&raw, ICON_PX).unwrap_or(raw))
+}
+
 /// Re-read the app list (keeping icons already loaded), then fill in missing icons a few at a time.
 /// Test aid: fill the catalog with the real app list and icons, on this thread.
 #[cfg(test)]
 pub(crate) fn load_now() {
     let apps = enumerate().into_iter().map(|(name, spec)| {
-        let pm = if spec == "macdock:settings" {
-            std::env::current_exe().ok().and_then(|e| crate::shell::icon(&e.to_string_lossy(), ICON_PX))
-        } else {
-            crate::shell::icon(&spec, ICON_PX)
-        };
+        let pm = load_icon(&spec);
         App { icon: pm.map(Arc::new), name, spec }
     }).collect();
     *CATALOG.lock().unwrap() = apps;
@@ -232,11 +238,7 @@ pub(crate) fn refresh() {
         notify();
         let todo: Vec<String> = CATALOG.lock().unwrap().iter().filter(|a| a.icon.is_none()).map(|a| a.spec.clone()).collect();
         for (i, spec) in todo.iter().enumerate() {
-            let pm = if spec == "macdock:settings" {
-                std::env::current_exe().ok().and_then(|e| crate::shell::icon(&e.to_string_lossy(), ICON_PX))
-            } else {
-                crate::shell::icon(spec, ICON_PX)
-            };
+            let pm = load_icon(spec);
             if let Some(pm) = pm {
                 let pm = Arc::new(pm);
                 if let Some(a) = CATALOG.lock().unwrap().iter_mut().find(|a| &a.spec == spec) {
@@ -962,7 +964,7 @@ mod tests {
         }
         let apps: Vec<App> = enumerate()
             .into_iter()
-            .map(|(name, spec)| App { icon: crate::shell::icon(&spec, ICON_PX).map(Arc::new), name, spec })
+            .map(|(name, spec)| App { icon: load_icon(&spec).map(Arc::new), name, spec })
             .collect();
         assert!(apps.len() > 10, "only {} apps", apps.len());
         let mut l = Launchpad::empty(apps, false);
