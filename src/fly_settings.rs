@@ -456,6 +456,8 @@ const ID_PIN_OPEN: u32 = 760;
 const ID_PIN_CLOSE: u32 = 761;
 const ID_PIN_GRID: u32 = 762;
 const ID_PIN_LIST: u32 = 763;
+const ID_PIN_SEARCH: u32 = 764;
+const ID_PIN_SEARCH_CLEAR: u32 = 765;
 const ID_PIN_APP: u32 = 1000; // 1000..1200: installed programs picker (grid/list) to pin on Dock
 
 /// Exact 1:1 square visible panel: W - 2*MARGIN = 620, TITLE_H + 14 + PANE_H + 28 = 620.
@@ -781,6 +783,9 @@ pub struct Settings {
     pin_picker_open: bool,
     /// true = grid mode (Launchpad-style), false = list mode
     pin_picker_grid: bool,
+    /// search query inside the Dock pin picker modal
+    pin_search: String,
+    pin_search_focus: bool,
 }
 
 impl Settings {
@@ -805,6 +810,8 @@ impl Settings {
             wizard_mode: false,
             pin_picker_open: false,
             pin_picker_grid: true,
+            pin_search: String::new(),
+            pin_search_focus: false,
         }
     }
 
@@ -1244,9 +1251,31 @@ impl Content for Settings {
             }
             self.remap_focus = None;
         }
-        if vk == 0x1B && self.pin_picker_open && !self.search_focus {
-            self.pin_picker_open = false;
-            self.scroll = 0.0;
+        if self.pin_picker_open && self.pin_search_focus {
+            match c {
+                '\u{8}' => {
+                    self.pin_search.pop();
+                    self.scroll = 0.0;
+                }
+                '\u{1b}' => {
+                    if !self.pin_search.is_empty() {
+                        self.pin_search.clear();
+                        self.scroll = 0.0;
+                    } else {
+                        self.pin_search_focus = false;
+                        self.pin_picker_open = false;
+                        self.scroll = 0.0;
+                    }
+                }
+                '\r' | '\n' => {
+                    self.pin_search_focus = false;
+                }
+                ch if !ch.is_control() && self.pin_search.chars().count() < 40 => {
+                    self.pin_search.push(ch);
+                    self.scroll = 0.0;
+                }
+                _ => {}
+            }
             return Cmd::None;
         }
         if !self.search_focus {
@@ -1287,6 +1316,24 @@ impl Content for Settings {
                 return Cmd::None;
             }
             self.remap_focus = None;
+        }
+        if self.pin_picker_open && self.pin_search_focus {
+            if vk == 0x1B {
+                if !self.pin_search.is_empty() {
+                    self.pin_search.clear();
+                    self.scroll = 0.0;
+                } else {
+                    self.pin_search_focus = false;
+                    self.pin_picker_open = false;
+                    self.scroll = 0.0;
+                }
+            } else if vk == 0x08 {
+                self.pin_search.pop();
+                self.scroll = 0.0;
+            } else if vk == 0x0D {
+                self.pin_search_focus = false;
+            }
+            return Cmd::None;
         }
         if vk == 0x1B && self.pin_picker_open && !self.search_focus {
             self.pin_picker_open = false;
@@ -1436,9 +1483,15 @@ impl Content for Settings {
             if self.pane == 0 && self.pin_picker_open {
                 let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
                 let sep_col = if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x09) };
-                let apps = crate::launchpad::list_apps_with_icons();
+                let all_apps = crate::launchpad::list_apps_with_icons();
+                let q_low = self.pin_search.trim().to_lowercase();
+                let apps: Vec<_> = if q_low.is_empty() {
+                    all_apps.iter().collect()
+                } else {
+                    all_apps.iter().filter(|(n, _, _)| n.to_lowercase().contains(&q_low)).collect()
+                };
                 let total = apps.len().min(200);
-                let pinned_in_list = apps.iter().take(total).filter(|(_, spec, _)| self.cfg.pinned.iter().any(|p| p.eq_ignore_ascii_case(spec))).count();
+                let pinned_in_list = all_apps.iter().filter(|(_, spec, _)| self.cfg.pinned.iter().any(|p| p.eq_ignore_ascii_case(spec))).count();
 
                 // Header bar: Back button + Title + Segmented Grid/List toggle
                 let back_w = 72.0;
@@ -1474,14 +1527,44 @@ impl Content for Settings {
                 ui.text_mid(x + back_w + 10.0, y + bh / 2.0, "Programas instalados", 13.0, 600, fg(0xFA), pw - back_w - seg_w - 18.0);
                 y += bh + 8.0;
 
-                let sub = format!("{pinned_in_list} de {total} fixado(s) na Dock · clique para marcar ou desmarcar");
+                // Search bar inside the modal
+                let sbh = 30.0;
+                let s_hov = ui.hit(ID_PIN_SEARCH, x, y, pw - if self.pin_search.is_empty() { 0.0 } else { 28.0 }, sbh);
+                ui.fill(x, y, pw, sbh, 8.0, card_bg);
+                if self.pin_search_focus {
+                    ui.outline(x, y, pw, sbh, 8.0, 1.5, (ACCENT.0, ACCENT.1, ACCENT.2, 230));
+                } else if s_hov {
+                    ui.outline(x, y, pw, sbh, 8.0, 1.0, if dark { white(0x2A) } else { (0, 0, 0, 0x16) });
+                }
+                ui.glyph(x + 15.0, y + sbh / 2.0, '\u{E721}', 12.0, fg_muted(0xCC));
+                if self.pin_search.is_empty() {
+                    ui.text_mid(x + 31.0, y + sbh / 2.0, "Buscar programa instalado…", 12.0, 400, fg_muted(0xAA), pw - 62.0);
+                } else {
+                    ui.text_mid(x + 31.0, y + sbh / 2.0, &self.pin_search, 12.0, 400, fg(0xFA), pw - 62.0);
+                    let cx_btn = x + pw - 26.0;
+                    if ui.hit(ID_PIN_SEARCH_CLEAR, cx_btn, y, 26.0, sbh) {
+                        ui.circle(cx_btn + 13.0, y + sbh / 2.0, 9.0, if dark { white(0x20) } else { (0, 0, 0, 0x10) });
+                    }
+                    ui.glyph(cx_btn + 13.0, y + sbh / 2.0, '\u{E711}', 9.5, fg_muted(0xE0));
+                }
+                y += sbh + 8.0;
+
+                let sub = if q_low.is_empty() {
+                    format!("{pinned_in_list} de {} fixado(s) na Dock · clique para marcar ou desmarcar", all_apps.len())
+                } else {
+                    format!("{} resultado(s) para \"{}\" · {pinned_in_list} fixado(s)", apps.len(), self.pin_search.trim())
+                };
                 ui.text(x + 2.0, y, &sub, 11.0, 400, fg_muted(0xD8), pw - 4.0);
                 y += 20.0;
 
-                if apps.is_empty() {
+                if all_apps.is_empty() {
                     ui.fill(x, y, pw, 64.0, 12.0, card_bg);
                     ui.text_mid(x + 16.0, y + 32.0, "Carregando programas instalados…", 12.5, 400, fg_muted(0xD8), pw - 32.0);
                     y += 74.0;
+                } else if apps.is_empty() {
+                    ui.fill(x, y, pw, 56.0, 12.0, card_bg);
+                    ui.text_mid(x + 16.0, y + 28.0, "Nenhum programa encontrado com esse nome.", 12.0, 400, fg_muted(0xD8), pw - 32.0);
+                    y += 66.0;
                 } else if self.pin_picker_grid {
                     // Launchpad-style 4-column grid
                     let cols = 4usize;
@@ -2357,10 +2440,23 @@ impl Content for Settings {
             ID_PIN_OPEN => {
                 crate::launchpad::refresh();
                 self.pin_picker_open = true;
+                self.pin_search.clear();
+                self.pin_search_focus = true;
+                self.search_focus = false;
                 self.scroll = 0.0;
             }
             ID_PIN_CLOSE => {
                 self.pin_picker_open = false;
+                self.pin_search_focus = false;
+                self.scroll = 0.0;
+            }
+            ID_PIN_SEARCH => {
+                self.pin_search_focus = true;
+                self.search_focus = false;
+            }
+            ID_PIN_SEARCH_CLEAR => {
+                self.pin_search.clear();
+                self.pin_search_focus = true;
                 self.scroll = 0.0;
             }
             ID_PIN_GRID => {
@@ -2373,12 +2469,22 @@ impl Content for Settings {
             }
             id if (ID_PIN_APP..ID_PIN_APP + 200).contains(&id) => {
                 let idx = (id - ID_PIN_APP) as usize;
-                let apps = crate::launchpad::list_apps();
-                if let Some((_name, spec)) = apps.get(idx) {
-                    if let Some(pos) = self.cfg.pinned.iter().position(|p| p.eq_ignore_ascii_case(spec)) {
+                let all_apps = crate::launchpad::list_apps();
+                let q_low = self.pin_search.trim().to_lowercase();
+                let spec_opt = if q_low.is_empty() {
+                    all_apps.get(idx).map(|(_, s)| s.clone())
+                } else {
+                    all_apps
+                        .iter()
+                        .filter(|(n, _)| n.to_lowercase().contains(&q_low))
+                        .nth(idx)
+                        .map(|(_, s)| s.clone())
+                };
+                if let Some(spec) = spec_opt {
+                    if let Some(pos) = self.cfg.pinned.iter().position(|p| p.eq_ignore_ascii_case(&spec)) {
                         self.cfg.pinned.remove(pos);
                     } else {
-                        self.cfg.pinned.push(spec.clone());
+                        self.cfg.pinned.push(spec);
                     }
                     self.cfg.save();
                     push(Ev::Settings(Change::SyncPinned(self.cfg.pinned.clone())));
