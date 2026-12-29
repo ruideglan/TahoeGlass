@@ -84,6 +84,8 @@ pub enum Ev {
     Settings(fly_settings::Change),
     /// Alt+Space
     Spotlight,
+    /// Ctrl+Alt+, (Golden Glass Settings)
+    OpenSettings,
     /// Mark first-run setup wizard completed
     FinishSetup,
     /// Toggle automatic OTA update check from setup wizard
@@ -110,6 +112,7 @@ fn ev_kind(e: &Ev) -> u32 {
         Ev::MoveSizeEnd(_) => 7,
         Ev::Settings(_) => 8,
         Ev::Spotlight => 9,
+        Ev::OpenSettings => 14,
         Ev::FinishSetup => 10,
         Ev::SetUpdateCheck(_) => 11,
         Ev::CaptureDone => 12,
@@ -865,9 +868,10 @@ impl App {
             }
             Ev::Settings(ch) => return self.on_settings(ch),
             Ev::Spotlight => {
-                // Tecla Windows / Alt+Espaço abre o painel parcial Applications (estilo macOS Tahoe)
-                let b = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::Launchpad));
-                self.toggle_flyout(menubar::Extra::Launchpad, b.map(|(_, r)| r).unwrap_or(0));
+                self.open_spotlight();
+            }
+            Ev::OpenSettings => {
+                self.open_settings();
             }
             Ev::FinishSetup => {
                 self.dock.update_config(|c| c.setup_done = true);
@@ -1058,17 +1062,21 @@ fn fullscreen_rect(fg: HWND) -> Option<RECT> {
     }
 }
 
+const HOTKEY_SETTINGS: usize = 2;
+
 /// Alt+Space opens Spotlight (macOS has Cmd+Space; Win+Space is taken by the keyboard layouts). A hotkey belongs to the
 /// thread that registers it, so this runs on the main thread (at start and on each change), whose queue gets WM_HOTKEY.
 /// Another app may already hold Alt+Space (Flow Launcher does): then the registration just fails and Spotlight is still on the menu bar.
 fn set_spotlight_hotkey(on: bool) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_SPACE};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_OEM_COMMA, VK_SPACE};
     unsafe {
         if on {
             let _ = RegisterHotKey(HWND::default(), 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32);
         } else {
             let _ = UnregisterHotKey(HWND::default(), 1);
         }
+        // Built-in shortcut to open Golden Glass Settings: Ctrl+Alt+,
+        let _ = RegisterHotKey(HWND::default(), HOTKEY_SETTINGS as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_OEM_COMMA.0 as u32);
     }
 }
 
@@ -1211,6 +1219,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                     match msg.wParam.0 {
                         winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
+                        HOTKEY_SETTINGS => push(Ev::OpenSettings),
                         _ => push(Ev::Spotlight),
                     }
                 }
@@ -1226,6 +1235,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                     match msg.wParam.0 {
                         winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
+                        HOTKEY_SETTINGS => push(Ev::OpenSettings),
                         _ => push(Ev::Spotlight),
                     }
                 }

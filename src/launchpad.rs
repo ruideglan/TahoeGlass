@@ -737,15 +737,8 @@ impl Content for Launchpad {
         }
     }
 
-    fn drop_at(&mut self, id: u32, _x: f32, y: f32, sh: f32) -> Cmd {
-        // Dragging an app tile downward out of the drawer pins it straight onto the Dock
-        if y >= (sh * 0.72).min(self.screen.1 - 120.0) {
-            if let Some(a) = self.app_at(id) {
-                if a.spec != "macdock:settings" {
-                    return Cmd::Pin(a.spec.clone());
-                }
-            }
-        }
+    fn drop_at(&mut self, _id: u32, _x: f32, _y: f32, _sh: f32) -> Cmd {
+        // Pinning to the Dock is done via the right-click menu ("Fixar na Dock").
         Cmd::None
     }
 

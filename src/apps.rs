@@ -621,16 +621,8 @@ impl Content for Apps {
         }
     }
 
-    fn drop_at(&mut self, id: u32, x: f32, y: f32, _sh: f32) -> Cmd {
-        // Dragging an app tile out of the Drawer (below/outside its real bounds) pins it onto the Dock
-        if y > self.height - 20.0 || y < -16.0 || x < -16.0 || x > self.width + 16.0 {
-            if let Some(ai) = id.checked_sub(ID_APP).filter(|_| id >= ID_APP).and_then(|i| self.app_of(i as usize)) {
-                let spec = self.apps[ai].spec.clone();
-                if spec != "macdock:settings" {
-                    return Cmd::Pin(spec);
-                }
-            }
-        }
+    fn drop_at(&mut self, _id: u32, _x: f32, _y: f32, _sh: f32) -> Cmd {
+        // Pinning to the Dock is done via the right-click menu ("Fixar na Dock").
         Cmd::None
     }
 

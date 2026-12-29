@@ -1578,7 +1578,7 @@ impl Content for Settings {
                 }
                 4 => {
                     // Horizontal icon-only drag & drop strip for Menu Bar status icons
-                    ui.text(x + 4.0, y, "ARRASTE OS ÍCONOS PARA REORDENAR", 11.0, 600, fg_muted(0xD8), pw - 8.0);
+                    ui.text(x + 4.0, y, "ARRASTE OS ÍCONES PARA REORDENAR", 11.0, 600, fg_muted(0xD8), pw - 8.0);
                     y += 18.0;
                     let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
                     let order = self.cfg.menu_status_order.clone();
@@ -1611,6 +1611,7 @@ impl Content for Settings {
                             "ai" => '\u{E945}',
                             "battery" => '\u{E83F}',
                             "net" => '\u{E701}',
+                            "bt" => '\u{E702}',
                             "apps" => '\u{E71D}',
                             "search" => '\u{E721}',
                             "cc" => '\u{E9E9}',

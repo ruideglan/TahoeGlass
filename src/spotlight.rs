@@ -29,18 +29,55 @@ const MAX_H: f32 = LIST_TOP + (MAX_ROWS + 1) as f32 * ROW + LIST_PAD;
 const TOP: f32 = 0.22;
 
 const ID_FIELD: u32 = 1;
+const ID_MODE: u32 = 2;
 const ID_ROW: u32 = 10;
+
+/// Spotlight search mode buttons (macOS Tahoe 26 style).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    All,
+    Apps,
+    Files,
+    Actions,
+    Clipboard,
+}
+
+const MODES: [(Mode, char, &str); 4] = [
+    (Mode::Apps, '\u{E71D}', "Applications"),
+    (Mode::Files, '\u{E8B7}', "Files"),
+    (Mode::Actions, '\u{E81E}', "Actions"),
+    (Mode::Clipboard, '\u{E77F}', "Clipboard"),
+];
 
 /// A row under the field.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     /// the query is a sum: its result
     Calc,
+    /// live currency conversion: "100 usd to brl"
+    Currency,
+    QuickAction(usize),
     App(usize),
     Setting(usize),
     File(usize),
+    ClipboardHistory,
     Web,
 }
+
+struct QuickAction {
+    name: &'static str,
+    target: &'static str,
+    glyph: char,
+    color: (u8, u8, u8, u8),
+}
+
+const QUICK_ACTIONS: &[QuickAction] = &[
+    QuickAction { name: "Task Manager", target: "taskmgr.exe", glyph: '\u{E9D9}', color: (0x0A, 0x84, 0xFF, 0xFF) },
+    QuickAction { name: "Terminal", target: "wt.exe", glyph: '\u{E756}', color: (0x28, 0x2A, 0x32, 0xFF) },
+    QuickAction { name: "Calculator", target: "calc.exe", glyph: '\u{E8EF}', color: (0xFF, 0x9F, 0x0A, 0xFF) },
+    QuickAction { name: "File Explorer", target: "explorer.exe", glyph: '\u{E8B7}', color: (0x30, 0xD1, 0x58, 0xFF) },
+    QuickAction { name: "Lock Screen", target: "rundll32.exe user32.dll,LockWorkStation", glyph: '\u{E72E}', color: (0x5E, 0x5C, 0xE6, 0xFF) },
+];
 
 /// A Windows settings page: its name (English, shown through `t`), its ms-settings: address, and more words
 /// that find it (English and Indonesian, lower case).
@@ -193,16 +230,189 @@ fn file_icon(link: &str) -> Option<Arc<Pixmap>> {
 
 // ------------------------------------------------------------------ calculator
 
-/// The query worked out as a sum: numbers, + - * / (x and × and ÷ too), ^, postfix %, brackets. None unless it
-/// is one, with at least one operation in it (a bare number is not a sum).
+/// The query worked out as a sum: numbers, + - * / (x and × and ÷ too), ^, postfix %, brackets,
+/// plus natural language percentages like "15% of 234" or "15% de 234".
 pub(crate) fn calc(q: &str) -> Option<f64> {
     let q = q.trim().trim_start_matches('=');
+    let q = q.replace(" of ", "*").replace(" de ", "*");
     let mut p = Calc { s: q.chars().filter(|c| !c.is_whitespace()).collect(), i: 0, ops: 0 };
     if p.s.is_empty() || !p.s.iter().any(|c| c.is_ascii_digit()) {
         return None;
     }
     let v = p.sum()?;
     (p.i == p.s.len() && p.ops > 0 && v.is_finite()).then_some(v)
+}
+
+// ------------------------------------------------------------------ live currency converter
+
+#[derive(Clone)]
+struct CurrencyResult {
+    amount: f64,
+    from: String,
+    to: String,
+    /// `Some((converted, unit_rate))` once fetched, `None` while loading.
+    converted: Option<(f64, f64)>,
+    error: bool,
+}
+
+const CURRENCIES: &[&str] = &[
+    "USD", "BRL", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "ARS", "MXN", "CLP", "COP", "PEN", "UYU", "CNY", "HKD", "KRW", "INR", "TRY", "RUB", "SEK", "NOK", "DKK", "PLN", "NZD", "ZAR",
+];
+
+static FX_CACHE: LazyLock<Mutex<HashMap<String, (Instant, HashMap<String, f64>)>>> = LazyLock::new(Default::default);
+static FX_BUSY: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+fn normalize_currency(tok: &str) -> Option<&'static str> {
+    match tok {
+        "$" | "US$" | "DOLLAR" | "DOLLARS" | "DOLAR" | "DOLARES" => Some("USD"),
+        "R$" | "REAL" | "REAIS" => Some("BRL"),
+        "€" | "EURO" | "EUROS" => Some("EUR"),
+        "£" | "LIBRA" | "LIBRAS" | "POUND" | "POUNDS" => Some("GBP"),
+        "¥" | "IEN" | "IENE" | "YEN" => Some("JPY"),
+        _ => {
+            let up = tok.to_ascii_uppercase();
+            CURRENCIES.iter().copied().find(|&c| c == up)
+        }
+    }
+}
+
+/// Parses queries like "100 usd to brl", "50 eur em brl", "$100 to brl", "R$ 500 usd", "250 gbp -> brl".
+fn parse_currency(q: &str) -> Option<(f64, String, String)> {
+    let raw = q.trim();
+    if raw.len() < 5 || raw.len() > 48 {
+        return None;
+    }
+    let cleaned = raw
+        .replace("R$", " BRL ")
+        .replace("US$", " USD ")
+        .replace('$', " USD ")
+        .replace('€', " EUR ")
+        .replace('£', " GBP ")
+        .replace('¥', " JPY ")
+        .replace("->", " ")
+        .replace('→', " ");
+    let parts: Vec<&str> = cleaned.split_whitespace().collect();
+    let mut amount: Option<f64> = None;
+    let mut curs: Vec<&'static str> = Vec::new();
+    for tok in parts {
+        let low = tok.to_ascii_lowercase();
+        if matches!(low.as_str(), "to" | "em" | "in" | "para" | "into" | "=") {
+            continue;
+        }
+        if let Some(c) = normalize_currency(tok) {
+            curs.push(c);
+            continue;
+        }
+        if amount.is_none() {
+            let num_s = tok.replace(',', ".");
+            if let Ok(v) = num_s.parse::<f64>() {
+                if v.is_finite() && v >= 0.0 {
+                    amount = Some(v);
+                    continue;
+                }
+            }
+        }
+        return None;
+    }
+    if let (Some(a), 2) = (amount, curs.len()) {
+        if curs[0] != curs[1] {
+            return Some((a, curs[0].to_string(), curs[1].to_string()));
+        }
+    }
+    None
+}
+
+fn fx_fetch_bg(base: String) {
+    {
+        let mut busy = FX_BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if !busy.insert(base.clone()) {
+            return;
+        }
+    }
+    let _ = std::thread::Builder::new().name("fx-rates".into()).spawn(move || {
+        let res = fx_http_get(&base);
+        if let Some(map) = res {
+            FX_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(base.clone(), (Instant::now(), map));
+        }
+        FX_BUSY.lock().unwrap_or_else(|e| e.into_inner()).remove(&base);
+        notify();
+    });
+}
+
+fn fx_http_get(base: &str) -> Option<HashMap<String, f64>> {
+    use std::ffi::c_void;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Networking::WinHttp::*;
+
+    struct H(*mut c_void);
+    impl Drop for H {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = WinHttpCloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    let path = format!("/v6/latest/{base}");
+    let path_w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let body = unsafe {
+        let s = H(WinHttpOpen(w!("GoldenGlass"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        if s.0.is_null() { return None; }
+        let _ = WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 5000);
+        let c = H(WinHttpConnect(s.0, w!("open.er-api.com"), 443, 0));
+        if c.0.is_null() { return None; }
+        let r = H(WinHttpOpenRequest(c.0, w!("GET"), PCWSTR(path_w.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE));
+        if r.0.is_null() { return None; }
+        if WinHttpSendRequest(r.0, None, None, 0, 0, 0).is_err() { return None; }
+        if WinHttpReceiveResponse(r.0, std::ptr::null_mut()).is_err() { return None; }
+        let mut status: u32 = 0;
+        let mut slen = std::mem::size_of::<u32>() as u32;
+        if WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut u32 as *mut c_void), &mut slen, std::ptr::null_mut()).is_err() || status != 200 {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let mut n: u32 = 0;
+            if WinHttpReadData(r.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut n).is_err() || n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n as usize]);
+            if out.len() > 256 * 1024 { break; }
+        }
+        out
+    };
+    let val: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    let rates = val.get("rates")?.as_object()?;
+    let mut map = HashMap::new();
+    for (k, v) in rates {
+        if let Some(f) = v.as_f64() {
+            map.insert(k.to_ascii_uppercase(), f);
+        }
+    }
+    Some(map)
+}
+
+fn lookup_currency(q: &str) -> Option<CurrencyResult> {
+    let (amount, from, to) = parse_currency(q)?;
+    let cached = FX_CACHE.lock().ok().and_then(|m| {
+        let (ts, rates) = m.get(&from)?;
+        if ts.elapsed().as_secs() < 1800 {
+            rates.get(&to).copied()
+        } else {
+            None
+        }
+    });
+    if let Some(rate) = cached {
+        return Some(CurrencyResult { amount, from, to, converted: Some((amount * rate, rate)), error: false });
+    }
+    let is_busy = FX_BUSY.lock().ok().is_some_and(|b| b.contains(&from));
+    if !is_busy {
+        fx_fetch_bg(from.clone());
+    }
+    Some(CurrencyResult { amount, from, to, converted: None, error: false })
 }
 
 struct Calc {
@@ -315,8 +525,11 @@ pub struct Spotlight {
     query: String,
     /// the rows under the field, top first (the web row last)
     hits: Vec<Hit>,
+    mode: Mode,
     /// the query worked out, when it is a sum
     sum: Option<String>,
+    /// live currency conversion result, when query is e.g. "100 usd to brl"
+    fx: Option<CurrencyResult>,
     sel: usize,
     /// the content height on screen, easing to `want_h()`
     h: f32,
@@ -364,7 +577,9 @@ impl Spotlight {
             used: Vec::new(),
             query: String::new(),
             hits: Vec::new(),
+            mode: Mode::All,
             sum: None,
+            fx: None,
             sel: 0,
             h: BAR,
             blink: Instant::now(),
@@ -385,17 +600,60 @@ impl Spotlight {
         let keep = self.hits.get(self.sel).copied();
         self.hits.clear();
         self.sum = None;
+        self.fx = None;
         if q.is_empty() {
-            self.sel = 0;
+            match self.mode {
+                Mode::All => {
+                    self.sel = 0;
+                    return;
+                }
+                Mode::Apps => {
+                    let used = |spec: &str| self.used.iter().position(|u| u == spec).unwrap_or(usize::MAX);
+                    let mut apps: Vec<(usize, usize)> = self.apps.iter().enumerate().map(|(i, a)| (used(&a.spec), i)).collect();
+                    apps.sort_by_key(|&(u, i)| (u, self.apps[i].name.to_lowercase()));
+                    self.hits.extend(apps.into_iter().take(MAX_ROWS).map(|(_, i)| Hit::App(i)));
+                }
+                Mode::Files => {
+                    self.hits.extend((0..self.recent.len().min(MAX_ROWS)).map(Hit::File));
+                    let links: Vec<String> = self.recent.iter().take(MAX_ROWS).map(|f| f.link.clone()).collect();
+                    if !links.is_empty() {
+                        want_icons(links);
+                    }
+                }
+                Mode::Actions => {
+                    if let Some(si) = self.apps.iter().position(|a| a.spec == "macdock:settings") {
+                        self.hits.push(Hit::App(si));
+                    }
+                    for i in 0..QUICK_ACTIONS.len().min(MAX_ROWS.saturating_sub(self.hits.len())) {
+                        self.hits.push(Hit::QuickAction(i));
+                    }
+                    let take = MAX_ROWS.saturating_sub(self.hits.len());
+                    self.hits.extend((0..PAGES.len().min(take)).map(Hit::Setting));
+                }
+                Mode::Clipboard => {
+                    self.hits.push(Hit::ClipboardHistory);
+                }
+            }
+            self.sel = keep.and_then(|k| self.hits.iter().position(|&h| h == k)).unwrap_or(0).min(self.rows().saturating_sub(1));
             return;
         }
         self.sum = calc(&q).map(format_number);
+        self.fx = lookup_currency(&self.query);
         let used = |spec: &str| self.used.iter().position(|u| u == spec).unwrap_or(usize::MAX);
         let mut apps: Vec<(u8, usize, usize, usize)> = self
             .apps
             .iter()
             .enumerate()
-            .filter_map(|(i, a)| a.search_rank(&q).map(|r| (r, used(&a.spec), a.name.len(), i)))
+            .filter_map(|(i, a)| {
+                let r = a.search_rank(&q).or_else(|| {
+                    if a.spec == "macdock:settings" && ("golden glass".contains(&q) || "config".starts_with(&q)) {
+                        Some(0)
+                    } else {
+                        None
+                    }
+                })?;
+                Some((r, used(&a.spec), a.name.len(), i))
+            })
             .collect();
         apps.sort();
         let mut pages: Vec<(u8, usize, usize)> =
@@ -406,16 +664,27 @@ impl Spotlight {
             self.recent.iter().enumerate().filter_map(|(i, f)| rank(&f.name, &q).filter(|&r| r <= 3).map(|r| (r, i))).collect();
         files.sort();
 
-        // groups in the order of their best match (apps first on a tie), each sure of a few rows, the rest
-        // shared out in that order
-        let mut groups: Vec<(u8, usize, Vec<Hit>)> = vec![
-            (apps.first().map_or(u8::MAX, |a| a.0), 5, apps.iter().map(|a| Hit::App(a.3)).collect()),
-            (pages.first().map_or(u8::MAX, |p| p.0), 2, pages.iter().map(|p| Hit::Setting(p.2)).collect()),
-            (files.first().map_or(u8::MAX, |f| f.0), 2, files.iter().map(|f| Hit::File(f.1)).collect()),
-        ];
+        if self.mode == Mode::Clipboard {
+            self.hits.push(Hit::ClipboardHistory);
+            self.hits.push(Hit::Web);
+            self.sel = 0;
+            return;
+        }
+
+        // groups in the order of their best match (apps first on a tie), filtered by active mode
+        let mut groups: Vec<(u8, usize, Vec<Hit>)> = match self.mode {
+            Mode::Apps => vec![(apps.first().map_or(u8::MAX, |a| a.0), MAX_ROWS, apps.iter().map(|a| Hit::App(a.3)).collect())],
+            Mode::Files => vec![(files.first().map_or(u8::MAX, |f| f.0), MAX_ROWS, files.iter().map(|f| Hit::File(f.1)).collect())],
+            Mode::Actions => vec![(pages.first().map_or(u8::MAX, |p| p.0), MAX_ROWS, pages.iter().map(|p| Hit::Setting(p.2)).collect())],
+            _ => vec![
+                (apps.first().map_or(u8::MAX, |a| a.0), 5, apps.iter().map(|a| Hit::App(a.3)).collect()),
+                (pages.first().map_or(u8::MAX, |p| p.0), 2, pages.iter().map(|p| Hit::Setting(p.2)).collect()),
+                (files.first().map_or(u8::MAX, |f| f.0), 2, files.iter().map(|f| Hit::File(f.1)).collect()),
+            ],
+        };
         groups.sort_by_key(|g| g.0);
         let mut left = MAX_ROWS - usize::from(self.sum.is_some());
-        let mut take = [0usize; 3];
+        let mut take = vec![0usize; groups.len()];
         for (gi, g) in groups.iter().enumerate() {
             take[gi] = g.2.len().min(g.1).min(left);
             left -= take[gi];
@@ -424,6 +693,9 @@ impl Spotlight {
             let more = (g.2.len() - take[gi]).min(left);
             take[gi] += more;
             left -= more;
+        }
+        if self.fx.is_some() {
+            self.hits.push(Hit::Currency);
         }
         if self.sum.is_some() {
             self.hits.push(Hit::Calc);
@@ -468,6 +740,12 @@ impl Spotlight {
     fn open(&self, row: usize) -> Cmd {
         match self.hits.get(row) {
             Some(Hit::Calc) => self.sum.clone().map_or(Cmd::None, Cmd::Copy),
+            Some(Hit::Currency) => self
+                .fx
+                .as_ref()
+                .and_then(|f| f.converted.map(|(v, _)| format!("{v:.2}")))
+                .map_or(Cmd::None, Cmd::Copy),
+            Some(&Hit::QuickAction(qi)) => Cmd::Launch(QUICK_ACTIONS[qi].target.to_string()),
             Some(&Hit::App(ai)) => {
                 let spec = self.apps[ai].spec.clone();
                 if spec == "macdock:settings" {
@@ -478,6 +756,7 @@ impl Spotlight {
             }
             Some(&Hit::Setting(pi)) => Cmd::Launch(PAGES[pi].uri.to_string()),
             Some(&Hit::File(fi)) => Cmd::Launch(self.recent[fi].link.clone()),
+            Some(Hit::ClipboardHistory) => Cmd::Launch("ms-settings:clipboard".to_string()),
             Some(Hit::Web) => Cmd::Launch(format!("https://www.google.com/search?q={}", encode(self.query.trim()))),
             None => Cmd::None,
         }
@@ -486,23 +765,54 @@ impl Spotlight {
     fn draw_field(&mut self, ui: &mut Ui) {
         let cw = ui.w;
         let my = BAR / 2.0;
+        // circular Tahoe 26 mode buttons on the right side of the capsule
+        let btn = 32.0;
+        let gap = 6.0;
+        let modes_w = MODES.len() as f32 * btn + (MODES.len() - 1) as f32 * gap;
+        let modes_x = cw - modes_w;
         // the magnifier
         let c = white(0xC8);
         ui.outline(2.0, my - 9.0, 14.0, 14.0, 7.0, 1.9, c);
         ui.line(13.6, my + 2.6, 18.5, my + 7.5, 2.1, c);
-        ui.hit(ID_FIELD, 0.0, 0.0, cw, BAR);
+        ui.hit(ID_FIELD, 0.0, 0.0, modes_x - 8.0, BAR);
         let tx = 30.0;
-        let max = cw - tx - 8.0;
+        let max = (modes_x - tx - 14.0).max(80.0);
         let caret_on = (self.blink.elapsed().as_millis() / BLINK_MS) % 2 == 0;
         let caret = (ACCENT.0, ACCENT.1, ACCENT.2, 255);
+        let placeholder = match self.mode {
+            Mode::All => t("Spotlight Search"),
+            Mode::Apps => t("Applications"),
+            Mode::Files => t("Files"),
+            Mode::Actions => "Actions",
+            Mode::Clipboard => t("Clipboard"),
+        };
         let end = if self.query.is_empty() {
-            ui.text_mid(tx, my, t("Spotlight Search"), 21.0, 400, white(0x8C), max);
+            ui.text_mid(tx, my, placeholder, 21.0, 400, white(0x8C), max);
             0.0
         } else {
             ui.text_mid(tx, my, &self.query, 21.0, 400, white(0xF5), max)
         };
         if caret_on {
             ui.fill(tx + end.min(max) + if end > 0.0 { 1.0 } else { -1.5 }, my - 11.0, 1.6, 22.0, 0.0, caret);
+        }
+        // Subtle divider before mode pills
+        ui.line(modes_x - 8.0, my - 11.0, modes_x - 8.0, my + 11.0, 1.0, white(0x22));
+        for (i, &(m, glyph, _label)) in MODES.iter().enumerate() {
+            let bx = modes_x + i as f32 * (btn + gap);
+            let by = my - btn / 2.0;
+            let id = ID_MODE + i as u32;
+            let hov = ui.hit(id, bx, by, btn, btn);
+            let active = self.mode == m;
+            let bg = if active {
+                (ACCENT.0, ACCENT.1, ACCENT.2, 0xDF)
+            } else if hov {
+                white(0x2A)
+            } else {
+                white(0x16)
+            };
+            ui.fill(bx, by, btn, btn, btn / 2.0, bg);
+            ui.outline(bx, by, btn, btn, btn / 2.0, 1.0, white(if active { 0x44 } else { 0x20 }));
+            ui.glyph(bx + btn / 2.0, my, glyph, 14.5, white(if active { 0xFF } else { 0xDA }));
         }
     }
 
@@ -519,6 +829,7 @@ impl Spotlight {
         let view = self.h - BAR;
         let (hits, sel, q) = (self.hits.clone(), self.sel, self.query.trim().to_string());
         let (apps, recent, sum) = (&self.apps, &self.recent, self.sum.as_deref().unwrap_or(""));
+        let fx_opt = self.fx.clone();
         ui.layer(-PAD.0, BAR, cw + 2.0 * PAD.0, view, 1.0, 1.0, [0.0, 0.0, 0.0, 0.0], |ui| {
             ui.line(0.0, BAR + 0.5, cw, BAR + 0.5, 1.0, white(0x1F));
             let rise = (1.0 - a) * 6.0;
@@ -539,10 +850,30 @@ impl Spotlight {
                     ui.fill(0.0, ty - 14.0, 28.0, 28.0, 7.0, (bg.0, bg.1, bg.2, fade(bg.3)));
                     ui.glyph(14.0, ty, g, 15.0, white(fade(0xF5)));
                 };
-                let (name, kind): (String, &str) = match *hit {
+                let (name, kind): (String, String) = match *hit {
                     Hit::Calc => {
                         tile(ui, '\u{E8EF}', (0xFF, 0x9F, 0x0A, 0xFF));
-                        (format!("= {sum}"), t("Calculator"))
+                        (format!("= {sum}"), t("Calculator").to_string())
+                    }
+                    Hit::Currency => {
+                        tile(ui, '\u{E8C7}', (0x30, 0xD1, 0x58, 0xFF));
+                        if let Some(fx) = &fx_opt {
+                            match fx.converted {
+                                Some((val, rate)) => (
+                                    format!("= {:.2} {}", val, fx.to),
+                                    format!("1 {} = {:.4} {}", fx.from, rate, fx.to),
+                                ),
+                                None if fx.error => (format!("{} → {} (offline)", fx.from, fx.to), "Currency".to_string()),
+                                None => (format!("{:.2} {} → {}…", fx.amount, fx.from, fx.to), "Currency".to_string()),
+                            }
+                        } else {
+                            ("Currency".to_string(), String::new())
+                        }
+                    }
+                    Hit::QuickAction(qi) => {
+                        let qa = &QUICK_ACTIONS[qi];
+                        tile(ui, qa.glyph, qa.color);
+                        (t(qa.name).to_string(), "Action".to_string())
                     }
                     Hit::App(ai) => {
                         let app = &apps[ai];
@@ -550,11 +881,11 @@ impl Spotlight {
                             Some(img) => ui.image(img, 0.0, ty - 14.0, 28.0, 28.0),
                             None => ui.fill(2.0, ty - 12.0, 24.0, 24.0, 6.0, white(0x22)),
                         }
-                        (app.display_name().to_owned(), t("Application"))
+                        (app.display_name().to_owned(), t("Application").to_string())
                     }
                     Hit::Setting(pi) => {
                         tile(ui, '\u{E713}', (0x8E, 0x8E, 0x93, 0xFF));
-                        (t(PAGES[pi].name).to_string(), t("System Settings"))
+                        (t(PAGES[pi].name).to_string(), t("System Settings").to_string())
                     }
                     Hit::File(fi) => {
                         let f = &recent[fi];
@@ -562,17 +893,21 @@ impl Spotlight {
                             Some(img) => ui.image(&img, 0.0, ty - 14.0, 28.0, 28.0),
                             None => ui.glyph(14.0, ty, if f.folder { '\u{E8B7}' } else { '\u{E8A5}' }, 18.0, white(fade(0xE0))),
                         }
-                        (f.name.clone(), if f.folder { t("Folder") } else { t("Document") })
+                        (f.name.clone(), if f.folder { t("Folder") } else { t("Document") }.to_string())
+                    }
+                    Hit::ClipboardHistory => {
+                        tile(ui, '\u{E77F}', (0x5E, 0x5C, 0xE6, 0xFF));
+                        ("Clipboard History (Win+V)".to_string(), t("System Settings").to_string())
                     }
                     Hit::Web => {
                         ui.glyph(14.0, ty, '\u{E774}', 17.0, white(fade(0xE0)));
-                        (format!("{} \u{201C}{q}\u{201D}", t("Search the Web for")), "")
+                        (format!("{} \u{201C}{q}\u{201D}", t("Search the Web for")), String::new())
                     }
                 };
-                let kw = if kind.is_empty() { 0.0 } else { ui.text_w(kind, 12.0, 400) + 12.0 };
-                ui.text_mid(40.0, ty, &name, 14.5, if on || *hit == Hit::Calc { 500 } else { 400 }, white(fade(0xF5)), cw - 48.0 - kw);
+                let kw = if kind.is_empty() { 0.0 } else { ui.text_w(&kind, 12.0, 400) + 12.0 };
+                ui.text_mid(40.0, ty, &name, 14.5, if on || *hit == Hit::Calc || *hit == Hit::Currency { 500 } else { 400 }, white(fade(0xF5)), cw - 48.0 - kw);
                 if !kind.is_empty() {
-                    ui.text_mid(cw - kw + 4.0, ty, kind, 12.0, 400, white(fade(if on { 0xE0 } else { 0x8C })), 0.0);
+                    ui.text_mid(cw - kw + 4.0, ty, &kind, 12.0, 400, white(fade(if on { 0xE0 } else { 0x8C })), 0.0);
                 }
             }
         });
@@ -645,6 +980,19 @@ impl Content for Spotlight {
     }
 
     fn click(&mut self, id: u32, _fx: f32) -> Cmd {
+        if id >= ID_MODE && id < ID_MODE + MODES.len() as u32 {
+            let picked = MODES[(id - ID_MODE) as usize].0;
+            self.mode = if self.mode == picked { Mode::All } else { picked };
+            self.sel = 0;
+            self.blink = Instant::now();
+            self.filter();
+            if self.motion {
+                self.changed = Some(Instant::now());
+            } else {
+                self.h = self.want_h();
+            }
+            return Cmd::None;
+        }
         match id.checked_sub(ID_ROW) {
             Some(r) => self.open(r as usize),
             None => {

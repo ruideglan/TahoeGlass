@@ -123,6 +123,7 @@ enum Item {
     Update,
     Clock,
     Notif,
+    Bluetooth,
     Island,
 }
 
@@ -132,6 +133,7 @@ fn status_key(it: Item) -> Option<&'static str> {
         Item::Ai => Some("ai"),
         Item::Battery => Some("battery"),
         Item::Net => Some("net"),
+        Item::Bluetooth => Some("bt"),
         Item::Apps => Some("apps"),
         Item::Search => Some("search"),
         Item::Cc => Some("cc"),
@@ -148,6 +150,7 @@ fn status_item(key: &str) -> Option<Item> {
         "ai" => Some(Item::Ai),
         "battery" => Some(Item::Battery),
         "net" => Some(Item::Net),
+        "bt" => Some(Item::Bluetooth),
         "apps" => Some(Item::Apps),
         "search" => Some(Item::Search),
         "cc" => Some(Item::Cc),
@@ -1000,6 +1003,7 @@ impl MenuBar {
                     match self.slots[i].item {
                         Item::Battery => { shell::launch("ms-settings:batterysaver"); return None; }
                         Item::Net => { shell::launch("ms-settings:network-wifi"); return None; }
+                        Item::Bluetooth => { shell::launch("ms-settings:bluetooth"); return None; }
                         _ => {}
                     }
                 }
@@ -1197,6 +1201,10 @@ impl MenuBar {
             Item::Ai => return Some(BarAct::Flyout(Extra::Ai, l, r)),
             Item::Battery => return Some(BarAct::Flyout(Extra::Battery, l, r)),
             Item::Net => return Some(BarAct::Flyout(Extra::Wifi, l, r)),
+            Item::Bluetooth => {
+                crate::shell::launch("ms-settings:bluetooth");
+                return None;
+            }
             Item::Cc => return Some(BarAct::Flyout(Extra::ControlCenter, l, r)),
             Item::Island => {
                 let rel = x_px as f64 / self.dpi - s.x;
@@ -1587,6 +1595,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
             Item::Ai => 14.0 + if self.ai_label.is_empty() { 0.0 } else { 5.0 + self.text_w(&self.ai_label, self.font(400)) },
             Item::Battery => 30.0,
             Item::Net => if matches!(self.net, Net::WifiLimited | Net::WiredLimited) { 17.0 + NET_BANG } else { 17.0 },
+            Item::Bluetooth => self.text_w("\u{E702}", self.glyph_font(GLYPH_PX)),
             Item::Search => self.text_w("\u{E721}", self.glyph_font(GLYPH_PX)),
             Item::Apps => self.text_w("\u{F0E2}", self.glyph_font(GLYPH_PX)),
             Item::Cc => 17.0,
@@ -1843,6 +1852,7 @@ Open the release page to update by hand?", "安装 Golden Glass {v} 失败：{e}
                     Net::Off => draw_wifi_slashed(&mut content, cx, mid - 6.25 * dpi, 17.0 * dpi, 12.5 * dpi),
                 },
                 Item::Search => self.draw_text(&mut content, "\u{E721}", self.glyph_font(GLYPH_PX), cx, mid),
+                Item::Bluetooth => self.draw_text(&mut content, "\u{E702}", self.glyph_font(GLYPH_PX), cx, mid),
                 Item::Apps => self.draw_text(&mut content, "\u{F0E2}", self.glyph_font(GLYPH_PX), cx, mid),
                 Item::Cc => draw_cc(&mut content, cx, mid, dpi),
                 Item::Update => {

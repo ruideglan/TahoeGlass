@@ -219,8 +219,8 @@ pub const APPEARANCES: [&str; 3] = ["auto", "light", "dark"];
 /// Menu bar section placement values, in the order Settings shows them.
 pub const BAR_SIDES: [&str; 3] = ["left", "center", "right"];
 /// Default order of status and clock items in the menu bar.
-pub const DEFAULT_STATUS_ORDER: [&str; 10] = [
-    "chevron", "ai", "battery", "net", "apps", "search", "cc", "update", "clock", "notif",
+pub const DEFAULT_STATUS_ORDER: [&str; 11] = [
+    "chevron", "ai", "battery", "net", "bt", "apps", "search", "cc", "update", "clock", "notif",
 ];
 /// Live Dock clock styles, in the order Settings shows them.
 pub const DOCK_CLOCKS: [&str; 6] = ["off", "analog", "digital_minimal", "digital_inline", "digital_flip", "digital_neon"];
