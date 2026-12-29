@@ -65,10 +65,41 @@ class AirDropService : Service() {
 
     companion object {
         private const val CH_ID = "gg_airdrop_channel"
+        const val CH_ALERTS = "gg_airdrop_alerts"
         private const val NOTIF_ID = 1001
         private const val TRANSFER_NOTIF_ID = 1002
         const val EXTRA_OPEN_RECEIVED = "open_received"
         private var nextRecNotif = 2000
+
+        fun notifySent(ctx: Context, fileName: String, to: String, ok: Boolean, error: String? = null) {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CH_ALERTS, "Avisos de Transferência", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "Alertas sonoros e visuais ao concluir envios e recebimentos"
+                    }
+                )
+            }
+            val openIntent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = PendingIntent.getActivity(
+                ctx, nextRecNotif + 2000, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val title = if (ok) "Enviado (100%) para $to ✓" else "Falha ao enviar para $to"
+            val text = if (ok) fileName else (error?.takeIf { it.isNotBlank() } ?: "Verifique a conexão Wi-Fi")
+            val n = NotificationCompat.Builder(ctx, CH_ALERTS)
+                .setSmallIcon(R.drawable.ic_airdrop)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(nextRecNotif++, n)
+        }
     }
 
     override fun onCreate() {
@@ -417,6 +448,11 @@ class AirDropService : Service() {
             nm.createNotificationChannel(
                 NotificationChannel(CH_ID, "Golden Glass AirDrop", NotificationManager.IMPORTANCE_LOW)
             )
+            nm.createNotificationChannel(
+                NotificationChannel(CH_ALERTS, "Avisos de Transferência", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Alertas sonoros e visuais ao concluir envios e recebimentos"
+                }
+            )
         }
     }
 
@@ -473,10 +509,12 @@ class AirDropService : Service() {
             this, nextRecNotif + 1000, openFolderIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val n = NotificationCompat.Builder(this, CH_ID)
+        val n = NotificationCompat.Builder(this, CH_ALERTS)
             .setSmallIcon(R.drawable.ic_airdrop)
-            .setContentTitle("Recebido (100%) de $from")
+            .setContentTitle("Recebido (100%) de $from ✓")
             .setContentText("$fileName · toque para abrir a lista")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(openListPi)
             .addAction(0, "Abrir pasta", openFolderPi)
             .setAutoCancel(true)

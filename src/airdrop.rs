@@ -432,6 +432,7 @@ fn open_file_dialog() -> Option<PathBuf> {
 pub fn pick_and_send_to_peer(peer_id: String) {
     let Some(peer) = peers().into_iter().find(|p| p.id == peer_id) else {
         set_status(Some("Dispositivo não está mais na rede.".into()));
+        show_completion_toast("AirDrop", "Dispositivo não está mais na rede.", false, false);
         return;
     };
     let _ = std::thread::Builder::new().name("airdrop-send".into()).spawn(move || {
@@ -439,8 +440,195 @@ pub fn pick_and_send_to_peer(peer_id: String) {
         let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo").to_string();
         set_status(Some(format!("Enviando {fname} para {}…", peer.name)));
         match send_file_to_peer(&peer.ip, peer.port, &path, &peer.name) {
-            Ok(()) => set_status(Some(format!("Enviado (100%): {fname} → {} ✓", peer.name))),
-            Err(e) => set_status(Some(e)),
+            Ok(()) => {
+                set_status(Some(format!("Enviado (100%): {fname} → {} ✓", peer.name)));
+                show_completion_toast(
+                    "AirDrop · Enviado (100%) ✓",
+                    &format!("{fname} → {}", peer.name),
+                    true,
+                    false,
+                );
+            }
+            Err(e) => {
+                set_status(Some(e.clone()));
+                show_completion_toast("AirDrop · Falha no envio", &e, false, false);
+            }
+        }
+    });
+}
+
+/// Shows a sleek GoldenGate-style floating completion banner in the top-right corner
+/// without stealing focus from the active app. Clicking a received toast opens the folder.
+fn show_completion_toast(title: &str, body: &str, ok: bool, open_folder_on_click: bool) {
+    let title = title.to_string();
+    let body = body.to_string();
+    let _ = std::thread::Builder::new().name("airdrop-toast".into()).spawn(move || {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
+            FillRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, DT_END_ELLIPSIS, DT_LEFT,
+            DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FW_BOLD, FW_NORMAL, PAINTSTRUCT, TRANSPARENT,
+        };
+        use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
+            GetWindowLongPtrW, KillTimer, PostQuitMessage, RegisterClassW, SetLayeredWindowAttributes,
+            SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage, GWLP_USERDATA, LWA_ALPHA,
+            MB_ICONASTERISK, MB_ICONHAND, MSG, SM_CXSCREEN, SW_SHOWNOACTIVATE, WM_CREATE, WM_DESTROY,
+            WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP,
+        };
+
+        struct ToastData {
+            title: Vec<u16>,
+            body: Vec<u16>,
+            ok: bool,
+            open_folder: bool,
+        }
+
+        unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            match msg {
+                WM_CREATE => {
+                    let cs = lp.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+                    if !cs.is_null() {
+                        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (*cs).lpCreateParams as isize);
+                    }
+                    let _ = SetTimer(hwnd, 1, 4500, None);
+                    LRESULT(0)
+                }
+                WM_TIMER => {
+                    let _ = KillTimer(hwnd, 1);
+                    let _ = DestroyWindow(hwnd);
+                    LRESULT(0)
+                }
+                WM_LBUTTONUP => {
+                    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const ToastData;
+                    if !ptr.is_null() && (*ptr).open_folder {
+                        open_folder();
+                    }
+                    let _ = KillTimer(hwnd, 1);
+                    let _ = DestroyWindow(hwnd);
+                    LRESULT(0)
+                }
+                WM_PAINT => {
+                    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const ToastData;
+                    let mut ps = PAINTSTRUCT::default();
+                    let hdc = BeginPaint(hwnd, &mut ps);
+                    if !hdc.is_invalid() {
+                        let bg = CreateSolidBrush(COLORREF(0x00261D17)); // dark slate glass
+                        let rc = RECT { left: 0, top: 0, right: 340, bottom: 72 };
+                        let _ = FillRect(hdc, &rc, bg);
+                        let _ = DeleteObject(bg);
+
+                        let ok = ptr.is_null() || (*ptr).ok;
+                        let accent = if ok { 0x0059C734 } else { 0x003A45FF }; // BGR: green / red
+                        let bar_brush = CreateSolidBrush(COLORREF(accent));
+                        let bar_rc = RECT { left: 0, top: 0, right: 5, bottom: 72 };
+                        let _ = FillRect(hdc, &bar_rc, bar_brush);
+                        let _ = DeleteObject(bar_brush);
+
+                        if !ptr.is_null() {
+                            let data = &*ptr;
+                            let _ = SetBkMode(hdc, TRANSPARENT);
+                            let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+                            let f_title = CreateFontW(
+                                -14, 0, 0, 0, FW_BOLD.0 as i32, 0, 0, 0, 1, 0, 0, 0, 0, PCWSTR(face.as_ptr()),
+                            );
+                            let f_body = CreateFontW(
+                                -12, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, 1, 0, 0, 0, 0, PCWSTR(face.as_ptr()),
+                            );
+                            let old = SelectObject(hdc, f_title);
+                            let _ = SetTextColor(hdc, COLORREF(0x00FFFFFF));
+                            let mut r1 = RECT { left: 16, top: 12, right: 326, bottom: 36 };
+                            let mut t_buf = data.title.clone();
+                            let _ = DrawTextW(
+                                hdc,
+                                &mut t_buf,
+                                &mut r1,
+                                DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                            );
+
+                            SelectObject(hdc, f_body);
+                            let _ = SetTextColor(hdc, COLORREF(0x00D8C8BC));
+                            let mut r2 = RECT { left: 16, top: 36, right: 326, bottom: 60 };
+                            let mut b_buf = data.body.clone();
+                            let _ = DrawTextW(
+                                hdc,
+                                &mut b_buf,
+                                &mut r2,
+                                DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                            );
+
+                            SelectObject(hdc, old);
+                            let _ = DeleteObject(f_title);
+                            let _ = DeleteObject(f_body);
+                        }
+                    }
+                    let _ = EndPaint(hwnd, &ps);
+                    LRESULT(0)
+                }
+                WM_DESTROY => {
+                    PostQuitMessage(0);
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, msg, wp, lp),
+            }
+        }
+
+        unsafe {
+            let _ = MessageBeep(if ok { MB_ICONASTERISK } else { MB_ICONHAND });
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let class_name: Vec<u16> = "GoldenGlassAirDropToast\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinst.into(),
+                lpszClassName: PCWSTR(class_name.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            let w = 340i32;
+            let h = 72i32;
+            let sw = GetSystemMetrics(SM_CXSCREEN);
+            let x = (sw - w - 20).max(16);
+            let y = 44;
+
+            let data = Box::new(ToastData {
+                title: title.encode_utf16().collect(),
+                body: body.encode_utf16().collect(),
+                ok,
+                open_folder: open_folder_on_click,
+            });
+            let data_ptr = Box::into_raw(data);
+
+            if let Ok(hwnd) = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR::null(),
+                WS_POPUP,
+                x,
+                y,
+                w,
+                h,
+                None,
+                None,
+                hinst,
+                Some(data_ptr as *const _),
+            ) {
+                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 18, 18);
+                let _ = SetWindowRgn(hwnd, rgn, true);
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 242, LWA_ALPHA);
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            drop(Box::from_raw(data_ptr));
         }
     });
 }
@@ -659,6 +847,12 @@ fn handle_client(mut stream: TcpStream) {
             if write_ok {
                 finish_transfer(written as u64, total, true, None);
                 set_status(Some(format!("Recebido (100%): {saved_name} ✓")));
+                show_completion_toast(
+                    "AirDrop · Recebido (100%) ✓",
+                    &format!("{saved_name} (de {from_name}) · clique p/ abrir"),
+                    true,
+                    true,
+                );
                 let mut rec = RECEIVED.lock().unwrap_or_else(|e| e.into_inner());
                 rec.insert(0, saved_name);
                 rec.truncate(20);
@@ -666,6 +860,12 @@ fn handle_client(mut stream: TcpStream) {
             } else {
                 finish_transfer(written as u64, total, false, Some("Transferência interrompida.".into()));
                 set_status(Some(format!("Transferência interrompida: {saved_name}")));
+                show_completion_toast(
+                    "AirDrop · Transferência interrompida",
+                    &saved_name,
+                    false,
+                    false,
+                );
                 send_response(&mut stream, "500 Internal Server Error", "text/plain", b"Incomplete upload");
             }
         }

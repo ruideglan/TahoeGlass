@@ -186,8 +186,9 @@ class MainActivity : AppCompatActivity() {
                 if (res.isSuccess) okCount++ else lastErr = res.exceptionOrNull()?.message.orEmpty()
             }
             val okAll = okCount == uris.size
+            val summary = "$okCount/${uris.size} arquivo(s)"
             AirDropState.transfer = TransferProgress(
-                fileName = "$okCount/${uris.size} arquivo(s)",
+                fileName = summary,
                 peerName = peer.name,
                 sending = true,
                 bytesDone = 0L,
@@ -198,12 +199,21 @@ class MainActivity : AppCompatActivity() {
                 error = if (okAll) null else lastErr
             )
             AirDropState.status = if (okAll) {
-                "Enviado (100%): $okCount/${uris.size} para ${peer.name} ✓"
+                "Enviado (100%): $summary para ${peer.name} ✓"
             } else {
-                "Enviado $okCount/${uris.size} · erro: $lastErr"
+                "Enviado $summary · erro: $lastErr"
             }
+            AirDropService.notifySent(this, summary, peer.name, okAll, if (okAll) null else lastErr)
             pendingUris = emptyList()
-            runOnUiThread { renderAll() }
+            runOnUiThread {
+                renderAll()
+                val toastMsg = if (okAll) {
+                    "Enviado (100%) para ${peer.name} ✓"
+                } else {
+                    "Falha no envio: $lastErr"
+                }
+                Toast.makeText(this, toastMsg, Toast.LENGTH_LONG).show()
+            }
         }, "gg-send").start()
     }
 
@@ -390,6 +400,9 @@ class MainActivity : AppCompatActivity() {
         if (AirDropState.receivedVersion > lastReceivedVersion) {
             lastReceivedVersion = AirDropState.receivedVersion
             pendingScrollToReceived = true
+            AirDropState.received.firstOrNull()?.let { latest ->
+                Toast.makeText(this, "Recebido (100%): ${latest.name} ✓", Toast.LENGTH_LONG).show()
+            }
         }
         if (pendingScrollToReceived) {
             pendingScrollToReceived = false
