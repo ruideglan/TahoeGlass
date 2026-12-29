@@ -1070,8 +1070,8 @@ fn fullscreen_rect(fg: HWND) -> Option<RECT> {
     }
 }
 
-const HOTKEY_SETTINGS: usize = 2;
-const HOTKEY_FINDER: usize = 3;
+const HOTKEY_SETTINGS: usize = 10;
+const HOTKEY_FINDER: usize = 11;
 
 /// Alt+Space opens Spotlight (macOS has Cmd+Space; Win+Space is taken by the keyboard layouts). A hotkey belongs to the
 /// thread that registers it, so this runs on the main thread (at start and on each change), whose queue gets WM_HOTKEY.

@@ -1083,7 +1083,8 @@ fn render() {
                     }
                     draw_text(&mut pm, &it.name, 12.0, 500, rfg, rx + 30.0, iy + 6.5, (col_date - rx - 38.0).max(80.0));
                     draw_text(&mut pm, &format_date(it.modified), 11.5, 400, rmut, col_date, iy + 6.5, 124.0);
-                    draw_text(&mut pm, if it.is_dir { "--" } else { &format_size(it.size) }, 11.5, 400, rmut, col_size, iy + 6.5, 68.0);
+                    let sz_txt = if it.is_dir { "--".to_string() } else { format_size(it.size) };
+                    draw_text(&mut pm, &sz_txt, 11.5, 400, rmut, col_size, iy + 6.5, 68.0);
                     draw_text(&mut pm, &it.kind, 11.5, 400, rmut, col_kind, iy + 6.5, 82.0);
                     spots.push((ID_ITEM + idx as u32, rx, iy, rw, rh));
                 }
