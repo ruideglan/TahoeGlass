@@ -791,6 +791,16 @@ impl MenuBar {
         if h.0.is_null() {
             return;
         }
+        // Finder Beta lives inside our own process, so detect it before skipping self-PID windows.
+        if crate::finder::is_window(h) {
+            self.target = h;
+            if self.app_name != "Finder" {
+                self.app_name = "Finder".to_string();
+                self.dirty = true;
+                self.render();
+            }
+            return;
+        }
         let pid = shell::window_pid(h);
         if pid == std::process::id() {
             return;

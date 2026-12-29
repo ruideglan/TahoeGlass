@@ -90,6 +90,8 @@ pub enum Ev {
     OpenSettings,
     /// Ctrl+Alt+F (Finder Beta)
     OpenFinder,
+    /// Windows key tap: open Apps / Launchpad
+    OpenApps,
     /// Mark first-run setup wizard completed
     FinishSetup,
     /// Toggle automatic OTA update check from setup wizard
@@ -118,6 +120,7 @@ fn ev_kind(e: &Ev) -> u32 {
         Ev::Spotlight => 9,
         Ev::OpenSettings => 14,
         Ev::OpenFinder => 15,
+        Ev::OpenApps => 16,
         Ev::FinishSetup => 10,
         Ev::SetUpdateCheck(_) => 11,
         Ev::CaptureDone => 12,
@@ -856,7 +859,20 @@ impl App {
                 if let Some(cmd) = self.fly.as_mut().filter(|f| f.hwnd.0 as isize == h).and_then(|f| f.handle(fe)) {
                     self.close_flyout();
                     match cmd {
-                        flyout::Cmd::Launch(t) => shell::launch(&t),
+                        flyout::Cmd::Launch(t) => match t.as_str() {
+                            "goldenglass:finder" => finder::open(self.dock.hwnd, None),
+                            "goldenglass:airdrop" => {
+                                airdrop::start();
+                                if let Some((_, r)) = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::ControlCenter)) {
+                                    self.toggle_flyout(menubar::Extra::ControlCenter, r);
+                                } else {
+                                    airdrop::open_folder();
+                                }
+                            }
+                            "goldenglass:settings" => self.open_settings(),
+                            "goldenglass:apps" => self.open_launchpad(),
+                            _ => shell::launch(&t),
+                        },
                         flyout::Cmd::Pin(t) => self.dock.pin(&t),
                         flyout::Cmd::Copy(s) => {
                             shell::copy_text(&s);
@@ -880,6 +896,9 @@ impl App {
             }
             Ev::OpenFinder => {
                 finder::open(self.dock.hwnd, None);
+            }
+            Ev::OpenApps => {
+                self.open_launchpad();
             }
             Ev::FinishSetup => {
                 self.dock.update_config(|c| c.setup_done = true);
@@ -1232,6 +1251,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                     match msg.wParam.0 {
                         winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
+                        winkey::HOTKEY_SPOTLIGHT => push(Ev::OpenApps),
                         HOTKEY_SETTINGS => push(Ev::OpenSettings),
                         HOTKEY_FINDER => push(Ev::OpenFinder),
                         _ => push(Ev::Spotlight),
@@ -1249,6 +1269,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                     match msg.wParam.0 {
                         winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
+                        winkey::HOTKEY_SPOTLIGHT => push(Ev::OpenApps),
                         HOTKEY_SETTINGS => push(Ev::OpenSettings),
                         HOTKEY_FINDER => push(Ev::OpenFinder),
                         _ => push(Ev::Spotlight),

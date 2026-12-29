@@ -570,6 +570,9 @@ pub trait Content {
     /// A press started on this spot (sliders follow the mouse from here).
     fn press(&mut self, _id: u32, _fx: f32) {}
     fn drag(&mut self, _id: u32, _fx: f32) {}
+    fn drag_xy(&mut self, id: u32, fx: f32, _x: f32, _y: f32) {
+        self.drag(id, fx);
+    }
     fn release(&mut self, _id: u32, _fx: f32) {}
     /// Optional command when a press is released outside its starting spot (e.g. drag-to-Dock pin).
     fn drop_at(&mut self, _id: u32, _x: f32, _y: f32, _sh: f32) -> Cmd {
@@ -627,6 +630,10 @@ pub trait Content {
     /// screen over a lens of what is behind it, springing in when it opens.
     fn glass(&self) -> Option<f32> {
         None
+    }
+    /// Optional extra horizontal space to the right of the glass capsule (e.g. Spotlight's floating mode circles).
+    fn glass_tail(&self) -> f32 {
+        0.0
     }
     /// Floating Liquid Glass pills with no opaque outer panel box (Control Center).
     fn bare_glass(&self) -> bool {
@@ -908,7 +915,7 @@ impl Flyout {
                 self.mouse = Some(p);
                 if let Some(id) = self.press {
                     if let Some(s) = self.spots.iter().find(|s| s.id == id).copied() {
-                        self.content.drag(id, Self::frac(&s, p));
+                        self.content.drag_xy(id, Self::frac(&s, p), p.0, p.1);
                     }
                 }
                 let hot = self.spot_at(p).map(|s| s.id);
@@ -1144,10 +1151,12 @@ impl Flyout {
             (r.left + (r.right - r.left - pw as i32) / 2, r.top + (r.bottom - r.top - ph as i32) / 2)
         });
         self.pos = (x, y);
+        let tail = self.content.glass_tail();
+        let body_w = (w - tail).max(40.0);
         let stale = self.glass.as_ref().is_none_or(|g| g.width() != pw || g.height() != ph);
         if top.is_none() {
             if stale {
-                self.glass = Self::build_glass(x, y, pw, ph, w, panel_h, s);
+                self.glass = Self::build_glass(x, y, pw, ph, body_w, panel_h, s);
             }
         } else if stale || (self.glass_h - panel_h).abs() > 0.25 {
             // the screen is captured once (before the window shows); only the glass is cut again as it grows
@@ -1155,7 +1164,7 @@ impl Flyout {
                 self.under = Self::glass_under(x, y, pw, ph, s);
             }
             if let Some(u) = self.under.as_ref() {
-                self.glass = Self::glass_body(u, pw, ph, w, panel_h, s);
+                self.glass = Self::glass_body(u, pw, ph, body_w, panel_h, s);
                 self.glass_h = panel_h;
             }
         }
@@ -1166,7 +1175,8 @@ impl Flyout {
         let t = if motion() && self.content.motion() { self.born.elapsed().as_secs_f32() } else { 1.0 };
         let opening = t * 1000.0 < GLASS_IN_MS;
         {
-            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: w - 2.0 * padx, fs: s, still: true, under: None };
+            let under_ref = if tail > 0.0 { self.under.as_ref() } else { None };
+            let mut ui = Ui { pm: &mut pm, s, ox, oy, mouse: self.mouse, pressed: self.press, spots: &mut spots, w: w - 2.0 * padx, fs: s, still: true, under: under_ref };
             self.content.draw(&mut ui);
         }
         self.spots = spots;

@@ -14,8 +14,13 @@ use crate::flyout::{white, Cmd, Content, Ui, ACCENT, MARGIN};
 use crate::i18n::t;
 use crate::launchpad::{ease_out, notify, rank, refresh, App, BLINK_MS, CATALOG, NOTIFY, RESULTS_IN_MS};
 
-const W: f32 = 660.0;
+const W: f32 = 540.0;
 const PAD: (f32, f32) = (16.0, 0.0);
+/// separated floating mode circles to the right of the Spotlight search capsule (macOS Tahoe / GoldenGate 27)
+const BAR_GAP: f32 = 12.0;
+const TAIL_BTN: f32 = 46.0;
+const TAIL_GAP: f32 = 8.0;
+const TAIL_W: f32 = BAR_GAP + 4.0 * TAIL_BTN + 3.0 * TAIL_GAP;
 /// the capsule: its height is twice the glass corner radius, so the ends are round
 const BAR: f32 = 52.0;
 const ROW: f32 = 40.0;
@@ -72,11 +77,27 @@ struct QuickAction {
 }
 
 const QUICK_ACTIONS: &[QuickAction] = &[
+    QuickAction { name: "Finder (Golden Glass)", target: "goldenglass:finder", glyph: '\u{E8B7}', color: (0x0A, 0x84, 0xFF, 0xFF) },
+    QuickAction { name: "AirDrop", target: "goldenglass:airdrop", glyph: '\u{E72D}', color: (0x32, 0xAD, 0xE6, 0xFF) },
+    QuickAction { name: "Config Golden Glass", target: "goldenglass:settings", glyph: '\u{E713}', color: (0xFF, 0x9F, 0x0A, 0xFF) },
+    QuickAction { name: "Apps (Launchpad)", target: "goldenglass:apps", glyph: '\u{E71D}', color: (0xBF, 0x5A, 0xF2, 0xFF) },
     QuickAction { name: "Task Manager", target: "taskmgr.exe", glyph: '\u{E9D9}', color: (0x0A, 0x84, 0xFF, 0xFF) },
     QuickAction { name: "Terminal", target: "wt.exe", glyph: '\u{E756}', color: (0x28, 0x2A, 0x32, 0xFF) },
     QuickAction { name: "Calculator", target: "calc.exe", glyph: '\u{E8EF}', color: (0xFF, 0x9F, 0x0A, 0xFF) },
     QuickAction { name: "File Explorer", target: "explorer.exe", glyph: '\u{E8B7}', color: (0x30, 0xD1, 0x58, 0xFF) },
     QuickAction { name: "Lock Screen", target: "rundll32.exe user32.dll,LockWorkStation", glyph: '\u{E72E}', color: (0x5E, 0x5C, 0xE6, 0xFF) },
+];
+
+const QUICK_WORDS: &[&str] = &[
+    "finder arquivos pastas explorer gerenciador beta goldenglass golden glass",
+    "airdrop compartilhar qr celular wifi enviar receber arquivos quickshare",
+    "config configuracoes settings golden glass goldenglass macdock preferencias opcoes ajustes",
+    "apps aplicativos launchpad programas menu iniciar",
+    "task manager gerenciador tarefas cpu memoria processos",
+    "terminal powershell cmd wt console",
+    "calculator calculadora calc",
+    "file explorer explorador arquivos",
+    "lock screen bloquear tela",
 ];
 
 /// A Windows settings page: its name (English, shown through `t`), its ms-settings: address, and more words
@@ -671,12 +692,34 @@ impl Spotlight {
             return;
         }
 
-        // groups in the order of their best match (apps first on a tie), filtered by active mode
+        let mut qactions: Vec<(u8, usize)> = QUICK_ACTIONS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, qa)| {
+                let by_name = rank(qa.name, &q).filter(|&r| r <= 3);
+                let words = QUICK_WORDS.get(i).copied().unwrap_or("");
+                let by_word = (q.chars().count() >= 2 && q.split_whitespace().all(|qw| words.split(' ').any(|w| w.starts_with(qw)))).then_some(1);
+                let r = [by_name, by_word].into_iter().flatten().min()?;
+                // Prefer Golden Glass built-in tools on exact/prefix matches
+                let boost = if qa.target.starts_with("goldenglass:") { r.saturating_sub(1) } else { r };
+                Some((boost, i))
+            })
+            .collect();
+        qactions.sort();
+
+        // groups in the order of their best match (apps & built-in Golden Glass tools first), filtered by active mode
         let mut groups: Vec<(u8, usize, Vec<Hit>)> = match self.mode {
-            Mode::Apps => vec![(apps.first().map_or(u8::MAX, |a| a.0), MAX_ROWS, apps.iter().map(|a| Hit::App(a.3)).collect())],
+            Mode::Apps => vec![
+                (qactions.first().map_or(u8::MAX, |a| a.0), 4, qactions.iter().map(|a| Hit::QuickAction(a.1)).collect()),
+                (apps.first().map_or(u8::MAX, |a| a.0), MAX_ROWS, apps.iter().map(|a| Hit::App(a.3)).collect()),
+            ],
             Mode::Files => vec![(files.first().map_or(u8::MAX, |f| f.0), MAX_ROWS, files.iter().map(|f| Hit::File(f.1)).collect())],
-            Mode::Actions => vec![(pages.first().map_or(u8::MAX, |p| p.0), MAX_ROWS, pages.iter().map(|p| Hit::Setting(p.2)).collect())],
+            Mode::Actions => vec![
+                (qactions.first().map_or(u8::MAX, |a| a.0), 5, qactions.iter().map(|a| Hit::QuickAction(a.1)).collect()),
+                (pages.first().map_or(u8::MAX, |p| p.0), MAX_ROWS, pages.iter().map(|p| Hit::Setting(p.2)).collect()),
+            ],
             _ => vec![
+                (qactions.first().map_or(u8::MAX, |a| a.0), 4, qactions.iter().map(|a| Hit::QuickAction(a.1)).collect()),
                 (apps.first().map_or(u8::MAX, |a| a.0), 5, apps.iter().map(|a| Hit::App(a.3)).collect()),
                 (pages.first().map_or(u8::MAX, |p| p.0), 2, pages.iter().map(|p| Hit::Setting(p.2)).collect()),
                 (files.first().map_or(u8::MAX, |f| f.0), 2, files.iter().map(|f| Hit::File(f.1)).collect()),
@@ -745,7 +788,14 @@ impl Spotlight {
                 .as_ref()
                 .and_then(|f| f.converted.map(|(v, _)| format!("{v:.2}")))
                 .map_or(Cmd::None, Cmd::Copy),
-            Some(&Hit::QuickAction(qi)) => Cmd::Launch(QUICK_ACTIONS[qi].target.to_string()),
+            Some(&Hit::QuickAction(qi)) => {
+                let target = QUICK_ACTIONS[qi].target;
+                if target == "goldenglass:settings" {
+                    Cmd::Settings
+                } else {
+                    Cmd::Launch(target.to_string())
+                }
+            }
             Some(&Hit::App(ai)) => {
                 let spec = self.apps[ai].spec.clone();
                 if spec == "macdock:settings" {
@@ -763,20 +813,16 @@ impl Spotlight {
     }
 
     fn draw_field(&mut self, ui: &mut Ui) {
-        let cw = ui.w;
+        // Left search capsule width (excluding the floating tail circles outside the capsule)
+        let cw = (ui.w - TAIL_W).max(160.0);
         let my = BAR / 2.0;
-        // circular Tahoe 26 mode buttons on the right side of the capsule
-        let btn = 32.0;
-        let gap = 6.0;
-        let modes_w = MODES.len() as f32 * btn + (MODES.len() - 1) as f32 * gap;
-        let modes_x = cw - modes_w;
         // the magnifier
         let c = white(0xC8);
         ui.outline(2.0, my - 9.0, 14.0, 14.0, 7.0, 1.9, c);
         ui.line(13.6, my + 2.6, 18.5, my + 7.5, 2.1, c);
-        ui.hit(ID_FIELD, 0.0, 0.0, modes_x - 8.0, BAR);
+        ui.hit(ID_FIELD, 0.0, 0.0, cw, BAR);
         let tx = 30.0;
-        let max = (modes_x - tx - 14.0).max(80.0);
+        let max = (cw - tx - 10.0).max(80.0);
         let caret_on = (self.blink.elapsed().as_millis() / BLINK_MS) % 2 == 0;
         let caret = (ACCENT.0, ACCENT.1, ACCENT.2, 255);
         let placeholder = match self.mode {
@@ -795,29 +841,27 @@ impl Spotlight {
         if caret_on {
             ui.fill(tx + end.min(max) + if end > 0.0 { 1.0 } else { -1.5 }, my - 11.0, 1.6, 22.0, 0.0, caret);
         }
-        // Subtle divider before mode pills
-        ui.line(modes_x - 8.0, my - 11.0, modes_x - 8.0, my + 11.0, 1.0, white(0x22));
+        // Separate floating Liquid Glass mode circles to the right of the search capsule
+        let modes_x = cw + PAD.0 + BAR_GAP;
         for (i, &(m, glyph, _label)) in MODES.iter().enumerate() {
-            let bx = modes_x + i as f32 * (btn + gap);
-            let by = my - btn / 2.0;
+            let bx = modes_x + i as f32 * (TAIL_BTN + TAIL_GAP);
+            let by = my - TAIL_BTN / 2.0;
             let id = ID_MODE + i as u32;
-            let hov = ui.hit(id, bx, by, btn, btn);
+            let hov = ui.hit(id, bx, by, TAIL_BTN, TAIL_BTN);
             let active = self.mode == m;
-            let bg = if active {
-                (ACCENT.0, ACCENT.1, ACCENT.2, 0xDF)
+            if active {
+                ui.glass_pill(bx, by, TAIL_BTN, TAIL_BTN, TAIL_BTN / 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xD8), 0x42, 0x1E);
             } else if hov {
-                white(0x2A)
+                ui.glass_pill(bx, by, TAIL_BTN, TAIL_BTN, TAIL_BTN / 2.0, (0x2A, 0x30, 0x3E, 0xA8), 0x34, 0x18);
             } else {
-                white(0x16)
-            };
-            ui.fill(bx, by, btn, btn, btn / 2.0, bg);
-            ui.outline(bx, by, btn, btn, btn / 2.0, 1.0, white(if active { 0x44 } else { 0x20 }));
-            ui.glyph(bx + btn / 2.0, my, glyph, 14.5, white(if active { 0xFF } else { 0xDA }));
+                ui.glass_pill(bx, by, TAIL_BTN, TAIL_BTN, TAIL_BTN / 2.0, (0x1A, 0x1E, 0x28, 0x86), 0x24, 0x10);
+            }
+            ui.glyph(bx + TAIL_BTN / 2.0, my, glyph, 17.5, white(if active { 0xFF } else { 0xE6 }));
         }
     }
 
     fn draw_rows(&mut self, ui: &mut Ui) {
-        let cw = ui.w;
+        let cw = (ui.w - TAIL_W).max(160.0);
         let n = self.rows();
         if n == 0 || self.h <= BAR + 1.0 {
             return;
@@ -916,7 +960,11 @@ impl Spotlight {
 
 impl Content for Spotlight {
     fn width(&self) -> f32 {
-        W + 2.0 * MARGIN
+        W + TAIL_W + 2.0 * MARGIN
+    }
+
+    fn glass_tail(&self) -> f32 {
+        TAIL_W
     }
 
     fn padding(&self) -> (f32, f32) {

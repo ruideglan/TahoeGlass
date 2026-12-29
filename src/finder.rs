@@ -116,6 +116,9 @@ struct Item {
     modified: u64,
     kind: String,
     ext: String,
+    /// When inside Location::Trash: the $I metadata file and original restore path.
+    trash_meta: Option<PathBuf>,
+    trash_orig: Option<PathBuf>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -123,8 +126,18 @@ enum Location {
     Recents,
     Shared,
     Apps,
+    Desktop,
+    Trash,
     Path(PathBuf),
     Tag(TagColor),
+}
+
+static FINDER_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Returns true when `hwnd` is the active Finder Beta window (used by the Menu Bar).
+pub fn is_window(hwnd: HWND) -> bool {
+    let h = FINDER_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    h != 0 && hwnd.0 as isize == h
 }
 
 // Persistent tag store (%APPDATA%\MacDock\finder_tags.json)
@@ -172,6 +185,33 @@ fn set_tag(path: &Path, tag: Option<TagColor>) {
 fn user_dir(sub: &str) -> PathBuf {
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     if sub.is_empty() { home } else { home.join(sub) }
+}
+
+/// Real Windows Desktop folder (handles OneDrive redirection and localized names, like `shell:desktop`).
+fn desktop_dir() -> PathBuf {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    unsafe {
+        if let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) {
+            let mut len = 0usize;
+            while *p.0.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p.0, len));
+            CoTaskMemFree(Some(p.0 as *const _));
+            let pb = PathBuf::from(s);
+            if pb.is_dir() {
+                return pb;
+            }
+        }
+    }
+    user_dir("Desktop")
+}
+
+/// Public Desktop folder (shared icons shown on the Windows desktop alongside the user's Desktop).
+fn public_desktop_dir() -> Option<PathBuf> {
+    let pb = std::env::var_os("PUBLIC").map(|p| PathBuf::from(p).join("Desktop"))?;
+    pb.is_dir().then_some(pb)
 }
 
 fn onedrive_dir() -> Option<PathBuf> {
@@ -269,7 +309,149 @@ fn item_from_path(p: PathBuf) -> Option<Item> {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    Some(Item { name, path: p, is_dir, size: if is_dir { 0 } else { meta.len() }, modified, kind, ext })
+    Some(Item { name, path: p, is_dir, size: if is_dir { 0 } else { meta.len() }, modified, kind, ext, trash_meta: None, trash_orig: None })
+}
+
+/// Reads a single Windows Recycle Bin `$I*` metadata file (version 1 or 2).
+fn parse_recycle_meta(data: &[u8]) -> Option<(u64, u64, PathBuf)> {
+    if data.len() < 28 {
+        return None;
+    }
+    let ver = u64::from_le_bytes(data[0..8].try_into().ok()?);
+    let size = u64::from_le_bytes(data[8..16].try_into().ok()?);
+    let ft = u64::from_le_bytes(data[16..24].try_into().ok()?);
+    let unix_secs = (ft / 10_000_000).saturating_sub(11_644_473_600);
+    let utf16_bytes = if ver == 2 {
+        let chars = u32::from_le_bytes(data[24..28].try_into().ok()?) as usize;
+        let end = (28 + chars.saturating_mul(2)).min(data.len());
+        &data[28..end]
+    } else if ver == 1 {
+        let end = (24 + 520).min(data.len());
+        &data[24..end]
+    } else {
+        return None;
+    };
+    let units: Vec<u16> = utf16_bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .collect();
+    if units.is_empty() {
+        return None;
+    }
+    Some((size, unix_secs, PathBuf::from(String::from_utf16_lossy(&units))))
+}
+
+/// Loads all Recycle Bin items directly from every drive's `$Recycle.Bin` folder.
+fn read_trash() -> Vec<Item> {
+    let mut out = Vec::new();
+    for drv in drives() {
+        let bin = drv.join("$Recycle.Bin");
+        let Ok(sids) = fs::read_dir(&bin) else { continue };
+        for sid_entry in sids.flatten() {
+            let sid_dir = sid_entry.path();
+            if !sid_dir.is_dir() {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&sid_dir) else { continue };
+            for e in entries.flatten() {
+                let meta_path = e.path();
+                let Some(fname) = meta_path.file_name().and_then(|n| n.to_str()) else { continue };
+                if !fname.starts_with("$I") || fname.len() < 3 {
+                    continue;
+                }
+                let Ok(bytes) = fs::read(&meta_path) else { continue };
+                let Some((size, deleted_secs, orig)) = parse_recycle_meta(&bytes) else { continue };
+                let r_name = format!("$R{}", &fname[2..]);
+                let data_path = sid_dir.join(r_name);
+                if !data_path.exists() {
+                    continue;
+                }
+                let is_dir = data_path.is_dir();
+                let name = orig
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| orig.to_string_lossy().to_string());
+                let ext = if is_dir {
+                    String::new()
+                } else {
+                    orig.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase()
+                };
+                let kind = if is_dir {
+                    "Pasta".to_string()
+                } else if ext.is_empty() {
+                    "Arquivo".to_string()
+                } else {
+                    format!("Arquivo {}", ext.to_uppercase())
+                };
+                out.push(Item {
+                    name,
+                    path: data_path,
+                    is_dir,
+                    size,
+                    modified: deleted_secs,
+                    kind,
+                    ext,
+                    trash_meta: Some(meta_path),
+                    trash_orig: Some(orig),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out
+}
+
+fn empty_recycle_bin(hwnd: HWND) {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND};
+    unsafe {
+        let _ = SHEmptyRecycleBinW(
+            hwnd,
+            PCWSTR::null(),
+            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+        );
+    }
+}
+
+fn restore_trash_item(it: &Item) -> bool {
+    let Some(orig) = it.trash_orig.as_ref() else { return false };
+    if let Some(parent) = orig.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut dest = orig.clone();
+    if dest.exists() {
+        let parent = orig.parent().unwrap_or_else(|| Path::new("."));
+        let stem = orig.file_stem().and_then(|s| s.to_str()).unwrap_or("item");
+        let ext = orig.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+        for n in 2..100 {
+            let cand = parent.join(format!("{stem} (restaurado {n}){ext}"));
+            if !cand.exists() {
+                dest = cand;
+                break;
+            }
+        }
+    }
+    if fs::rename(&it.path, &dest).is_ok() {
+        if let Some(meta) = it.trash_meta.as_ref() {
+            let _ = fs::remove_file(meta);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn delete_trash_item_permanently(it: &Item) {
+    if it.is_dir {
+        let _ = fs::remove_dir_all(&it.path);
+    } else {
+        let _ = fs::remove_file(&it.path);
+    }
+    if let Some(meta) = it.trash_meta.as_ref() {
+        let _ = fs::remove_file(meta);
+    }
 }
 
 fn read_location(loc: &Location, show_hidden: bool) -> Vec<Item> {
@@ -328,6 +510,32 @@ fn read_location(loc: &Location, show_hidden: bool) -> Vec<Item> {
                 }
             }
         }
+        Location::Desktop => {
+            let mut seen = std::collections::HashSet::new();
+            let mut dirs = vec![desktop_dir()];
+            if let Some(pub_d) = public_desktop_dir() {
+                dirs.push(pub_d);
+            }
+            for dir in dirs {
+                if let Ok(rd) = fs::read_dir(&dir) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        if let Some(it) = item_from_path(p) {
+                            let low = it.name.to_lowercase();
+                            if !show_hidden && (low == "desktop.ini" || it.name.starts_with('.')) {
+                                continue;
+                            }
+                            if seen.insert(low) {
+                                out.push(it);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Location::Trash => {
+            out = read_trash();
+        }
         Location::Path(dir) => {
             if let Ok(rd) = fs::read_dir(dir) {
                 for e in rd.flatten() {
@@ -368,6 +576,8 @@ fn location_title(loc: &Location) -> String {
         Location::Recents => "Recentes".to_string(),
         Location::Shared => "Compartilhados".to_string(),
         Location::Apps => "Aplicativos".to_string(),
+        Location::Desktop => "Área de Trabalho".to_string(),
+        Location::Trash => "Lixeira".to_string(),
         Location::Tag(t) => format!("Etiqueta — {}", t.label_pt()),
         Location::Path(p) => {
             let name = p
@@ -481,7 +691,7 @@ fn build_sidebar() -> Vec<SideEntry> {
         SideEntry { label: "Recentes".into(), glyph: '\u{E823}', loc: Some(Location::Recents), tag_dot: None, section: None, is_airdrop: false, is_trash: false },
         SideEntry { label: "Compartilhados".into(), glyph: '\u{E716}', loc: Some(Location::Shared), tag_dot: None, section: None, is_airdrop: false, is_trash: false },
         SideEntry { label: "Aplicativos".into(), glyph: '\u{E71D}', loc: Some(Location::Apps), tag_dot: None, section: Some("Favoritos"), is_airdrop: false, is_trash: false },
-        SideEntry { label: "Área de Trabalho".into(), glyph: '\u{E7F4}', loc: Some(Location::Path(user_dir("Desktop"))), tag_dot: None, section: None, is_airdrop: false, is_trash: false },
+        SideEntry { label: "Área de Trabalho".into(), glyph: '\u{E7F4}', loc: Some(Location::Desktop), tag_dot: None, section: None, is_airdrop: false, is_trash: false },
         SideEntry { label: "Documentos".into(), glyph: '\u{E8A5}', loc: Some(Location::Path(user_dir("Documents"))), tag_dot: None, section: None, is_airdrop: false, is_trash: false },
         SideEntry { label: "Downloads".into(), glyph: '\u{E896}', loc: Some(Location::Path(user_dir("Downloads"))), tag_dot: None, section: None, is_airdrop: false, is_trash: false },
     ];
@@ -511,7 +721,7 @@ fn build_sidebar() -> Vec<SideEntry> {
         let lbl = d.to_string_lossy().trim_end_matches('\\').to_string();
         s.push(SideEntry { label: lbl, glyph: '\u{EDA2}', loc: Some(Location::Path(d)), tag_dot: None, section: None, is_airdrop: false, is_trash: false });
     }
-    s.push(SideEntry { label: "Lixeira".into(), glyph: '\u{E74D}', loc: None, tag_dot: None, section: None, is_airdrop: false, is_trash: true });
+    s.push(SideEntry { label: "Lixeira".into(), glyph: '\u{E74D}', loc: Some(Location::Trash), tag_dot: None, section: None, is_airdrop: false, is_trash: true });
     for (i, t) in TagColor::ALL.iter().enumerate() {
         s.push(SideEntry {
             label: t.label_pt().into(),
@@ -730,6 +940,7 @@ pub fn open(owner: HWND, start_path: Option<PathBuf>) {
         )
     };
     let Ok(hwnd) = hwnd else { return };
+    FINDER_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
 
     let initial = Location::Path(start_path.unwrap_or_else(|| user_dir("Documents")));
     let mut st = State {
@@ -773,6 +984,7 @@ pub fn open(owner: HWND, start_path: Option<PathBuf>) {
 }
 
 fn close_win() {
+    FINDER_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
     let h = STATE.with(|c| c.borrow_mut().take().map(|s| s.hwnd));
     if let Some(h) = h {
         unsafe {
@@ -1378,7 +1590,7 @@ fn handle_click(id: u32, sx: i32, sy: i32) {
                 let i = (id - ID_SIDE) as usize;
                 if let Some(entry) = st.side.get(i) {
                     if entry.is_trash {
-                        crate::shell::launch("shell:RecycleBinFolder");
+                        st.navigate(Location::Trash, true);
                     } else if entry.is_airdrop {
                         crate::airdrop::start();
                         st.navigate(Location::Shared, true);
@@ -1420,6 +1632,41 @@ fn handle_right_click(id: Option<u32>, sx: i32, sy: i32) {
             let idx = (i - ID_ITEM) as usize;
             st.sel = Some(idx);
             let Some(it) = st.items.get(idx).cloned() else { return };
+            if st.loc == Location::Trash {
+                let entries = vec![
+                    Entry::item("Restaurar"),
+                    Entry::item("Visualização Rápida (Espaço)"),
+                    Entry::Sep,
+                    Entry::item("Excluir permanentemente"),
+                    Entry::item("Esvaziar Lixeira"),
+                ];
+                if let Some(c) = popup(st.hwnd, &entries, Anchor::Point(sx, sy), st.dpi) {
+                    match c {
+                        0 => {
+                            if restore_trash_item(&it) {
+                                st.sel = None;
+                                st.quick_look = None;
+                                st.reload();
+                            }
+                        }
+                        1 => st.quick_look = Some(idx),
+                        3 => {
+                            delete_trash_item_permanently(&it);
+                            st.sel = None;
+                            st.quick_look = None;
+                            st.reload();
+                        }
+                        4 => {
+                            empty_recycle_bin(st.hwnd);
+                            st.sel = None;
+                            st.quick_look = None;
+                            st.reload();
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
             let entries = vec![
                 Entry::item("Abrir"),
                 Entry::item("Visualização Rápida (Espaço)"),
@@ -1469,6 +1716,22 @@ fn handle_right_click(id: Option<u32>, sx: i32, sy: i32) {
                 }
             }
         } else {
+            if st.loc == Location::Trash {
+                let entries = vec![Entry::item("Esvaziar Lixeira"), Entry::Sep, Entry::item("Atualizar")];
+                if let Some(c) = popup(st.hwnd, &entries, Anchor::Point(sx, sy), st.dpi) {
+                    match c {
+                        0 => {
+                            empty_recycle_bin(st.hwnd);
+                            st.sel = None;
+                            st.quick_look = None;
+                            st.reload();
+                        }
+                        2 => st.reload(),
+                        _ => {}
+                    }
+                }
+                return;
+            }
             let entries = vec![
                 Entry::item("Nova pasta"),
                 Entry::item("Abrir no Terminal"),

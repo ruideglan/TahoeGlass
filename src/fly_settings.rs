@@ -760,6 +760,8 @@ pub struct Settings {
     status_flash: Option<(usize, std::time::Instant)>,
     /// index of status icon currently being dragged horizontally
     status_drag: Option<usize>,
+    /// last rendered bounds of the status icon reorder strip: (x, pad, chip_w, chip_gap)
+    status_strip: Option<(f32, f32, f32, f32)>,
     /// brief feedback message after export/import config
     status_msg: Option<String>,
     /// index of the key remap currently waiting for a key press in `winkey`
@@ -783,6 +785,7 @@ impl Settings {
             max_scroll: 0.0,
             status_flash: None,
             status_drag: None,
+            status_strip: None,
             status_msg: None,
             remap_capture: None,
             remap_focus: None,
@@ -1587,6 +1590,7 @@ impl Content for Settings {
                     let chip_gap = 6.0;
                     let chip_w = ((pw - pad * 2.0 - chip_gap * (n as f32 - 1.0)) / n as f32).max(26.0);
                     let strip_h = 46.0;
+                    self.status_strip = Some((x, pad, chip_w, chip_gap));
                     ui.fill(x, y, pw, strip_h, 12.0, card_bg);
                     let flash_idx = self.status_flash.and_then(|(idx, at)| if at.elapsed().as_millis() < 420 { Some(idx) } else { None });
                     for (idx, key) in order.iter().enumerate() {
@@ -1852,20 +1856,27 @@ impl Content for Settings {
     }
 
     fn drag(&mut self, id: u32, fx: f32) {
+        if !(ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
+            self.slide(id, fx, false);
+        }
+    }
+
+    fn drag_xy(&mut self, id: u32, fx: f32, x: f32, _y: f32) {
         if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
-            if let Some(cur) = self.status_drag {
+            if let (Some(cur), Some((strip_x, pad, chip_w, chip_gap))) = (self.status_drag, self.status_strip) {
                 let len = self.cfg.menu_status_order.len();
-                let start_idx = (id - ID_STATUS_ITEM) as isize;
-                // Compute target slot from drag offset relative to the originally grabbed chip
-                let delta = (fx - 0.5).round() as isize;
-                let desired = (start_idx + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
-                if desired != cur && desired < len {
-                    let item = self.cfg.menu_status_order.remove(cur);
-                    self.cfg.menu_status_order.insert(desired, item);
-                    self.status_drag = Some(desired);
-                    self.status_flash = Some((desired, std::time::Instant::now()));
-                    self.cfg.save();
-                    push(Ev::Settings(Change::SyncStatusOrder(self.cfg.menu_status_order.clone())));
+                if len > 1 {
+                    let step = (chip_w + chip_gap).max(1.0);
+                    let rel = (x - (strip_x + pad)) / step;
+                    let desired = (rel.floor() as isize).clamp(0, (len - 1) as isize) as usize;
+                    if desired != cur {
+                        let item = self.cfg.menu_status_order.remove(cur);
+                        self.cfg.menu_status_order.insert(desired, item);
+                        self.status_drag = Some(desired);
+                        self.status_flash = Some((desired, std::time::Instant::now()));
+                        self.cfg.save();
+                        push(Ev::Settings(Change::SyncStatusOrder(self.cfg.menu_status_order.clone())));
+                    }
                 }
             }
             return;
