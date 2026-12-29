@@ -1482,19 +1482,24 @@ impl Content for Settings {
                 let pbw = 216.0;
                 let pbh = 68.0;
                 ui.fill(px0, py0, pbw, pbh, 12.0, (0x5A, 0x9E, 0xDF, 0xFF));
-                ui.fill(px0, py0 + 40.0, pbw, pbh - 40.0, 10.0, (0x3D, 0x7A, 0x42, 0xFF));
+                ui.fill(px0, py0 + 38.0, pbw, pbh - 38.0, 10.0, (0x3D, 0x7A, 0x42, 0xFF));
+                ui.fill(px0, py0 + 35.0, pbw, 7.0, 3.0, (255, 255, 255, 0x2A));
                 let ga = (0x55 as f32 + self.cfg.dock_tint_strength as f32 * 130.0).clamp(60.0, 220.0) as u8;
                 let glass_pill = if dark { (0x1C, 0x1E, 0x24, ga) } else { (255, 255, 255, ga) };
+                let pill_rim = if dark { (255, 255, 255, 0x3A) } else { (255, 255, 255, 0xA8) };
                 let bar_y = py0 + 13.0;
                 ui.fill(px0 + 10.0, bar_y + 1.5, 62.0, 26.0, 13.0, (0, 0, 0, 0x18));
                 ui.fill(px0 + 10.0, bar_y, 62.0, 26.0, 13.0, glass_pill);
+                ui.outline(px0 + 10.0, bar_y, 62.0, 26.0, 13.0, 0.8, pill_rim);
                 ui.glyph(px0 + 26.0, bar_y + 13.0, '\u{E72D}', 11.0, fg(0xE0));
                 ui.glyph(px0 + 52.0, bar_y + 13.0, '\u{E712}', 11.0, fg(0xE0));
                 ui.fill(px0 + 80.0, bar_y + 1.5, 28.0, 26.0, 13.0, (0, 0, 0, 0x18));
                 ui.fill(px0 + 80.0, bar_y, 28.0, 26.0, 13.0, glass_pill);
+                ui.outline(px0 + 80.0, bar_y, 28.0, 26.0, 13.0, 0.8, pill_rim);
                 ui.glyph(px0 + 94.0, bar_y + 13.0, '\u{E8C8}', 10.5, fg(0xE0));
                 ui.fill(px0 + 116.0, bar_y + 1.5, 90.0, 26.0, 13.0, (0, 0, 0, 0x18));
                 ui.fill(px0 + 116.0, bar_y, 90.0, 26.0, 13.0, glass_pill);
+                ui.outline(px0 + 116.0, bar_y, 90.0, 26.0, 13.0, 0.8, pill_rim);
                 ui.glyph(px0 + 130.0, bar_y + 13.0, '\u{E721}', 10.0, fg_muted(0xE0));
                 ui.text_mid(px0 + 142.0, bar_y + 13.0, "Buscar", 10.5, 400, fg_muted(0xE0), 54.0);
 
@@ -1513,6 +1518,7 @@ impl Content for Settings {
                 ui.fill(x, y, pw, ch, 14.0, if dark { (0x1B, 0x22, 0x36, 0xFF) } else { (0xC6, 0xDC, 0xF5, 0xFF) });
                 ui.fill(x, y + 48.0, pw, ch - 48.0, 10.0, if dark { (0x12, 0x18, 0x27, 0xFF) } else { (0x98, 0xB8, 0xDE, 0xFF) });
                 ui.fill(x, y + 46.0, pw, 6.0, 3.0, if dark { (255, 255, 255, 0x0A) } else { (255, 255, 255, 0x38) });
+                ui.outline(x, y, pw, ch, 14.0, 0.9, if dark { (255, 255, 255, 0x1A) } else { (0, 0, 0, 0x10) });
                 let base_sz = (self.cfg.icon_size as f32 * 0.44).clamp(18.0, 32.0);
                 let mag_sz = (base_sz * (self.cfg.magnify as f32).clamp(1.0, 1.38)).min(38.0);
                 let icon_ids: [(u8, (u8, u8, u8)); 5] = [
