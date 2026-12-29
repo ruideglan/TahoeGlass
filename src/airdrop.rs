@@ -444,8 +444,8 @@ pub fn qr_matrix(text: &str) -> Option<Vec<Vec<bool>>> {
 
     // Alignment pattern (ver 2: 18, ver 3: 22)
     let ac = if ver == 2 { 18isize } else { 22isize };
-    for dr in -2..=2 {
-        for dc in -2..=2 {
+    for dr in -2isize..=2 {
+        for dc in -2isize..=2 {
             let dark = dr.abs().max(dc.abs()) != 1;
             set_mod(&mut m, &mut func, ac + dr, ac + dc, dark);
         }

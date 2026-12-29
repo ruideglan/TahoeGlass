@@ -733,7 +733,7 @@ impl ControlCenter {
         let pill_h = 44.0;
         let hov = ui.hit(ID_AIRDROP_TOGGLE, 0.0, y, w, pill_h);
         let bg = if on {
-            (ACCENT.0, ACCENT.1, ACCENT.2, if hov { 0xE8 } else { 0xCE })
+            (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, if hov { 0xE8 } else { 0xCE })
         } else {
             ink(if hov { 0x26 } else { 0x16 })
         };
