@@ -12,7 +12,7 @@ pub struct KeyRemap {
     pub vk: u16,
     /// Modifier bitmask: 1=Ctrl, 2=Alt, 4=Shift, 8=Win.
     pub mods: u8,
-    /// Action ID from `REMAP_ACTIONS` (e.g. "arke", "notepad", "custom").
+    /// Action ID from `REMAP_ACTIONS` (e.g. "explorer", "notepad", "custom").
     pub action: String,
     /// Target executable, path, folder, URL, or command when `action == "custom"`.
     pub target: String,
@@ -32,7 +32,6 @@ impl Default for KeyRemap {
 }
 
 pub const REMAP_ACTIONS: &[(&str, &str)] = &[
-    ("arke", "Arke"),
     ("notepad", "Bloco de Notas"),
     ("taskmgr", "Ger. de Tarefas"),
     ("terminal", "Terminal"),
@@ -91,8 +90,6 @@ pub struct Config {
     pub window_fan: bool,
     /// A tap of the Windows key opens Spotlight instead of Start.
     pub win_spotlight: bool,
-    /// Use Arke (Koimsurai/Arke) as the default Finder / file explorer when installed.
-    pub use_arke: bool,
     /// Whether the first-run setup wizard has been completed or skipped.
     pub setup_done: bool,
     /// Alt+Space opens Spotlight. On by default as it always was; off leaves the key to launchers such as Flow Launcher.
@@ -457,7 +454,6 @@ impl Default for Config {
             update_check: true,
             window_fan: true,
             win_spotlight: true,
-            use_arke: true,
             setup_done: false,
             spotlight_hotkey: true, // as it has always been; Flow Launcher and the like can ask for the key off
             seasonal: "auto".into(),
@@ -562,7 +558,6 @@ impl Config {
         b("UpdateCheck", &mut c.update_check);
         b("WindowFan", &mut c.window_fan);
         b("WinKeySpotlight", &mut c.win_spotlight);
-        b("UseArke", &mut c.use_arke);
         b("SetupDone", &mut c.setup_done);
         b("SpotlightHotkey", &mut c.spotlight_hotkey);
         b("Snow", &mut c.snow);
@@ -770,7 +765,6 @@ impl Config {
             "UpdateCheck": self.update_check,
             "WindowFan": self.window_fan,
             "WinKeySpotlight": self.win_spotlight,
-            "UseArke": self.use_arke,
             "SetupDone": self.setup_done,
             "SpotlightHotkey": self.spotlight_hotkey,
             "Seasonal": self.seasonal,

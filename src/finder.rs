@@ -1,5 +1,5 @@
 //! Golden Glass Finder (Beta): a native macOS Tahoe 26-inspired file manager built from scratch
-//! with Win32 + tiny-skia. Runs in beta side-by-side with Arke/Explorer until approved to replace it.
+//! with Win32 + tiny-skia. Runs natively alongside Windows Explorer.
 //!
 //! Features:
 //! - Left sidebar: Recents, Shared, Favorites (Applications, Desktop, Documents, Downloads),

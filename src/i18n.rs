@@ -354,7 +354,6 @@ fn pt_br(s: &str) -> Option<&'static str> {
         "Close All Windows" => "Fechar todas as janelas",
         "Close all {n} windows of {app}?" => "Fechar todas as {n} janelas de {app}?",
         "Windows key opens Spotlight" => "Tecla Windows abre a busca (Spotlight)",
-        "Use Arke as Finder" => "Usar Arke como Finder",
         "Nothing Playing" => "Nada reproduzindo",
         "Edit Controls" => "Editar Controles",
         "Appearance" => "Aparência",

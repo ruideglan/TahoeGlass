@@ -322,7 +322,7 @@ impl Content for SetupWizard {
                 let fh = 48.0;
                 self.card(ui, dark, 0.0, y, w, fh);
                 ui.text(14.0, y + 7.0, "Win + E abre o Finder nativo", 12.8, 600, self.fg(dark, 0xF2), w - 110.0);
-                ui.text(14.0, y + 26.0, "Integrado por padrão · sem Arke ou PowerToys.", 10.8, 400, self.fg_muted(dark, 0xC8), w - 110.0);
+                ui.text(14.0, y + 26.0, "Integrado por padrão · sem apps externos.", 10.8, 400, self.fg_muted(dark, 0xC8), w - 110.0);
                 let blbl = "Ativo";
                 let bw = ui.text_w(blbl, 10.5, 600) + 16.0;
                 ui.fill(w - bw - 14.0, y + 14.0, bw, 20.0, 10.0, (0x30, 0xD1, 0x58, 0x3A));

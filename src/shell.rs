@@ -462,56 +462,6 @@ pub fn friendly_name(exe: Option<&str>, aumid: Option<&str>, fallback: &str) -> 
 
 // ------------------------------------------------------------------ actions
 
-static USE_ARKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-pub fn set_use_arke(on: bool) {
-    USE_ARKE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub fn use_arke() -> bool {
-    USE_ARKE.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Locate an installed Arke binary (`Koimsurai/Arke`) in common Windows install paths or `PATH`.
-pub fn find_arke() -> Option<String> {
-    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let l = std::path::PathBuf::from(local);
-        candidates.push(l.join("Programs").join("Arke").join("arke.exe"));
-        candidates.push(l.join("Arke").join("arke.exe"));
-    }
-    if let Ok(pf) = std::env::var("ProgramFiles") {
-        candidates.push(std::path::PathBuf::from(pf).join("Arke").join("arke.exe"));
-    }
-    if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
-        candidates.push(std::path::PathBuf::from(pf86).join("Arke").join("arke.exe"));
-    }
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        candidates.push(std::path::PathBuf::from(profile).join("scoop").join("apps").join("arke").join("current").join("arke.exe"));
-    }
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            candidates.push(dir.join("arke.exe"));
-        }
-    }
-    candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
-}
-
-/// Download the latest official Arke installer (`arke-setup.exe`) and launch it.
-pub fn download_and_launch_arke() -> Result<(), String> {
-    let url = "https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe";
-    let dest = std::env::temp_dir().join("arke-setup.exe");
-    let status = std::process::Command::new("curl.exe")
-        .args(["-fsSL", "-o", &dest.to_string_lossy(), url])
-        .status()
-        .map_err(|e| format!("curl.exe: {e}"))?;
-    if !status.success() {
-        return Err(format!("download failed ({status})"));
-    }
-    launch(&dest.to_string_lossy());
-    Ok(())
-}
-
 /// Whether TahoeGlass is registered in `HKCU\...\Run` to launch at Windows sign-in.
 pub fn autostart_enabled() -> bool {
     let out = std::process::Command::new("reg.exe")
@@ -539,18 +489,6 @@ pub fn set_autostart(on: bool) {
 pub fn launch(target: &str) {
     unsafe {
         let open = wide("open");
-        let is_explorer_launch = eq_ic(target, "shell:AppsFolder\\Microsoft.Windows.Explorer") || eq_ic(target, "explorer.exe");
-        let is_dir = std::path::Path::new(target).is_dir();
-        if use_arke() && (is_explorer_launch || is_dir) {
-            if let Some(arke) = find_arke() {
-                let exe = wide(&arke);
-                let arg_str = if is_dir { format!("\"{target}\"") } else { String::new() };
-                let arg = wide(&arg_str);
-                let arg_ptr = if arg_str.is_empty() { PCWSTR::null() } else { PCWSTR(arg.as_ptr()) };
-                ShellExecuteW(HWND::default(), PCWSTR(open.as_ptr()), PCWSTR(exe.as_ptr()), arg_ptr, PCWSTR::null(), SW_SHOWNORMAL);
-                return;
-            }
-        }
         if target.len() > 6 && eq_ic(&target[..6], "shell:") {
             let (exe, arg) = (wide("explorer.exe"), wide(target));
             ShellExecuteW(HWND::default(), PCWSTR(open.as_ptr()), PCWSTR(exe.as_ptr()), PCWSTR(arg.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL);

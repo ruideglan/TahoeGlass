@@ -35,8 +35,6 @@ pub enum Key {
     ThisScreen,
     PerWindow,
     WinSpotlight,
-    /// Use Arke as the default Finder / file explorer when installed
-    UseArke,
     /// Alt+Space opens Spotlight (main.rs registers the hotkey)
     SpotlightHotkey,
     BatteryPct,
@@ -351,7 +349,6 @@ pub fn apply(c: &mut Config, k: Key, v: f64) -> bool {
         Key::PerWindow => Some(&mut c.switcher_per_window),
         Key::AltBacktick => Some(&mut c.alt_backtick),
         Key::WinSpotlight => Some(&mut c.win_spotlight),
-        Key::UseArke => Some(&mut c.use_arke),
         Key::SpotlightHotkey => Some(&mut c.spotlight_hotkey),
         Key::BatteryPct => Some(&mut c.battery_percent),
         Key::SecondaryDocks => Some(&mut c.secondary_docks),
@@ -446,7 +443,7 @@ const ID_WIZ_PREV: u32 = 910;
 const ID_WIZ_SKIP: u32 = 911;
 const ID_WIZ_NEXT: u32 = 912;
 const ID_REMAP_ADD: u32 = 500;
-const ID_REMAP_PRESET_ARKE: u32 = 501;
+const ID_REMAP_PRESET_FINDER: u32 = 501;
 const ID_REMAP_TOGGLE: u32 = 520; // 520..552
 const ID_REMAP_CAPTURE: u32 = 560; // 560..592
 const ID_REMAP_ACTION: u32 = 600; // 600..632
@@ -692,7 +689,6 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
             v.push(("Spotlight e Apps", vec![
                 Row::Switch(Key::WinSpotlight, "Windows key opens Spotlight"),
                 Row::Switch(Key::SpotlightHotkey, "Alt+Space opens Spotlight"),
-                Row::Switch(Key::UseArke, "Use Arke as Finder"),
                 Row::Choice(Key::LaunchpadStyle, "All apps", &STYLE_NAMES),
             ]));
         }
@@ -1097,7 +1093,6 @@ fn value_of(c: &Config, k: Key) -> f64 {
         Key::PerWindow => b(c.switcher_per_window),
         Key::AltBacktick => b(c.alt_backtick),
         Key::WinSpotlight => b(c.win_spotlight),
-        Key::UseArke => b(c.use_arke),
         Key::SpotlightHotkey => b(c.spotlight_hotkey),
         Key::BatteryPct => b(c.battery_percent),
         Key::SecondaryDocks => b(c.secondary_docks),
@@ -1120,7 +1115,7 @@ fn note_h(ui: &Ui, s: &str, w: f32) -> f32 {
 
 const ALL: [Key; 69] = [
     Key::IconSize, Key::Magnify, Key::AutoHide, Key::Recents, Key::WindowFan, Key::Downloads, Key::Batteries, Key::Tiles, Key::Badges,
-    Key::HideTaskbar, Key::MenuBar, Key::MenuBarAllMonitors, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::UseArke, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
+    Key::HideTaskbar, Key::MenuBar, Key::MenuBarAllMonitors, Key::Widgets, Key::Switcher, Key::ThisScreen, Key::PerWindow, Key::AltBacktick, Key::WinSpotlight, Key::SpotlightHotkey, Key::BatteryPct, Key::AiUsage, Key::ClaudeOAuth,
     Key::TrayIcons, Key::SecondaryDocks, Key::Genie, Key::GenieMs, Key::MagnifySpeed, Key::HideDelay, Key::HideSpeed, Key::ReduceMotion,
     Key::Language, Key::InterfaceFont, Key::LaunchpadStyle, Key::Seasonal, Key::Snow, Key::LiveGlass, Key::LaunchBounce, Key::BounceUntilOpened,
     Key::DockTint, Key::DockTintColor, Key::DockTintStrength, Key::DockGap, Key::DockPosition, Key::MenuBarSolid,
@@ -1867,7 +1862,7 @@ impl Content for Settings {
                     let has_win_e = self.cfg.key_remaps.iter().any(|r| r.vk == 0x45 && r.mods == crate::winkey::MOD_WIN);
                     button(ui, ID_REMAP_ADD, x, y, bw, "+ Adicionar atalho", true);
                     if !has_win_e {
-                        button(ui, ID_REMAP_PRESET_ARKE, x + bw + 10.0, y, bw, "+ Win+E → Arke", false);
+                        button(ui, ID_REMAP_PRESET_FINDER, x + bw + 10.0, y, bw, "+ Win+E → Finder", false);
                     }
                     y += 40.0;
                 }
@@ -2163,14 +2158,14 @@ impl Content for Settings {
                     push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
                 }
             }
-            ID_REMAP_PRESET_ARKE => {
+            ID_REMAP_PRESET_FINDER => {
                 if self.cfg.key_remaps.len() < 32 {
                     self.cfg.key_remaps.push(config::KeyRemap {
                         enabled: true,
                         key: "Win+E".into(),
                         vk: 0x45,
                         mods: crate::winkey::MOD_WIN,
-                        action: "arke".into(),
+                        action: "explorer".into(),
                         target: String::new(),
                     });
                     self.cfg.save();

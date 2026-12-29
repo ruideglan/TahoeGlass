@@ -812,7 +812,7 @@ impl MenuBar {
                 let (exe, aumid) = self.shell.process_info(pid);
                 let aumid = shell::window_aumid(h).or(aumid);
                 let is = |suffix: &str| exe.as_deref().is_some_and(|e| e.to_lowercase().ends_with(suffix));
-                let name = if is("\\explorer.exe") || is("\\arke.exe") {
+                let name = if is("\\explorer.exe") {
                     "Finder".to_string()
                 } else {
                     shell::friendly_name(exe.as_deref(), aumid.as_deref(), "Finder")
@@ -1330,7 +1330,7 @@ impl MenuBar {
                     (Entry::item("Hide Others").icon('\u{E70B}'), Do::HideOthers),
                 ];
                 let app_low = app.to_lowercase();
-                let is_shell_app = ["finder", "explorer", "explorador", "arke", "área de trabalho", "desktop", "program manager"]
+                let is_shell_app = ["finder", "explorer", "explorador", "área de trabalho", "desktop", "program manager"]
                     .iter()
                     .any(|n| app_low.contains(n));
                 if is_shell_app && self.cfg.menu_task_mgr {

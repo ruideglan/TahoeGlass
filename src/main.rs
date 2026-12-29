@@ -356,13 +356,6 @@ impl App {
     /// outside, so the dock can be watched while sliders move.
     fn run_remap_action(&mut self, action: &str, target: &str) {
         match action {
-            "arke" => {
-                if let Some(arke) = shell::find_arke() {
-                    shell::launch(&arke);
-                } else {
-                    shell::launch("explorer.exe");
-                }
-            }
             "notepad" => shell::launch("notepad.exe"),
             "taskmgr" => shell::launch("taskmgr.exe"),
             "terminal" => shell::launch("wt.exe"),
@@ -578,7 +571,6 @@ impl App {
                         if let Some(w) = self.win.as_mut() { w.invalidate_glass(); }
                         if let Some(f) = self.fly.as_mut() { f.invalidate_glass(); }
                     }
-                    Key::UseArke => shell::set_use_arke(c.use_arke),
                     Key::SpotlightHotkey => set_spotlight_hotkey(c.spotlight_hotkey),
                     Key::AltBacktick => switcher::set_backtick(c.alt_backtick),
                     Key::MenuBarFullscreen => self.update_fullscreen(),
@@ -1229,7 +1221,6 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     picker::start();
     winkey::set(app.dock.config().win_spotlight);
     winkey::set_remaps(&app.dock.config().key_remaps);
-    shell::set_use_arke(app.dock.config().use_arke);
     snow::set(app.dock.config().snowing());
     update::cleanup();
     if app.dock.config().update_check {

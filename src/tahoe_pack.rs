@@ -124,7 +124,7 @@ fn pick_file(spec_low: &str, exe_low: &str) -> Option<&'static str> {
     if spec_low == crate::config::APPS_ITEM.to_lowercase() {
         return Some("apps.png");
     }
-    if has("microsoft.windows.explorer") || exe_low.ends_with("\\explorer.exe") || spec_low == "explorer.exe" || exe_low.ends_with("\\arke.exe") || spec_low == "arke.exe" {
+    if has("microsoft.windows.explorer") || exe_low.ends_with("\\explorer.exe") || spec_low == "explorer.exe" {
         return Some("finder.png");
     }
     if has("immersivecontrolpanel") || has("systemsettings") || has("control panel") || has("configurações") {
