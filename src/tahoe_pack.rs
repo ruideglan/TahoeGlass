@@ -121,9 +121,8 @@ pub fn ensure_extracted() {
 fn pick_file(spec_low: &str, exe_low: &str) -> Option<&'static str> {
     let has = |needle: &str| spec_low.contains(needle) || exe_low.contains(needle);
 
-    // Let the built-in 3x3 colored-squares `apps_icon()` render for APPS_ITEM (no search bar at top).
     if spec_low == crate::config::APPS_ITEM.to_lowercase() {
-        return None;
+        return Some("apps.png");
     }
     if has("microsoft.windows.explorer") || exe_low.ends_with("\\explorer.exe") || spec_low == "explorer.exe" || exe_low.ends_with("\\arke.exe") || spec_low == "arke.exe" {
         return Some("finder.png");
