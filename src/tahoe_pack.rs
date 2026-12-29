@@ -73,6 +73,22 @@ pub fn ensure_wallpapers() {
     }
 }
 
+/// Cached thumbnail pixmap for a bundled GoldenGate 27 wallpaper (shared by Settings and Setup Wizard).
+pub fn wallpaper_thumb(idx: usize) -> Option<std::sync::Arc<tiny_skia::Pixmap>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+    static WP_THUMBS: LazyLock<Mutex<HashMap<usize, Option<Arc<tiny_skia::Pixmap>>>>> = LazyLock::new(Default::default);
+    let mut cache = WP_THUMBS.lock().unwrap_or_else(|e| e.into_inner());
+    if !cache.contains_key(&idx) {
+        ensure_wallpapers();
+        let pm = wallpaper_path(idx)
+            .and_then(|p| crate::gfx::image_file(&p.to_string_lossy(), 320))
+            .map(Arc::new);
+        cache.insert(idx, pm);
+    }
+    cache.get(&idx).cloned().flatten()
+}
+
 /// Applies one of the bundled GoldenGate 27 wallpapers to the Windows desktop immediately.
 pub fn apply_wallpaper(idx: usize) -> bool {
     ensure_wallpapers();

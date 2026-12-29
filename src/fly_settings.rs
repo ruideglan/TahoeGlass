@@ -1163,37 +1163,8 @@ pub(crate) fn button_red(ui: &mut Ui, id: u32, x: f32, y: f32, w: f32, text: &st
 
 /// Close, minimize, zoom: macOS window buttons at the left of the title row, their marks shown on hover.
 pub(crate) fn traffic_lights(ui: &mut Ui, cy: f32) {
-    const R: f32 = 6.8;
-    const STEP: f32 = 22.0;
-    let x0 = 4.0 + R;
-    // one hover for the group, like macOS: all three marks show together
-    let over: Vec<bool> = (0..3).map(|i| ui.hit(ID_CLOSE + i, x0 + i as f32 * STEP - R - 2.0, cy - R - 3.0, 2.0 * R + 4.0, 2.0 * R + 6.0)).collect();
-    let hov = over.iter().any(|&h| h);
-    let colors = [(0xFF, 0x5F, 0x57, 255), (0xFE, 0xBC, 0x2E, 255), (0x28, 0xC8, 0x40, 255)];
-    let marks = [(0x4D, 0x00, 0x00, 0xCC), (0x7D, 0x52, 0x00, 0xCC), (0x00, 0x55, 0x00, 0xCC)];
-    for (i, c) in colors.iter().enumerate() {
-        let cx = x0 + i as f32 * STEP;
-        ui.circle(cx, cy, R, *c);
-        if !hov {
-            continue;
-        }
-        let mark = marks[i];
-        let d = 2.6;
-        match i {
-            0 => {
-                ui.line(cx - d, cy - d, cx + d, cy + d, 1.2, mark);
-                ui.line(cx - d, cy + d, cx + d, cy - d, 1.2, mark);
-            }
-            1 => ui.line(cx - 3.2, cy, cx + 3.2, cy, 1.2, mark),
-            _ => {
-                // macOS diagonal zoom/expand chevrons
-                ui.line(cx - 2.6, cy - 2.6, cx + 0.4, cy - 2.6, 1.2, mark);
-                ui.line(cx - 2.6, cy - 2.6, cx - 2.6, cy + 0.4, 1.2, mark);
-                ui.line(cx + 2.6, cy + 2.6, cx - 0.4, cy + 2.6, 1.2, mark);
-                ui.line(cx + 2.6, cy + 2.6, cx + 2.6, cy - 0.4, 1.2, mark);
-            }
-        }
-    }
+    let cfg = crate::traffic_lights::TrafficConfig::ui_default(cy, [ID_CLOSE, ID_CLOSE + 1, ID_CLOSE + 2], true);
+    crate::traffic_lights::draw_ui(ui, &cfg);
 }
 
 impl Content for Settings {
@@ -1599,22 +1570,8 @@ impl Content for Settings {
                         let hov = ui.hit(ID_WALLPAPER_TILE + i as u32, tx, ty, tw, th + 18.0);
                         let bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF2, 0xF3, 0xF7, 0xFF) };
                         ui.fill(tx, ty, tw, th, 10.0, bg);
-                        if let Some(wp_path) = crate::tahoe_pack::wallpaper_path(i) {
-                            let s_path = wp_path.to_string_lossy().to_string();
-                            static WP_THUMBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, Option<std::sync::Arc<tiny_skia::Pixmap>>>>> =
-                                std::sync::LazyLock::new(Default::default);
-                            let thumb = {
-                                let mut cache = WP_THUMBS.lock().unwrap_or_else(|e| e.into_inner());
-                                if !cache.contains_key(&i) {
-                                    crate::tahoe_pack::ensure_wallpapers();
-                                    let pm = crate::gfx::image_file(&s_path, 320).map(std::sync::Arc::new);
-                                    cache.insert(i, pm);
-                                }
-                                cache.get(&i).cloned().flatten()
-                            };
-                            if let Some(img) = thumb {
-                                ui.image(&img, tx + 2.0, ty + 2.0, tw - 4.0, th - 4.0);
-                            }
+                        if let Some(img) = crate::tahoe_pack::wallpaper_thumb(i) {
+                            ui.image(&img, tx + 2.0, ty + 2.0, tw - 4.0, th - 4.0);
                         }
                         if hov {
                             ui.outline(tx, ty, tw, th, 10.0, 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));

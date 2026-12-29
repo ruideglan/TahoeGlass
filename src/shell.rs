@@ -497,22 +497,6 @@ pub fn find_arke() -> Option<String> {
     candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Locate an installed Microsoft PowerToys binary (for Peek / Quick Look).
-pub fn find_powertoys() -> Option<String> {
-    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let l = std::path::PathBuf::from(local).join("PowerToys");
-        candidates.push(l.join("PowerToys.Peek.UI.exe"));
-        candidates.push(l.join("PowerToys.exe"));
-    }
-    if let Ok(pf) = std::env::var("ProgramFiles") {
-        let p = std::path::PathBuf::from(pf).join("PowerToys");
-        candidates.push(p.join("PowerToys.Peek.UI.exe"));
-        candidates.push(p.join("PowerToys.exe"));
-    }
-    candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
-}
-
 /// Download the latest official Arke installer (`arke-setup.exe`) and launch it.
 pub fn download_and_launch_arke() -> Result<(), String> {
     let url = "https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe";

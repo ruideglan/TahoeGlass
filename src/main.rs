@@ -50,6 +50,7 @@ mod sysctl;
 mod taskbar;
 mod tahoe_pack;
 mod tile;
+mod traffic_lights;
 mod tray;
 mod update;
 mod widget_cfg;

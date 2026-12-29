@@ -432,28 +432,18 @@ fn render() {
 
         let mut spots = Vec::new();
 
-        // Traffic lights (only close red is active, matching modern macOS About This Mac)
-        let ly = 18.0;
-        let close_hov = st.hover == Some(ID_CLOSE);
-        for (i, (lx, c)) in [
-            (18.0f32, col(0xFF, 0x5F, 0x57, 0xFF)),
-            (38.0, if dark { col(0x4E, 0x4E, 0x56, 0xFF) } else { col(0xDD, 0xDD, 0xE2, 0xFF) }),
-            (58.0, if dark { col(0x4E, 0x4E, 0x56, 0xFF) } else { col(0xDD, 0xDD, 0xE2, 0xFF) }),
-        ]
-        .iter()
-        .enumerate()
-        {
-            if let Some(dot) = PathBuilder::from_circle((ox + *lx) * s, (oy + ly) * s, 5.8 * s) {
-                let mut paint = Paint::default();
-                paint.anti_alias = true;
-                paint.set_color(*c);
-                pm.fill_path(&dot, &paint, FillRule::Winding, Transform::identity(), None);
-            }
-            if i == 0 && close_hov {
-                draw_text(&mut pm, "×", 10.0, 700, (90, 20, 15), lx - 3.3, ly - 6.8);
-            }
-        }
-        spots.push((ID_CLOSE, 10.0, ly - 9.0, 16.0, 18.0));
+        // Traffic lights (shared macOS GoldenGate 27 component; only close red is active)
+        let tl_cfg = crate::traffic_lights::TrafficConfig {
+            x0: 18.0,
+            cy: 18.0,
+            radius: 5.8,
+            step: 20.0,
+            ids: [ID_CLOSE, 0, 0],
+            active: [true, false, false],
+            dark,
+            bgra: true,
+        };
+        crate::traffic_lights::draw_pixmap(&mut pm, ox, oy, s, st.hover, &mut spots, &tl_cfg);
 
         // Centered modern MacBook illustration
         draw_laptop(&mut pm, ox, oy, s, st.screen_wp.as_ref());
