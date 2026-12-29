@@ -771,7 +771,51 @@ impl ControlCenter {
             } else {
                 y += note(ui, y, w, "Procurando celulares e PCs com Golden Glass AirDrop na rede…");
             }
-            if let Some(st) = crate::airdrop::status_msg() {
+            if let Some(t) = crate::airdrop::transfer() {
+                let card_h = 54.0;
+                ui.fill(0.0, y, w, card_h, 12.0, ink(0x16));
+                let verb = if t.finished {
+                    if t.ok { "Concluído" } else { "Falha" }
+                } else if t.sending {
+                    "Enviando"
+                } else {
+                    "Recebendo"
+                };
+                let arrow = if t.sending { "→" } else { "←" };
+                let head = format!("{verb} {arrow} {}", t.peer_name);
+                let pct_txt = format!("{}%", t.pct);
+                let pct_w = ui.text_w(&pct_txt, 12.0, 700);
+                let bar_color = if t.finished && !t.ok {
+                    (255, 69, 58, 0xFF)
+                } else if t.finished && t.ok {
+                    (52, 199, 89, 0xFF)
+                } else {
+                    (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, 0xFF)
+                };
+                ui.text(10.0, y + 7.0, &head, 11.5, 600, ink(0xF6), w - pct_w - 26.0);
+                ui.text(w - 10.0 - pct_w, y + 7.0, &pct_txt, 12.0, 700, bar_color, pct_w + 4.0);
+                let sub = if let Some(err) = &t.error {
+                    err.clone()
+                } else {
+                    format!(
+                        "{} · {} / {}",
+                        t.file_name,
+                        crate::airdrop::format_bytes(t.done),
+                        crate::airdrop::format_bytes(t.total)
+                    )
+                };
+                ui.text(10.0, y + 23.0, &sub, 10.5, 400, ink(0xB8), w - 20.0);
+                let track_x = 10.0;
+                let track_y = y + 41.0;
+                let track_w = w - 20.0;
+                let track_h = 5.0;
+                ui.fill(track_x, track_y, track_w, track_h, 2.5, ink(0x28));
+                let fill_w = (track_w * (t.pct as f32 / 100.0)).max(if t.pct > 0 { 5.0 } else { 0.0 });
+                if fill_w > 0.0 {
+                    ui.fill(track_x, track_y, fill_w.min(track_w), track_h, 2.5, bar_color);
+                }
+                y += card_h + 8.0;
+            } else if let Some(st) = crate::airdrop::status_msg() {
                 y += note(ui, y, w, &st);
             }
 

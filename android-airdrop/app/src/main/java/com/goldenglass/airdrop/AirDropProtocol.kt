@@ -21,6 +21,26 @@ data class Peer(
     val viaWifiDirect: Boolean = false
 )
 
+data class TransferProgress(
+    val fileName: String,
+    val peerName: String,
+    val sending: Boolean,
+    val bytesDone: Long,
+    val bytesTotal: Long,
+    val percent: Int,
+    val finished: Boolean = false,
+    val ok: Boolean = false,
+    val error: String? = null
+)
+
+data class ReceivedItem(
+    val name: String,
+    val from: String,
+    val uri: Uri? = null,
+    val filePath: String? = null,
+    val mimeType: String = "*/*"
+)
+
 object AirDropProtocol {
     const val HTTP_PORT = 45123
     const val DISCOVERY_PORT = 45124
@@ -102,9 +122,25 @@ object AirDropProtocol {
         return clean.ifEmpty { "arquivo" }
     }
 
-    fun sendUriToPeer(ctx: Context, peer: Peer, uri: Uri): Result<String> {
+    fun formatBytes(bytes: Long): String {
+        return when {
+            bytes >= 1_073_741_824L -> String.format("%.2f GB", bytes / 1_073_741_824.0).replace('.', ',')
+            bytes >= 1_048_576L -> String.format("%.1f MB", bytes / 1_048_576.0).replace('.', ',')
+            bytes >= 1024L -> "${(bytes + 512L) / 1024L} KB"
+            bytes >= 0L -> "$bytes B"
+            else -> "…"
+        }
+    }
+
+    fun sendUriToPeer(
+        ctx: Context,
+        peer: Peer,
+        uri: Uri,
+        onProgress: ((done: Long, total: Long, pct: Int) -> Unit)? = null
+    ): Result<String> {
         return try {
             val name = sanitizeFileName(queryFileName(ctx, uri))
+            val size = queryFileSize(ctx, uri)
             val encName = URLEncoder.encode(name, "UTF-8")
             val encFrom = URLEncoder.encode(deviceName(), "UTF-8")
             val endpoint = URL("http://${peer.ip}:${peer.port}/upload?name=$encName&from=$encFrom")
@@ -114,13 +150,16 @@ object AirDropProtocol {
                 connectTimeout = 8_000
                 readTimeout = 60_000
                 setRequestProperty("Content-Type", "application/octet-stream")
-                val size = queryFileSize(ctx, uri)
                 if (size >= 0) {
                     setFixedLengthStreamingMode(size)
                 } else {
                     setChunkedStreamingMode(16 * 1024)
                 }
             }
+            onProgress?.invoke(0L, size, 0)
+            var sent = 0L
+            var lastPct = -1
+            var lastTime = 0L
             ctx.contentResolver.openInputStream(uri)?.use { input ->
                 BufferedOutputStream(conn.outputStream).use { out ->
                     val buf = ByteArray(16 * 1024)
@@ -128,6 +167,14 @@ object AirDropProtocol {
                         val n = input.read(buf)
                         if (n <= 0) break
                         out.write(buf, 0, n)
+                        sent += n
+                        val pct = if (size > 0) ((sent * 100L) / size).toInt().coerceIn(0, 100) else 0
+                        val now = System.currentTimeMillis()
+                        if (pct != lastPct || now - lastTime >= 120L) {
+                            lastPct = pct
+                            lastTime = now
+                            onProgress?.invoke(sent, size, pct)
+                        }
                     }
                     out.flush()
                 }
@@ -136,6 +183,7 @@ object AirDropProtocol {
             val code = conn.responseCode
             conn.disconnect()
             if (code in 200..299) {
+                onProgress?.invoke(if (size >= 0) size else sent, if (size >= 0) size else sent, 100)
                 Result.success(name)
             } else {
                 Result.failure(IllegalStateException("Falha no envio (HTTP $code)"))

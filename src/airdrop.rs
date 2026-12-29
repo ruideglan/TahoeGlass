@@ -25,12 +25,26 @@ pub struct Peer {
     pub last_seen: Instant,
 }
 
+#[derive(Clone, Debug)]
+pub struct TransferProgress {
+    pub file_name: String,
+    pub peer_name: String,
+    pub sending: bool,
+    pub done: u64,
+    pub total: u64,
+    pub pct: u8,
+    pub finished: bool,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static URL: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
 static RECEIVED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 static SHARED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 static PEERS: LazyLock<Mutex<Vec<Peer>>> = LazyLock::new(Default::default);
 static STATUS_MSG: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
+static TRANSFER: LazyLock<Mutex<Option<TransferProgress>>> = LazyLock::new(Default::default);
 static DEVICE_ID: LazyLock<String> = LazyLock::new(|| {
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let pid = std::process::id();
@@ -60,6 +74,51 @@ pub fn status_msg() -> Option<String> {
 
 fn set_status(msg: Option<String>) {
     *STATUS_MSG.lock().unwrap_or_else(|e| e.into_inner()) = msg;
+}
+
+pub fn transfer() -> Option<TransferProgress> {
+    TRANSFER.lock().ok()?.clone()
+}
+
+fn set_transfer(t: Option<TransferProgress>) {
+    *TRANSFER.lock().unwrap_or_else(|e| e.into_inner()) = t;
+}
+
+fn update_transfer_progress(done: u64, total: u64) {
+    let mut g = TRANSFER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = g.as_mut() {
+        t.done = done;
+        t.total = total;
+        t.pct = if total > 0 {
+            ((done.saturating_mul(100)) / total).min(100) as u8
+        } else {
+            0
+        };
+    }
+}
+
+fn finish_transfer(done: u64, total: u64, ok: bool, error: Option<String>) {
+    let mut g = TRANSFER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = g.as_mut() {
+        t.done = done;
+        t.total = total.max(done);
+        t.pct = if ok { 100 } else if total > 0 { ((done.saturating_mul(100)) / total).min(100) as u8 } else { 0 };
+        t.finished = true;
+        t.ok = ok;
+        t.error = error;
+    }
+}
+
+pub fn format_bytes(b: u64) -> String {
+    if b >= 1_073_741_824 {
+        format!("{:.2} GB", b as f64 / 1_073_741_824.0).replace('.', ",")
+    } else if b >= 1_048_576 {
+        format!("{:.1} MB", b as f64 / 1_048_576.0).replace('.', ",")
+    } else if b >= 1024 {
+        format!("{} KB", (b + 512) / 1024)
+    } else {
+        format!("{b} B")
+    }
 }
 
 pub fn is_running() -> bool {
@@ -273,39 +332,84 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-pub fn send_file_to_peer(ip: &str, port: u16, file_path: &Path) -> Result<(), String> {
+pub fn send_file_to_peer(ip: &str, port: u16, file_path: &Path, peer_name: &str) -> Result<(), String> {
     let mut file = fs::File::open(file_path).map_err(|e| format!("Erro ao abrir arquivo: {e}"))?;
     let meta = file.metadata().map_err(|e| format!("Erro ao ler tamanho: {e}"))?;
     let size = meta.len();
-    let name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
+    let name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo").to_string();
     let from = device_name();
 
-    let mut stream = TcpStream::connect((ip, port)).map_err(|e| format!("Sem conexão com {ip}:{port} ({e})"))?;
+    set_transfer(Some(TransferProgress {
+        file_name: name.clone(),
+        peer_name: peer_name.to_string(),
+        sending: true,
+        done: 0,
+        total: size,
+        pct: 0,
+        finished: false,
+        ok: false,
+        error: None,
+    }));
+
+    let mut stream = match TcpStream::connect((ip, port)) {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = format!("Sem conexão com {ip}:{port} ({e})");
+            finish_transfer(0, size, false, Some(msg.clone()));
+            return Err(msg);
+        }
+    };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
 
     let head = format!(
         "POST /upload?name={}&from={} HTTP/1.1\r\nHost: {ip}:{port}\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n",
-        url_encode(name),
+        url_encode(&name),
         url_encode(&from),
     );
-    stream.write_all(head.as_bytes()).map_err(|e| format!("Falha ao enviar cabeçalho: {e}"))?;
+    if let Err(e) = stream.write_all(head.as_bytes()) {
+        let msg = format!("Falha ao enviar cabeçalho: {e}");
+        finish_transfer(0, size, false, Some(msg.clone()));
+        return Err(msg);
+    }
 
     let mut buf = [0u8; 16 * 1024];
+    let mut sent: u64 = 0;
+    let mut last_pct: u8 = 0;
     loop {
-        let n = file.read(&mut buf).map_err(|e| format!("Falha ao ler arquivo: {e}"))?;
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => {
+                let msg = format!("Falha ao ler arquivo: {e}");
+                finish_transfer(sent, size, false, Some(msg.clone()));
+                return Err(msg);
+            }
+        };
         if n == 0 {
             break;
         }
-        stream.write_all(&buf[..n]).map_err(|e| format!("Falha ao enviar dados: {e}"))?;
+        if let Err(e) = stream.write_all(&buf[..n]) {
+            let msg = format!("Falha ao enviar dados: {e}");
+            finish_transfer(sent, size, false, Some(msg.clone()));
+            return Err(msg);
+        }
+        sent += n as u64;
+        let pct = if size > 0 { ((sent.saturating_mul(100)) / size).min(100) as u8 } else { 100 };
+        if pct != last_pct || sent == size {
+            last_pct = pct;
+            update_transfer_progress(sent, size);
+        }
     }
     let mut resp = [0u8; 512];
     let n = stream.read(&mut resp).unwrap_or(0);
     let rtext = String::from_utf8_lossy(&resp[..n]);
     if rtext.contains("200 OK") {
+        finish_transfer(size, size, true, None);
         Ok(())
     } else {
-        Err("Dispositivo recusou ou falhou ao receber.".to_string())
+        let msg = "Dispositivo recusou ou falhou ao receber.".to_string();
+        finish_transfer(sent, size, false, Some(msg.clone()));
+        Err(msg)
     }
 }
 
@@ -334,8 +438,8 @@ pub fn pick_and_send_to_peer(peer_id: String) {
         let Some(path) = open_file_dialog() else { return };
         let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo").to_string();
         set_status(Some(format!("Enviando {fname} para {}…", peer.name)));
-        match send_file_to_peer(&peer.ip, peer.port, &path) {
-            Ok(()) => set_status(Some(format!("Enviado: {fname} → {} ✓", peer.name))),
+        match send_file_to_peer(&peer.ip, peer.port, &path, &peer.name) {
+            Ok(()) => set_status(Some(format!("Enviado (100%): {fname} → {} ✓", peer.name))),
             Err(e) => set_status(Some(e)),
         }
     });
@@ -488,39 +592,82 @@ fn handle_client(mut stream: TcpStream) {
                 .find_map(|kv| kv.strip_prefix("name="))
                 .map(url_decode)
                 .unwrap_or_else(|| "arquivo".to_string());
+            let from_name = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("from="))
+                .map(url_decode)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Dispositivo".to_string());
             let name = safe_filename(&raw_name);
             let dest = unique_dest(&downloads_dir(), &name);
             if content_len > 500 * 1024 * 1024 {
                 send_response(&mut stream, "413 Payload Too Large", "text/plain", b"Max 500 MB");
                 return;
             }
+            let total = content_len as u64;
+            set_transfer(Some(TransferProgress {
+                file_name: name.clone(),
+                peer_name: from_name.clone(),
+                sending: false,
+                done: 0,
+                total,
+                pct: 0,
+                finished: false,
+                ok: false,
+                error: None,
+            }));
+            set_status(Some(format!("Recebendo {name} de {from_name} (0%)…")));
             let Ok(mut f) = fs::File::create(&dest) else {
+                finish_transfer(0, total, false, Some("Erro ao criar arquivo.".into()));
+                set_status(Some(format!("Erro ao salvar {name}.")));
                 send_response(&mut stream, "500 Internal Server Error", "text/plain", b"Write error");
                 return;
             };
             let initial = &buf[header_end..];
             let mut written = initial.len().min(content_len);
             if f.write_all(&initial[..written]).is_err() {
+                finish_transfer(0, total, false, Some("Erro ao gravar arquivo.".into()));
+                set_status(Some(format!("Erro ao salvar {name}.")));
                 send_response(&mut stream, "500 Internal Server Error", "text/plain", b"Write error");
                 return;
             }
+            let mut last_pct: u8 = if total > 0 { ((written as u64).saturating_mul(100) / total).min(100) as u8 } else { 0 };
+            update_transfer_progress(written as u64, total);
+            let mut write_ok = true;
             while written < content_len {
                 let want = (content_len - written).min(chunk.len());
                 match stream.read(&mut chunk[..want]) {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) | Err(_) => {
+                        write_ok = false;
+                        break;
+                    }
                     Ok(n) => {
                         if f.write_all(&chunk[..n]).is_err() {
+                            write_ok = false;
                             break;
                         }
                         written += n;
+                        let pct = if total > 0 { ((written as u64).saturating_mul(100) / total).min(100) as u8 } else { 100 };
+                        if pct != last_pct || written == content_len {
+                            last_pct = pct;
+                            update_transfer_progress(written as u64, total);
+                        }
                     }
                 }
             }
             let saved_name = dest.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
-            let mut rec = RECEIVED.lock().unwrap_or_else(|e| e.into_inner());
-            rec.insert(0, saved_name);
-            rec.truncate(20);
-            send_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#);
+            if write_ok {
+                finish_transfer(written as u64, total, true, None);
+                set_status(Some(format!("Recebido (100%): {saved_name} ✓")));
+                let mut rec = RECEIVED.lock().unwrap_or_else(|e| e.into_inner());
+                rec.insert(0, saved_name);
+                rec.truncate(20);
+                send_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#);
+            } else {
+                finish_transfer(written as u64, total, false, Some("Transferência interrompida.".into()));
+                set_status(Some(format!("Transferência interrompida: {saved_name}")));
+                send_response(&mut stream, "500 Internal Server Error", "text/plain", b"Incomplete upload");
+            }
         }
         _ => send_response(&mut stream, "404 Not Found", "text/plain", b"Not found"),
     }
@@ -547,6 +694,10 @@ p{margin:0 0 20px;color:#cbd5e1;font-size:14px}
 .btn{display:block;width:100%;padding:16px;border-radius:16px;border:none;background:#0a84ff;color:#fff;font-size:16px;font-weight:600;text-align:center;cursor:pointer}
 .btn:active{transform:scale(.98);opacity:.9}
 .status{margin-top:14px;font-size:13px;color:#93c5fd;min-height:18px;text-align:center}
+.prog{margin-top:10px;background:rgba(255,255,255,.12);border-radius:999px;height:8px;overflow:hidden}
+.prog-bar{height:100%;width:0%;background:#0a84ff;border-radius:999px;transition:width .12s linear}
+.prog-bar.ok{background:#34c759}
+.prog-bar.err{background:#ff453a}
 .list{margin-top:22px;border-top:1px solid rgba(255,255,255,.12);padding-top:14px}
 .list h2{margin:0 0 10px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em}
 .item{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);margin-bottom:8px;color:#f8fafc;text-decoration:none;font-size:14px}
@@ -555,18 +706,37 @@ p{margin:0 0 20px;color:#cbd5e1;font-size:14px}
 <input id="f" type="file" multiple hidden>
 <button class="btn" onclick="document.getElementById('f').click()">Selecionar e Enviar</button>
 <div class="status" id="st"></div>
+<div class="prog" id="pw" hidden><div class="prog-bar" id="pb"></div></div>
 <div class="list" id="dlwrap" hidden><h2>Disponível no PC</h2><div id="dl"></div></div>
 </div><script>
-const f=document.getElementById('f'),st=document.getElementById('st');
+const f=document.getElementById('f'),st=document.getElementById('st'),pw=document.getElementById('pw'),pb=document.getElementById('pb');
+function fmtBytes(b){if(b>=1048576)return (b/1048576).toFixed(1).replace('.',',')+' MB';if(b>=1024)return Math.round(b/1024)+' KB';return b+' B';}
+function uploadOne(file,idx,total){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST','/upload?name='+encodeURIComponent(file.name),true);
+    xhr.upload.onprogress=(e)=>{
+      if(!e.lengthComputable)return;
+      const pct=Math.min(100,Math.round((e.loaded*100)/e.total));
+      pw.hidden=false; pb.className='prog-bar'; pb.style.width=pct+'%';
+      st.textContent=`Enviando (${idx}/${total}): ${file.name} · ${pct}% (${fmtBytes(e.loaded)} / ${fmtBytes(e.total)})`;
+    };
+    xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300)resolve();else reject(new Error('HTTP '+xhr.status));};
+    xhr.onerror=()=>reject(new Error('rede'));
+    xhr.send(file);
+  });
+}
 f.onchange=async()=>{
   const files=[...f.files]; if(!files.length)return;
   for(let i=0;i<files.length;i++){
     const file=files[i];
-    st.textContent=`Enviando (${i+1}/${files.length}): ${file.name}…`;
-    const r=await fetch('/upload?name='+encodeURIComponent(file.name),{method:'POST',body:file});
-    if(!r.ok){st.textContent='Erro ao enviar '+file.name;return;}
+    pw.hidden=false; pb.className='prog-bar'; pb.style.width='0%';
+    st.textContent=`Enviando (${i+1}/${files.length}): ${file.name} · 0%`;
+    try{await uploadOne(file,i+1,files.length);}
+    catch(e){pb.className='prog-bar err';st.textContent='Erro ao enviar '+file.name;return;}
   }
-  st.textContent='Enviado para Downloads\\GoldenGlass AirDrop ✓';
+  pb.className='prog-bar ok'; pb.style.width='100%';
+  st.textContent=`Concluído (100%) — ${files.length} arquivo(s) em Downloads\\GoldenGlass AirDrop ✓`;
   f.value='';
 };
 fetch('/files').then(r=>r.json()).then(list=>{

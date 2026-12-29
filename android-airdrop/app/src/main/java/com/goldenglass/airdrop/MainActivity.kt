@@ -1,8 +1,10 @@
 package com.goldenglass.airdrop
 
 import android.Manifest
+import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -12,23 +14,35 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
+    private lateinit var scrollView: ScrollView
     private lateinit var statusView: TextView
     private lateinit var pendingBanner: TextView
+    private lateinit var progressCard: LinearLayout
+    private lateinit var progressTitle: TextView
+    private lateinit var progressPct: TextView
+    private lateinit var progressSub: TextView
+    private lateinit var progressBar: ProgressBar
     private lateinit var peersContainer: LinearLayout
     private lateinit var p2pContainer: LinearLayout
+    private lateinit var recCard: LinearLayout
     private lateinit var receivedContainer: LinearLayout
 
     private lateinit var wifiDirect: WifiDirectHelper
     private var p2pDevices: List<WifiP2pDevice> = emptyList()
     private var pendingUris: List<Uri> = emptyList()
     private var targetPeerAfterPick: Peer? = null
+    private var lastReceivedVersion: Int = 0
+    private var pendingScrollToReceived: Boolean = false
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val peer = targetPeerAfterPick
@@ -74,7 +88,11 @@ class MainActivity : AppCompatActivity() {
         )
 
         AirDropState.listener = { runOnUiThread { renderAll() } }
+        lastReceivedVersion = AirDropState.receivedVersion
         handleShareIntent(intent)
+        if (intent?.getBooleanExtra(AirDropService.EXTRA_OPEN_RECEIVED, false) == true) {
+            pendingScrollToReceived = true
+        }
         ensurePermissions()
         startAirDropService()
         renderAll()
@@ -83,6 +101,9 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShareIntent(intent)
+        if (intent.getBooleanExtra(AirDropService.EXTRA_OPEN_RECEIVED, false)) {
+            pendingScrollToReceived = true
+        }
         renderAll()
     }
 
@@ -147,12 +168,37 @@ class MainActivity : AppCompatActivity() {
         Thread({
             var okCount = 0
             var lastErr = ""
-            for (u in uris) {
-                val res = AirDropProtocol.sendUriToPeer(this, peer, u)
+            for ((idx, u) in uris.withIndex()) {
+                val fname = AirDropProtocol.queryFileName(this, u)
+                val label = if (uris.size > 1) "${idx + 1}/${uris.size} · $fname" else fname
+                val res = AirDropProtocol.sendUriToPeer(this, peer, u) { done, total, pct ->
+                    AirDropState.transfer = TransferProgress(
+                        fileName = label,
+                        peerName = peer.name,
+                        sending = true,
+                        bytesDone = done,
+                        bytesTotal = total,
+                        percent = pct
+                    )
+                    AirDropState.status = "Enviando $label ($pct%)…"
+                    runOnUiThread { renderProgress() }
+                }
                 if (res.isSuccess) okCount++ else lastErr = res.exceptionOrNull()?.message.orEmpty()
             }
-            AirDropState.status = if (okCount == uris.size) {
-                "Enviado $okCount/${uris.size} para ${peer.name} ✓"
+            val okAll = okCount == uris.size
+            AirDropState.transfer = TransferProgress(
+                fileName = "$okCount/${uris.size} arquivo(s)",
+                peerName = peer.name,
+                sending = true,
+                bytesDone = 0L,
+                bytesTotal = 0L,
+                percent = if (okAll) 100 else (okCount * 100) / uris.size.coerceAtLeast(1),
+                finished = true,
+                ok = okAll,
+                error = if (okAll) null else lastErr
+            )
+            AirDropState.status = if (okAll) {
+                "Enviado (100%): $okCount/${uris.size} para ${peer.name} ✓"
             } else {
                 "Enviado $okCount/${uris.size} · erro: $lastErr"
             }
@@ -164,7 +210,7 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun buildUi(): View {
-        val scroll = ScrollView(this).apply {
+        scrollView = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0A0F1D"))
             isFillViewport = true
         }
@@ -200,6 +246,45 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
 
+        // Transfer Progress Card
+        progressCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_card)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            visibility = View.GONE
+        }
+        val progHeadRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        progressTitle = TextView(this).apply {
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        progressPct = TextView(this).apply {
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#0A84FF"))
+        }
+        progHeadRow.addView(progressTitle)
+        progHeadRow.addView(progressPct)
+        progressSub = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#B0B8CC"))
+            setPadding(0, dp(3), 0, dp(8))
+        }
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#0A84FF"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#2A3347"))
+        }
+        progressCard.addView(progHeadRow)
+        progressCard.addView(progressSub)
+        progressCard.addView(progressBar)
+
         // LAN Peers Card
         val peersCard = makeCard("DISPOSITIVOS NA REDE (AUTOMÁTICO)")
         peersContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -224,8 +309,34 @@ class MainActivity : AppCompatActivity() {
         }
         p2pCard.addView(p2pContainer)
 
-        // Received Card
-        val recCard = makeCard("RECEBIDOS (DOWNLOADS/GOLDENGLASS AIRDROP)")
+        // Received Card with "Abrir pasta" button
+        recCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_card)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        val recHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        recHead.addView(TextView(this).apply {
+            text = "RECEBIDOS"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#9AA4BA"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        recHead.addView(TextView(this).apply {
+            text = "Abrir pasta"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#64B5FF"))
+            setBackgroundResource(R.drawable.bg_btn_ghost)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { openDownloadsFolder() }
+        })
+        recCard.addView(recHead)
         receivedContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         recCard.addView(receivedContainer)
 
@@ -233,11 +344,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(sub)
         root.addView(statusView)
         root.addView(pendingBanner, marginBottom(12))
+        root.addView(progressCard, marginBottom(14))
         root.addView(peersCard, marginBottom(14))
         root.addView(p2pCard, marginBottom(14))
         root.addView(recCard)
-        scroll.addView(root)
-        return scroll
+        scrollView.addView(root)
+        return scrollView
     }
 
     private fun makeCard(header: String): LinearLayout {
@@ -270,9 +382,76 @@ class MainActivity : AppCompatActivity() {
         } else {
             pendingBanner.visibility = View.GONE
         }
+        renderProgress()
         renderPeers()
         renderP2p()
         renderReceived()
+
+        if (AirDropState.receivedVersion > lastReceivedVersion) {
+            lastReceivedVersion = AirDropState.receivedVersion
+            pendingScrollToReceived = true
+        }
+        if (pendingScrollToReceived) {
+            pendingScrollToReceived = false
+            scrollView.post { scrollView.smoothScrollTo(0, recCard.top) }
+        }
+    }
+
+    private fun renderProgress() {
+        val t = AirDropState.transfer
+        if (t == null) {
+            progressCard.visibility = View.GONE
+            return
+        }
+        progressCard.visibility = View.VISIBLE
+        val verb = when {
+            t.finished && t.ok -> "Concluído ✓"
+            t.finished && !t.ok -> "Falha na transferência"
+            t.sending -> "Enviando"
+            else -> "Recebendo"
+        }
+        val arrow = if (t.sending) "→" else "←"
+        progressTitle.text = "$verb $arrow ${t.peerName}"
+        progressPct.text = "${t.percent}%"
+        val accent = when {
+            t.finished && !t.ok -> Color.parseColor("#FF453A")
+            t.finished && t.ok -> Color.parseColor("#34C759")
+            else -> Color.parseColor("#0A84FF")
+        }
+        progressPct.setTextColor(accent)
+        progressBar.progressTintList = ColorStateList.valueOf(accent)
+        progressBar.isIndeterminate = !t.finished && t.bytesTotal <= 0L
+        progressBar.progress = t.percent
+        progressSub.text = if (t.error != null) {
+            t.error
+        } else if (t.bytesTotal > 0L) {
+            "${t.fileName} · ${AirDropProtocol.formatBytes(t.bytesDone)} / ${AirDropProtocol.formatBytes(t.bytesTotal)}"
+        } else {
+            t.fileName
+        }
+    }
+
+    private fun openDownloadsFolder() {
+        try {
+            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Salvo em Downloads/GoldenGlass AirDrop", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openReceivedItem(item: ReceivedItem) {
+        try {
+            val uri = item.uri ?: item.filePath?.let { Uri.fromFile(File(it)) }
+            if (uri != null) {
+                val i = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, item.mimeType)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(i, item.name))
+                return
+            }
+        } catch (_: Exception) {}
+        openDownloadsFolder()
     }
 
     private fun renderPeers() {
@@ -349,13 +528,26 @@ class MainActivity : AppCompatActivity() {
             receivedContainer.addView(emptyText("Nenhum arquivo recebido ainda. Qualquer envio chega automaticamente aqui."))
             return
         }
-        for (item in list) {
-            receivedContainer.addView(TextView(this).apply {
-                text = "• $item"
-                textSize = 12.5f
-                setTextColor(Color.parseColor("#E6ECF8"))
-                setPadding(0, dp(3), 0, dp(3))
+        for ((idx, item) in list.withIndex()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(if (idx == 0) R.drawable.bg_btn_primary else R.drawable.bg_btn_ghost)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener { openReceivedItem(item) }
+            }
+            row.addView(TextView(this).apply {
+                text = item.name
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
             })
+            row.addView(TextView(this).apply {
+                text = "De ${item.from} · toque para abrir"
+                textSize = 11.5f
+                setTextColor(if (idx == 0) Color.parseColor("#E6F2FF") else Color.parseColor("#9CC8FF"))
+                setPadding(0, dp(2), 0, 0)
+            })
+            receivedContainer.addView(row, marginBottom(8))
         }
     }
 

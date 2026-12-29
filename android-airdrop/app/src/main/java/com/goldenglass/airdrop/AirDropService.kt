@@ -1,5 +1,6 @@
 package com.goldenglass.airdrop
 
+import android.app.DownloadManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,11 +9,13 @@ import android.app.Service
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -31,7 +34,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object AirDropState {
     val peers = ConcurrentHashMap<String, Peer>()
-    val received = CopyOnWriteArrayList<String>()
+    val received = CopyOnWriteArrayList<ReceivedItem>()
+    @Volatile
+    var receivedVersion: Int = 0
+    @Volatile
+    var transfer: TransferProgress? = null
     @Volatile
     var status: String = "Ativo — procurando dispositivos…"
     @Volatile
@@ -59,6 +66,8 @@ class AirDropService : Service() {
     companion object {
         private const val CH_ID = "gg_airdrop_channel"
         private const val NOTIF_ID = 1001
+        private const val TRANSFER_NOTIF_ID = 1002
+        const val EXTRA_OPEN_RECEIVED = "open_received"
         private var nextRecNotif = 2000
     }
 
@@ -166,17 +175,79 @@ class AirDropService : Service() {
                 val rawName = params["name"] ?: "arquivo"
                 val from = params["from"] ?: "Dispositivo"
                 val safeName = AirDropProtocol.sanitizeFileName(rawName)
-                val ok = saveIncomingFile(safeName, input, contentLength)
-                if (ok) {
-                    AirDropState.received.add(0, "$safeName  (de $from)")
+                val mime = guessMime(safeName)
+
+                AirDropState.transfer = TransferProgress(
+                    fileName = safeName,
+                    peerName = from,
+                    sending = false,
+                    bytesDone = 0L,
+                    bytesTotal = contentLength,
+                    percent = 0
+                )
+                AirDropState.status = "Recebendo $safeName de $from (0%)…"
+                AirDropState.notifyChanged()
+                updateTransferNotification("Recebendo $safeName", from, 0, contentLength <= 0L)
+
+                val saved = saveIncomingFile(safeName, input, contentLength) { done, total, pct ->
+                    AirDropState.transfer = TransferProgress(
+                        fileName = safeName,
+                        peerName = from,
+                        sending = false,
+                        bytesDone = done,
+                        bytesTotal = total,
+                        percent = pct
+                    )
+                    AirDropState.status = "Recebendo $safeName de $from ($pct%)…"
+                    AirDropState.notifyChanged()
+                    updateTransferNotification("Recebendo $safeName · $pct%", from, pct, total <= 0L)
+                }
+
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(TRANSFER_NOTIF_ID)
+
+                if (saved != null) {
+                    val item = ReceivedItem(
+                        name = safeName,
+                        from = from,
+                        uri = saved.first,
+                        filePath = saved.second,
+                        mimeType = mime
+                    )
+                    AirDropState.received.add(0, item)
                     while (AirDropState.received.size > 30) {
                         AirDropState.received.removeAt(AirDropState.received.lastIndex)
                     }
-                    AirDropState.status = "Recebido: $safeName ✓"
+                    AirDropState.receivedVersion++
+                    val finalTotal = if (contentLength > 0L) contentLength else 0L
+                    AirDropState.transfer = TransferProgress(
+                        fileName = safeName,
+                        peerName = from,
+                        sending = false,
+                        bytesDone = finalTotal,
+                        bytesTotal = finalTotal,
+                        percent = 100,
+                        finished = true,
+                        ok = true
+                    )
+                    AirDropState.status = "Recebido (100%): $safeName ✓"
                     AirDropState.notifyChanged()
                     notifyReceived(safeName, from)
                     sendResp(out, "200 OK", "application/json", """{"ok":true}""".toByteArray())
                 } else {
+                    AirDropState.transfer = TransferProgress(
+                        fileName = safeName,
+                        peerName = from,
+                        sending = false,
+                        bytesDone = 0L,
+                        bytesTotal = contentLength,
+                        percent = 0,
+                        finished = true,
+                        ok = false,
+                        error = "Erro ao salvar arquivo"
+                    )
+                    AirDropState.status = "Erro ao receber: $safeName"
+                    AirDropState.notifyChanged()
                     sendResp(out, "500 Internal Server Error", "text/plain", "Erro ao salvar".toByteArray())
                 }
                 return
@@ -200,7 +271,18 @@ class AirDropService : Service() {
         return map
     }
 
-    private fun saveIncomingFile(name: String, input: BufferedInputStream, length: Long): Boolean {
+    private fun guessMime(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty()) return "*/*"
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+    }
+
+    private fun saveIncomingFile(
+        name: String,
+        input: BufferedInputStream,
+        length: Long,
+        onProgress: (done: Long, total: Long, pct: Int) -> Unit
+    ): Pair<Uri?, String?>? {
         val buf = ByteArray(16 * 1024)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -209,26 +291,26 @@ class AirDropService : Service() {
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/GoldenGlass AirDrop")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
-                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
                 contentResolver.openOutputStream(uri)?.use { out ->
-                    copyLimited(input, out, length, buf)
-                } ?: return false
+                    copyLimited(input, out, length, buf, onProgress)
+                } ?: return null
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 contentResolver.update(uri, values, null, null)
-                true
+                Pair(uri, null)
             } else {
                 @Suppress("DEPRECATION")
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "GoldenGlass AirDrop")
                 dir.mkdirs()
                 val dest = uniqueFile(dir, name)
                 FileOutputStream(dest).use { out ->
-                    copyLimited(input, out, length, buf)
+                    copyLimited(input, out, length, buf, onProgress)
                 }
-                true
+                Pair(null, dest.absolutePath)
             }
         } catch (_: Exception) {
-            false
+            null
         }
     }
 
@@ -246,14 +328,31 @@ class AirDropService : Service() {
         return f
     }
 
-    private fun copyLimited(input: BufferedInputStream, out: java.io.OutputStream, length: Long, buf: ByteArray) {
+    private fun copyLimited(
+        input: BufferedInputStream,
+        out: java.io.OutputStream,
+        length: Long,
+        buf: ByteArray,
+        onProgress: (done: Long, total: Long, pct: Int) -> Unit
+    ) {
         var remaining = length
+        var done = 0L
+        var lastPct = -1
+        var lastTime = 0L
         while (remaining != 0L) {
             val want = if (remaining > 0L) minOf(remaining, buf.size.toLong()).toInt() else buf.size
             val n = input.read(buf, 0, want)
             if (n <= 0) break
             out.write(buf, 0, n)
+            done += n
             if (remaining > 0L) remaining -= n
+            val pct = if (length > 0L) ((done * 100L) / length).toInt().coerceIn(0, 100) else 0
+            val now = System.currentTimeMillis()
+            if (pct != lastPct || now - lastTime >= 150L) {
+                lastPct = pct
+                lastTime = now
+                onProgress(done, length, pct)
+            }
         }
         out.flush()
     }
@@ -335,12 +434,51 @@ class AirDropService : Service() {
             .build()
     }
 
-    private fun notifyReceived(fileName: String, from: String) {
+    private fun updateTransferNotification(title: String, from: String, pct: Int, indeterminate: Boolean) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_RECEIVED, true)
+        }
+        val pi = PendingIntent.getActivity(
+            this, 10, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val n = NotificationCompat.Builder(this, CH_ID)
             .setSmallIcon(R.drawable.ic_airdrop)
-            .setContentTitle("Arquivo recebido de $from")
-            .setContentText("$fileName · salvo em Downloads/GoldenGlass AirDrop")
+            .setContentTitle(title)
+            .setContentText("De $from")
+            .setProgress(100, pct, indeterminate)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(TRANSFER_NOTIF_ID, n)
+    }
+
+    private fun notifyReceived(fileName: String, from: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openListIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_RECEIVED, true)
+        }
+        val openListPi = PendingIntent.getActivity(
+            this, nextRecNotif, openListIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openFolderIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        val openFolderPi = PendingIntent.getActivity(
+            this, nextRecNotif + 1000, openFolderIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(this, CH_ID)
+            .setSmallIcon(R.drawable.ic_airdrop)
+            .setContentTitle("Recebido (100%) de $from")
+            .setContentText("$fileName · toque para abrir a lista")
+            .setContentIntent(openListPi)
+            .addAction(0, "Abrir pasta", openFolderPi)
             .setAutoCancel(true)
             .build()
         nm.notify(nextRecNotif++, n)
