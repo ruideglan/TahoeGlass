@@ -1016,6 +1016,8 @@ impl MenuBar {
                     entries.push(Entry::Sep);
                     actions.push(0);
                 }
+                entries.push(Entry::item("Abrir Finder (Beta)"));
+                actions.push(12);
                 entries.push(Entry::item(if self.edit_mode { "Concluir reordenação" } else { "Reordenar ícones da barra" }));
                 actions.push(10);
                 entries.push(Entry::item("Configurações do Golden Glass…"));
@@ -1037,6 +1039,7 @@ impl MenuBar {
                             self.render();
                         }
                         11 => return Some(BarAct::OpenSettings),
+                        12 => crate::finder::open(self.hwnd, None),
                         _ => {}
                     }
                 }

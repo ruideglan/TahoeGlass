@@ -15,6 +15,7 @@ mod dock_extras;
 mod dock_snow;
 mod dropfiles;
 mod fan;
+mod finder;
 mod ai_usage;
 mod airdrop;
 mod apps;
@@ -87,6 +88,8 @@ pub enum Ev {
     Spotlight,
     /// Ctrl+Alt+, (Golden Glass Settings)
     OpenSettings,
+    /// Ctrl+Alt+F (Finder Beta)
+    OpenFinder,
     /// Mark first-run setup wizard completed
     FinishSetup,
     /// Toggle automatic OTA update check from setup wizard
@@ -114,6 +117,7 @@ fn ev_kind(e: &Ev) -> u32 {
         Ev::Settings(_) => 8,
         Ev::Spotlight => 9,
         Ev::OpenSettings => 14,
+        Ev::OpenFinder => 15,
         Ev::FinishSetup => 10,
         Ev::SetUpdateCheck(_) => 11,
         Ev::CaptureDone => 12,
@@ -874,6 +878,9 @@ impl App {
             Ev::OpenSettings => {
                 self.open_settings();
             }
+            Ev::OpenFinder => {
+                finder::open(self.dock.hwnd, None);
+            }
             Ev::FinishSetup => {
                 self.dock.update_config(|c| c.setup_done = true);
             }
@@ -1064,6 +1071,7 @@ fn fullscreen_rect(fg: HWND) -> Option<RECT> {
 }
 
 const HOTKEY_SETTINGS: usize = 2;
+const HOTKEY_FINDER: usize = 3;
 
 /// Alt+Space opens Spotlight (macOS has Cmd+Space; Win+Space is taken by the keyboard layouts). A hotkey belongs to the
 /// thread that registers it, so this runs on the main thread (at start and on each change), whose queue gets WM_HOTKEY.
@@ -1078,6 +1086,8 @@ fn set_spotlight_hotkey(on: bool) {
         }
         // Built-in shortcut to open Golden Glass Settings: Ctrl+Alt+,
         let _ = RegisterHotKey(HWND::default(), HOTKEY_SETTINGS as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_OEM_COMMA.0 as u32);
+        // Built-in shortcut to open Finder Beta: Ctrl+Alt+F
+        let _ = RegisterHotKey(HWND::default(), HOTKEY_FINDER as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x46);
     }
 }
 
@@ -1195,6 +1205,8 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     hang::watch(hwnd);
     if std::env::args().any(|a| a == "--settings") {
         app.open_settings();
+    } else if std::env::args().any(|a| a == "--finder") {
+        finder::open(app.dock.hwnd, None);
     } else if std::env::args().any(|a| a == "--setup") || !app.dock.config().setup_done {
         app.open_wizard();
     }
@@ -1221,6 +1233,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                         winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
                         HOTKEY_SETTINGS => push(Ev::OpenSettings),
+                        HOTKEY_FINDER => push(Ev::OpenFinder),
                         _ => push(Ev::Spotlight),
                     }
                 }
@@ -1237,6 +1250,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                         winkey::HOTKEY_CAPTURE_DONE => push(Ev::CaptureDone),
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
                         HOTKEY_SETTINGS => push(Ev::OpenSettings),
+                        HOTKEY_FINDER => push(Ev::OpenFinder),
                         _ => push(Ev::Spotlight),
                     }
                 }
