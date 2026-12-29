@@ -442,6 +442,9 @@ const ID_SEASONAL: u32 = 138;
 const ID_STATUS_ITEM: u32 = 400; // 400..420: drag/reorder status icons in Layout do Menu
 const ID_DOCK_CLOCK_TILE: u32 = 440; // 440..446: visual preview thumbnails for Dock clock
 const ID_WALLPAPER_TILE: u32 = 450; // 450..454: GoldenGate 27 bundled wallpapers (2 light, 2 dark)
+const ID_WIZ_PREV: u32 = 590;
+const ID_WIZ_SKIP: u32 = 591;
+const ID_WIZ_NEXT: u32 = 592;
 const ID_REMAP_ADD: u32 = 500;
 const ID_REMAP_PRESET_ARKE: u32 = 501;
 const ID_REMAP_TOGGLE: u32 = 520; // 520..552
@@ -769,6 +772,8 @@ pub struct Settings {
     remap_capture: Option<usize>,
     /// index of the custom command target field currently focused for typing
     remap_focus: Option<usize>,
+    /// when true, shows a guided 10-tab setup tour bar in the header (Voltar / Pular / Continuar)
+    wizard_mode: bool,
 }
 
 impl Settings {
@@ -790,6 +795,16 @@ impl Settings {
             status_msg: None,
             remap_capture: None,
             remap_focus: None,
+            wizard_mode: false,
+        }
+    }
+
+    /// Enable guided 10-tab onboarding tour controls in the Settings header.
+    pub fn set_wizard_mode(&mut self, on: bool) {
+        self.wizard_mode = on;
+        if on {
+            self.pane = 0;
+            self.scroll = 0.0;
         }
     }
 
@@ -1338,7 +1353,8 @@ impl Content for Settings {
         let hy = TITLE_H / 2.0 + 2.0;
         let can_back = !self.back_stack.is_empty();
         let can_fwd = !self.fwd_stack.is_empty();
-        if can_back || can_fwd {
+        let title_max_w = if self.wizard_mode { (pw - 285.0).max(80.0) } else { pw - 8.0 };
+        if !self.wizard_mode && (can_back || can_fwd) {
             let nav_border = if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) };
             let nav_bg = if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xFF) };
             ui.fill(x - 0.5, hy - 14.0, 67.0, 31.0, 15.5, (0, 0, 0, if dark { 0x30 } else { 0x0C }));
@@ -1351,7 +1367,43 @@ impl Content for Settings {
             ui.text_mid(x + 45.5, hy - 1.0, "›", 19.0, 500, if can_fwd { fg(0xF0) } else { fg_muted(0x66) }, 0.0);
             ui.text_mid(x + 80.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 86.0);
         } else {
-            ui.text_mid(x + 2.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 8.0);
+            ui.text_mid(x + 2.0, hy, t(pname), 19.0, 700, fg(0xFF), title_max_w);
+        }
+        if self.wizard_mode {
+            let rx = x + pw;
+            let last = self.pane + 1 >= PANES.len();
+            let next_lbl = if last { "Concluir" } else { "Continuar ›" };
+            let next_w = 88.0;
+            let skip_w = 54.0;
+            let prev_w = 64.0;
+            let gap = 6.0;
+            let bh = 26.0;
+            let by = hy - bh / 2.0;
+
+            let nx = rx - next_w;
+            let nhov = ui.hit(ID_WIZ_NEXT, nx, by, next_w, bh);
+            ui.fill(nx, by, next_w, bh, bh / 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, if nhov { 255 } else { 235 }));
+            let ntw = ui.text_w(next_lbl, 11.5, 600);
+            ui.text_mid(nx + (next_w - ntw) / 2.0, hy, next_lbl, 11.5, 600, white(0xFF), next_w - 8.0);
+
+            let sx = nx - gap - skip_w;
+            let shov = ui.hit(ID_WIZ_SKIP, sx, by, skip_w, bh);
+            ui.fill(sx, by, skip_w, bh, bh / 2.0, if dark { white(if shov { 0x26 } else { 0x16 }) } else { (0, 0, 0, if shov { 0x14 } else { 0x0A }) });
+            let stw = ui.text_w("Pular", 11.0, 600);
+            ui.text_mid(sx + (skip_w - stw) / 2.0, hy, "Pular", 11.0, 600, fg(0xE8), skip_w - 6.0);
+
+            let px = sx - gap - prev_w;
+            if self.pane > 0 {
+                let phov = ui.hit(ID_WIZ_PREV, px, by, prev_w, bh);
+                ui.fill(px, by, prev_w, bh, bh / 2.0, if dark { white(if phov { 0x26 } else { 0x16 }) } else { (0, 0, 0, if phov { 0x14 } else { 0x0A }) });
+                let ptw = ui.text_w("‹ Voltar", 11.0, 600);
+                ui.text_mid(px + (prev_w - ptw) / 2.0, hy, "‹ Voltar", 11.0, 600, fg(0xE8), prev_w - 6.0);
+            }
+
+            let step_txt = format!("{}/{}", self.pane + 1, PANES.len());
+            let sw = ui.text_w(&step_txt, 11.0, 600);
+            let step_x = if self.pane > 0 { px - 10.0 - sw } else { sx - 10.0 - sw };
+            ui.text_mid(step_x, hy, &step_txt, 11.0, 600, fg_muted(0xCC), sw + 4.0);
         }
 
         // Fixed 1:1 scrollable right viewport
@@ -2029,7 +2081,40 @@ impl Content for Settings {
                 crate::i18n::set(&self.cfg.language);
                 push(Ev::Settings(Change::ResetAll));
             }
-            ID_CLOSE => return Cmd::Close,
+            ID_CLOSE => {
+                if self.wizard_mode {
+                    push(Ev::FinishSetup);
+                }
+                return Cmd::Close;
+            }
+            ID_WIZ_PREV => {
+                if self.pane > 0 {
+                    self.pane -= 1;
+                    self.scroll = 0.0;
+                    if self.remap_capture.take().is_some() {
+                        crate::winkey::stop_capture();
+                    }
+                    self.remap_focus = None;
+                }
+            }
+            ID_WIZ_SKIP => {
+                self.wizard_mode = false;
+                push(Ev::FinishSetup);
+            }
+            ID_WIZ_NEXT => {
+                if self.pane + 1 < PANES.len() {
+                    self.pane += 1;
+                    self.scroll = 0.0;
+                    if self.remap_capture.take().is_some() {
+                        crate::winkey::stop_capture();
+                    }
+                    self.remap_focus = None;
+                } else {
+                    self.wizard_mode = false;
+                    push(Ev::FinishSetup);
+                    return Cmd::Close;
+                }
+            }
             ID_MIN => return Cmd::Minimize,
             ID_ZOOM => return Cmd::Zoom,
             ID_SEARCH => {

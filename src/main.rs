@@ -95,6 +95,8 @@ pub enum Ev {
     OpenApps,
     /// Mark first-run setup wizard completed
     FinishSetup,
+    /// Transition from quick setup wizard into full 10-tab Settings guided tour
+    StartFullWizard,
     /// Toggle automatic OTA update check from setup wizard
     SetUpdateCheck(bool),
     /// A custom key/shortcut remap finished capturing inside the low-level hook
@@ -123,6 +125,7 @@ fn ev_kind(e: &Ev) -> u32 {
         Ev::OpenFinder => 15,
         Ev::OpenApps => 16,
         Ev::FinishSetup => 10,
+        Ev::StartFullWizard => 10,
         Ev::SetUpdateCheck(_) => 11,
         Ev::CaptureDone => 12,
         Ev::RemapFire => 13,
@@ -382,7 +385,11 @@ impl App {
     }
 
     fn open_settings(&mut self) {
-        if let Some(w) = self.win.as_mut().filter(|_| !self.win_widgets) {
+        self.open_settings_mode(false);
+    }
+
+    fn open_settings_mode(&mut self, wizard_mode: bool) {
+        if let Some(w) = self.win.as_mut().filter(|_| !self.win_widgets && !wizard_mode) {
             return w.raise();
         }
         let from_widgets = self.win_widgets && self.win.is_some();
@@ -396,6 +403,9 @@ impl App {
         self.close_flyout();
         let mut s = fly_settings::Settings::new(self.dock.config());
         s.set_started(self.started);
+        if wizard_mode {
+            s.set_wizard_mode(true);
+        }
         // When returning from Edit Widgets, stay in the same spot.
         // Otherwise open centered on the ACTIVE monitor (where the user just clicked)!
         let (anchor_x, top, dpi, keep_pos) = if from_widgets {
@@ -903,6 +913,9 @@ impl App {
             }
             Ev::FinishSetup => {
                 self.dock.update_config(|c| c.setup_done = true);
+            }
+            Ev::StartFullWizard => {
+                self.open_settings_mode(true);
             }
             Ev::SetUpdateCheck(on) => {
                 self.dock.update_config(|c| c.update_check = on);
