@@ -1095,18 +1095,49 @@ fn render() {
         // Sidebar divider
         fill_rr(&mut pm, SIDE_W, 0.0, 1.0, st.h, 0.0, div_col);
 
-        // Traffic lights (top-left of sidebar, matching macOS Tahoe)
-        for (i, (id, bgra)) in [
-            (ID_CLOSE, (0x57, 0x5F, 0xFF, 0xFF)), // red #FF5F57
-            (ID_MIN, (0x2E, 0xBC, 0xFE, 0xFF)),   // yellow #FEBC2E
-            (ID_MAX, (0x40, 0xC8, 0x28, 0xFF)),   // green #28C840
+        // Traffic lights (top-left of sidebar, matching macOS GoldenGate 27 / Tahoe: all 3 marks appear on hover)
+        let lights_hov = matches!(st.hover, Some(ID_CLOSE | ID_MIN | ID_MAX));
+        let draw_line = |pm: &mut tiny_skia::PixmapMut<'_>, x1: f32, y1: f32, x2: f32, y2: f32, w: f32, rgba: (u8, u8, u8, u8)| {
+            let mut pb = tiny_skia::PathBuilder::new();
+            pb.move_to((ox + x1) * s, (oy + y1) * s);
+            pb.line_to((ox + x2) * s, (oy + y2) * s);
+            if let Some(path) = pb.finish() {
+                let mut paint = Paint::default();
+                paint.anti_alias = true;
+                paint.set_color_rgba8(rgba.0, rgba.1, rgba.2, rgba.3);
+                let stroke = tiny_skia::Stroke {
+                    width: w * s,
+                    line_cap: tiny_skia::LineCap::Round,
+                    ..Default::default()
+                };
+                pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            }
+        };
+        for (i, (id, rgba, mark)) in [
+            (ID_CLOSE, (0xFF, 0x5F, 0x57, 0xFF), (0x4D, 0x00, 0x00, 0xCC)), // red #FF5F57
+            (ID_MIN, (0xFE, 0xBC, 0x2E, 0xFF), (0x7D, 0x52, 0x00, 0xCC)),   // yellow #FEBC2E
+            (ID_MAX, (0x28, 0xC8, 0x40, 0xFF), (0x00, 0x55, 0x00, 0xCC)),   // green #28C840
         ]
         .iter()
         .enumerate()
         {
             let cx = 24.0 + i as f32 * 20.0;
             let cy = 24.0;
-            fill_rr(&mut pm, cx - 6.0, cy - 6.0, 12.0, 12.0, 6.0, *bgra);
+            fill_rr(&mut pm, cx - 6.0, cy - 6.0, 12.0, 12.0, 6.0, *rgba);
+            if lights_hov {
+                let d = 2.6;
+                match i {
+                    0 => {
+                        draw_line(&mut pm, cx - d, cy - d, cx + d, cy + d, 1.2, *mark);
+                        draw_line(&mut pm, cx - d, cy + d, cx + d, cy - d, 1.2, *mark);
+                    }
+                    1 => draw_line(&mut pm, cx - 3.0, cy, cx + 3.0, cy, 1.2, *mark),
+                    _ => {
+                        draw_line(&mut pm, cx - 3.0, cy, cx + 3.0, cy, 1.2, *mark);
+                        draw_line(&mut pm, cx, cy - 3.0, cx, cy + 3.0, 1.2, *mark);
+                    }
+                }
+            }
             spots.push((*id, cx - 8.0, cy - 8.0, 16.0, 16.0));
         }
 
