@@ -1002,6 +1002,58 @@ impl Content for Spotlight {
         }
     }
 
+    fn right_click_at(&mut self, id: u32, owner: windows::Win32::Foundation::HWND, anchor: (i32, i32)) -> Cmd {
+        let Some(r) = id.checked_sub(ID_ROW) else { return Cmd::None };
+        let Some(hit) = self.hits.get(r as usize).copied() else { return Cmd::None };
+        use crate::menu::{popup, Anchor, Entry};
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(owner) } as f64 / 96.0;
+        let dpi = if dpi > 0.5 { dpi } else { 1.0 };
+        match hit {
+            Hit::App(ai) => {
+                let spec = self.apps[ai].spec.clone();
+                let mut entries = vec![Entry::item("Abrir")];
+                if spec != "macdock:settings" {
+                    entries.push(Entry::item("Fixar na Dock"));
+                    entries.push(Entry::Sep);
+                    entries.push(Entry::item("Copiar nome"));
+                    match popup(owner, &entries, Anchor::Point(anchor.0, anchor.1), dpi) {
+                        Some(0) => self.open(r as usize),
+                        Some(1) => Cmd::Pin(spec),
+                        Some(3) => Cmd::Copy(self.apps[ai].display_name().to_string()),
+                        _ => Cmd::None,
+                    }
+                } else {
+                    match popup(owner, &entries, Anchor::Point(anchor.0, anchor.1), dpi) {
+                        Some(0) => Cmd::Settings,
+                        _ => Cmd::None,
+                    }
+                }
+            }
+            Hit::File(fi) => {
+                let entries = vec![Entry::item("Abrir"), Entry::Sep, Entry::item("Copiar caminho")];
+                match popup(owner, &entries, Anchor::Point(anchor.0, anchor.1), dpi) {
+                    Some(0) => self.open(r as usize),
+                    Some(2) => Cmd::Copy(self.recent[fi].link.clone()),
+                    _ => Cmd::None,
+                }
+            }
+            Hit::Calc | Hit::Currency => {
+                let entries = vec![Entry::item("Copiar resultado")];
+                match popup(owner, &entries, Anchor::Point(anchor.0, anchor.1), dpi) {
+                    Some(0) => self.open(r as usize),
+                    _ => Cmd::None,
+                }
+            }
+            Hit::Setting(_) | Hit::QuickAction(_) | Hit::ClipboardHistory | Hit::Web => {
+                let entries = vec![Entry::item("Abrir")];
+                match popup(owner, &entries, Anchor::Point(anchor.0, anchor.1), dpi) {
+                    Some(0) => self.open(r as usize),
+                    _ => Cmd::None,
+                }
+            }
+        }
+    }
+
     fn right_click(&mut self, id: u32) -> Cmd {
         match id.checked_sub(ID_ROW).and_then(|r| self.hits.get(r as usize)) {
             Some(&Hit::App(ai)) => {

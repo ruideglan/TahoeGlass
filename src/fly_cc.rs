@@ -34,6 +34,11 @@ const ID_QUICK_CALC: u32 = 17;
 const ID_QUICK_SHOT: u32 = 18;
 const ID_QUICK_CLOCK: u32 = 19;
 const ID_QUICK_WINSET: u32 = 23;
+const ID_AIRDROP_TOGGLE: u32 = 24;
+const ID_AIRDROP_COPY: u32 = 25;
+const ID_AIRDROP_FOLDER: u32 = 26;
+const ID_AIRDROP_NEARBY: u32 = 27;
+const ID_AIRDROP_BT: u32 = 28;
 const ID_BACK: u32 = 20;
 const ID_FOOTER: u32 = 21;
 const ID_EDIT_CONTROLS: u32 = 22;
@@ -52,6 +57,7 @@ enum Page {
     Power,
     Display,
     Sound,
+    AirDrop,
 }
 
 static MANAGER: Mutex<Option<Manager>> = Mutex::new(None);
@@ -268,7 +274,7 @@ impl ControlCenter {
                 let mons = sysctl::monitors();
                 st.lock().unwrap().monitors = Some(mons);
             }),
-            Page::Power | Page::Main => {}
+            Page::Power | Page::Main | Page::AirDrop => {}
         }
     }
 
@@ -427,6 +433,7 @@ impl Content for ControlCenter {
                         Page::Bluetooth => "ms-settings:bluetooth",
                         Page::Power => "ms-settings:powersleep",
                         Page::Display => "ms-settings:display",
+                        Page::AirDrop => "ms-settings:crossdevice",
                         _ => "ms-settings:sound",
                     }
                     .into(),
@@ -483,7 +490,21 @@ impl Content for ControlCenter {
             ID_SAVER_DOT | ID_SAVER_TEXT => return Cmd::Launch("ms-settings:batterysaver".into()),
             ID_QUICK_CALC => return Cmd::Launch("calc.exe".into()),
             ID_QUICK_SHOT => return Cmd::Launch("ms-screenclip:".into()),
-            ID_QUICK_CLOCK => return Cmd::Launch("ms-clock:".into()),
+            ID_QUICK_CLOCK => {
+                crate::airdrop::start();
+                self.open_page(Page::AirDrop);
+            }
+            ID_AIRDROP_TOGGLE => {
+                crate::airdrop::toggle();
+            }
+            ID_AIRDROP_COPY => {
+                if let Some(u) = crate::airdrop::url() {
+                    return Cmd::Copy(u);
+                }
+            }
+            ID_AIRDROP_FOLDER => crate::airdrop::open_folder(),
+            ID_AIRDROP_NEARBY => crate::airdrop::open_nearby_settings(),
+            ID_AIRDROP_BT => crate::airdrop::open_bluetooth_transfer(),
             ID_QUICK_WINSET => return Cmd::Launch("ms-settings:".into()),
             ID_EDIT_CONTROLS => return Cmd::Settings,
             ID_PREV | ID_PLAY | ID_NEXT => self.media_cmd(id),
@@ -501,6 +522,7 @@ impl Content for ControlCenter {
             Page::Sound => self.draw_sound(ui, &st),
             Page::Display => self.draw_display(ui, &st),
             Page::Bluetooth => self.draw_bluetooth(ui, &st),
+            Page::AirDrop => self.draw_airdrop(ui),
         }
     }
 }
@@ -667,7 +689,7 @@ impl ControlCenter {
         for (i, (id, g, qtip)) in [
             (ID_QUICK_WINSET, '\u{E713}', "Configurações do Windows"),
             (ID_QUICK_CALC, '\u{E8EF}', "Abrir Calculadora"),
-            (ID_QUICK_CLOCK, '\u{E823}', "Relógio e Alarmes"),
+            (ID_QUICK_CLOCK, '\u{E72D}', "AirDrop (Wi-Fi / QR Code / Nearby)"),
             (ID_QUICK_SHOT, '\u{E722}', "Captura de Tela"),
         ]
         .iter()
@@ -702,6 +724,84 @@ impl ControlCenter {
             ui.text_mid(tx + 10.0, y + 11.0, t, 11.0, 500, fg(0xF5), w - 20.0);
         }
         y + 24.0
+    }
+
+    fn draw_airdrop(&mut self, ui: &mut Ui) -> f32 {
+        let w = ui.w;
+        let mut y = header(ui, "AirDrop");
+        let on = crate::airdrop::is_running();
+        let pill_h = 44.0;
+        let hov = ui.hit(ID_AIRDROP_TOGGLE, 0.0, y, w, pill_h);
+        let bg = if on {
+            (ACCENT.0, ACCENT.1, ACCENT.2, if hov { 0xE8 } else { 0xCE })
+        } else {
+            ink(if hov { 0x26 } else { 0x16 })
+        };
+        ui.fill(0.0, y, w, pill_h, 12.0, bg);
+        ui.glyph(24.0, y + pill_h / 2.0, '\u{E72D}', 17.0, ink(0xFF));
+        let lbl = if on { "AirDrop Wi-Fi ativo" } else { "Ativar AirDrop Wi-Fi" };
+        ui.text_mid(46.0, y + pill_h / 2.0, lbl, 13.0, 600, ink(0xFF), w - 60.0);
+        y += pill_h + 12.0;
+
+        if on {
+            if let Some(link) = crate::airdrop::url() {
+                if let Some(mat) = crate::airdrop::qr_matrix(&link) {
+                    let n = mat.len();
+                    let quiet = 3usize;
+                    let total = n + quiet * 2;
+                    let qr_px = 148.0;
+                    let cell = qr_px / total as f32;
+                    let qx = (w - qr_px) / 2.0;
+                    ui.fill(qx, y, qr_px, qr_px, 12.0, (255, 255, 255, 255));
+                    for (r, row) in mat.iter().enumerate() {
+                        for (c, &dark) in row.iter().enumerate() {
+                            if dark {
+                                ui.fill(
+                                    qx + (c + quiet) as f32 * cell,
+                                    y + (r + quiet) as f32 * cell,
+                                    cell + 0.3,
+                                    cell + 0.3,
+                                    0.0,
+                                    (16, 18, 24, 255),
+                                );
+                            }
+                        }
+                    }
+                    y += qr_px + 8.0;
+                }
+                let uh = 30.0;
+                let uhov = ui.hit(ID_AIRDROP_COPY, 0.0, y, w, uh);
+                ui.fill(0.0, y, w, uh, 8.0, ink(if uhov { 0x22 } else { 0x10 }));
+                let utw = ui.text_w(&link, 11.5, 500).min(w - 20.0);
+                ui.text_mid((w - utw) / 2.0, y + uh / 2.0, &link, 11.5, 500, ink(0xEE), w - 20.0);
+                y += uh + 8.0;
+                y += note(ui, y, w, "Aponte a câmera do iPhone ou Android no mesmo Wi-Fi. Nenhum app extra necessário.");
+            }
+        } else {
+            y += note(ui, y, w, "Ative para gerar um QR Code e trocar arquivos direto pelo navegador do celular.");
+        }
+
+        let rec = crate::airdrop::received();
+        let rec_lbl = if rec.is_empty() {
+            "Abrir pasta recebidos".to_string()
+        } else {
+            format!("Abrir recebidos ({})", rec.len())
+        };
+        for (id, g, text) in [
+            (ID_AIRDROP_FOLDER, '\u{E8B7}', rec_lbl.as_str()),
+            (ID_AIRDROP_NEARBY, '\u{E898}', "Compartilhamento por Proximidade (Windows)"),
+            (ID_AIRDROP_BT, '\u{E702}', "Enviar / Receber via Bluetooth"),
+        ] {
+            let rh = 34.0;
+            let rhov = ui.hit(id, 0.0, y, w, rh);
+            if rhov {
+                ui.fill(0.0, y, w, rh, 8.0, ink(0x1E));
+            }
+            ui.glyph(18.0, y + rh / 2.0, g, 14.0, ink(0xEE));
+            ui.text_mid(38.0, y + rh / 2.0, text, 12.0, 500, ink(0xF2), w - 46.0);
+            y += rh + 2.0;
+        }
+        footer(ui, y, w, "Configurações de Proximidade…")
     }
 
     fn draw_power(&mut self, ui: &mut Ui, st: &State) -> f32 {

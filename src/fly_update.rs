@@ -21,6 +21,7 @@ const WM_UPD_DONE: u32 = WM_APP + 43;
 #[derive(Clone, PartialEq)]
 enum Phase {
     Prompt,
+    UpToDate,
     Downloading { done: usize, total: usize, stage: &'static str },
     Error(String),
 }
@@ -53,6 +54,14 @@ thread_local! {
 }
 
 pub fn open(owner: HWND, version: String, url: String) {
+    open_phase(owner, version, url, Phase::Prompt);
+}
+
+pub fn open_up_to_date(owner: HWND, current: String) {
+    open_phase(owner, current, String::new(), Phase::UpToDate);
+}
+
+fn open_phase(owner: HWND, version: String, url: String, initial_phase: Phase) {
     let existing = STATE.with(|s| s.borrow().as_ref().map(|st| st.hwnd));
     if let Some(h) = existing {
         unsafe {
@@ -105,7 +114,7 @@ pub fn open(owner: HWND, version: String, url: String) {
     let Ok(hwnd) = hwnd else { return };
 
     let shared = Arc::new(Mutex::new(Shared {
-        phase: Phase::Prompt,
+        phase: initial_phase,
         version,
         url,
         owner: owner.0 as isize,
@@ -255,19 +264,43 @@ fn render() {
         draw_text(&mut pm, "×", 15.0, 500, muted, cx - 4.5, cy - 10.5);
         spots.push((ID_CLOSE, cx - cr, cy - cr, cr * 2.0, cr * 2.0));
 
-        // App icon badge (Golden/Blue rounded square)
-        fill_rr(&mut pm, 24.0, 24.0, 48.0, 48.0, 13.0, (0xFF, 0x84, 0x0A, 0xFF)); // BGRA #0A84FF
+        // App icon badge (Green check when up to date, Blue download when update available)
+        let is_ok = phase == Phase::UpToDate;
+        fill_rr(
+            &mut pm, 24.0, 24.0, 48.0, 48.0, 13.0,
+            if is_ok { (0x58, 0xD1, 0x30, 0xFF) } else { (0xFF, 0x84, 0x0A, 0xFF) },
+        );
         let glyph_font = Font { face: gfx::ICONS, px: (22.0 * s).round() as i32, weight: 400 };
-        if let Some(t) = gfx::text_ex("\u{E896}", glyph_font, (255, 255, 255)) {
+        if let Some(t) = gfx::text_ex(if is_ok { "\u{E73E}" } else { "\u{E896}" }, glyph_font, (255, 255, 255)) {
             gfx::blit_over(&mut pm, &t, ((ox + 48.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + 48.0) * s - t.height() as f32 / 2.0).round() as i32);
         }
 
         // Title & Subtitle
-        draw_text(&mut pm, "Atualização do Golden Glass", 17.5, 600, fg, 86.0, 26.0);
-        let sub = format!("Versão {version} disponível  ·  atual: {}", crate::update::CURRENT);
-        draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 52.0);
+        if is_ok {
+            draw_text(&mut pm, "Você está atualizado!", 17.5, 600, fg, 86.0, 26.0);
+            let sub = format!("Golden Glass {version} é a versão mais recente");
+            draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 52.0);
+        } else {
+            draw_text(&mut pm, "Atualização do Golden Glass", 17.5, 600, fg, 86.0, 26.0);
+            let sub = format!("Versão {version} disponível  ·  atual: {}", crate::update::CURRENT);
+            draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 52.0);
+        }
 
         match phase {
+            Phase::UpToDate => {
+                draw_text(&mut pm, "Não há novas atualizações disponíveis no momento.", 13.0, 400, fg, 24.0, 96.0);
+                draw_text(&mut pm, "Você será avisado automaticamente quando sair uma nova versão.", 12.0, 400, muted, 24.0, 118.0);
+                let by = H_DIP - 54.0;
+                let bh = 32.0;
+                let bw = 120.0;
+                let bx = W_DIP - 24.0 - bw;
+                let hover = st.hover == Some(ID_CLOSE);
+                fill_rr(&mut pm, bx, by, bw, bh, 10.0, if hover { (0xFF, 0x98, 0x30, 0xFF) } else { (0xFF, 0x84, 0x0A, 0xFF) });
+                let f = Font { face: gfx::ui_face(), px: (12.5 * s).round() as i32, weight: 600 };
+                let tw = gfx::smooth_text_width("OK", f) / s as f64;
+                draw_text(&mut pm, "OK", 12.5, 600, (255, 255, 255), bx + (bw - tw as f32) / 2.0, by + 8.0);
+                spots.push((ID_CLOSE, bx, by, bw, bh));
+            }
             Phase::Prompt => {
                 draw_text(&mut pm, "O aplicativo vai baixar a nova versão, validar a", 13.0, 400, fg, 24.0, 92.0);
                 draw_text(&mut pm, "integridade SHA-256 e reiniciar automaticamente.", 13.0, 400, fg, 24.0, 112.0);

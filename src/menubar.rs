@@ -999,19 +999,48 @@ impl MenuBar {
                 return self.click(i, x);
             }
             BarEv::RightUp(x) => {
-                if let Some(i) = self.slot_at(x) {
-                    match self.slots[i].item {
-                        Item::Battery => { shell::launch("ms-settings:batterysaver"); return None; }
-                        Item::Net => { shell::launch("ms-settings:network-wifi"); return None; }
-                        Item::Bluetooth => { shell::launch("ms-settings:bluetooth"); return None; }
+                use crate::menu::{popup, Anchor, Entry};
+                let mut entries: Vec<Entry> = Vec::new();
+                let mut actions: Vec<u8> = Vec::new();
+                let clicked = self.slot_at(x).map(|i| self.slots[i].item);
+                match clicked {
+                    Some(Item::Battery) => { entries.push(Entry::item("Economia de Energia…")); actions.push(1); }
+                    Some(Item::Net) => { entries.push(Entry::item("Configurações de Wi-Fi / Rede…")); actions.push(2); }
+                    Some(Item::Bluetooth) => { entries.push(Entry::item("Configurações de Bluetooth…")); actions.push(3); }
+                    Some(Item::Clock) => { entries.push(Entry::item("Data e Hora do Windows…")); actions.push(4); }
+                    Some(Item::Search) => { entries.push(Entry::item("Abrir Spotlight (Alt+Espaço)")); actions.push(5); }
+                    Some(Item::Apps) => { entries.push(Entry::item("Abrir Launchpad")); actions.push(6); }
+                    _ => {}
+                }
+                if !entries.is_empty() {
+                    entries.push(Entry::Sep);
+                    actions.push(0);
+                }
+                entries.push(Entry::item(if self.edit_mode { "Concluir reordenação" } else { "Reordenar ícones da barra" }));
+                actions.push(10);
+                entries.push(Entry::item("Configurações do Golden Glass…"));
+                actions.push(11);
+                let ax = self.display.rect.left + x;
+                let ay = self.display.rect.top + self.px(H);
+                if let Some(idx) = popup(self.hwnd, &entries, Anchor::Point(ax, ay), self.dpi) {
+                    match actions.get(idx).copied().unwrap_or(0) {
+                        1 => shell::launch("ms-settings:batterysaver"),
+                        2 => shell::launch("ms-settings:network-wifi"),
+                        3 => shell::launch("ms-settings:bluetooth"),
+                        4 => shell::launch("ms-settings:dateandtime"),
+                        5 => return Some(BarAct::Flyout(Extra::Spotlight, ax, ax)),
+                        6 => return Some(BarAct::Flyout(Extra::Launchpad, ax, ax)),
+                        10 => {
+                            self.edit_mode = !self.edit_mode;
+                            self.drag_item = None;
+                            self.dirty = true;
+                            self.render();
+                        }
+                        11 => return Some(BarAct::OpenSettings),
                         _ => {}
                     }
                 }
-                // Toggle drag-to-reorder Edit Mode on right-click of the bar
-                self.edit_mode = !self.edit_mode;
-                self.drag_item = None;
-                self.dirty = true;
-                self.render();
+                return None;
             }
             BarEv::SpotlightShortcut => {
                 return Some(BarAct::Flyout(Extra::Spotlight, self.display.rect.left + self.px(self.screen_w / 2.0), self.display.rect.left + self.px(self.screen_w / 2.0)));
@@ -1491,12 +1520,7 @@ impl MenuBar {
                         return self.offer_update(&v, &url);
                     }
                     Ok(None) => {
-                        let msg = if crate::i18n::lang() == crate::i18n::Lang::PtBr {
-                            format!("Golden Glass {cur} já é a versão mais recente.")
-                        } else {
-                            crate::i18n::fmt!("Golden Glass {cur} is the latest version.", "Golden Glass {cur} 已是最新版本。")
-                        };
-                        inform(self.hwnd, &msg);
+                        crate::fly_update::open_up_to_date(self.hwnd, cur.to_string());
                     }
                     Err(e) => {
                         let msg = if crate::i18n::lang() == crate::i18n::Lang::PtBr {

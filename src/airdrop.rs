@@ -1,0 +1,559 @@
+//! Golden Glass AirDrop: zero-app local Wi-Fi file sharing for iPhone, Android, Mac, and PC.
+//! Starts a tiny HTTP server on the LAN when turned on, renders a scannable QR code straight in
+//! Control Center, and also exposes one-click shortcuts to Windows Nearby Sharing / Bluetooth.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+static URL: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
+static RECEIVED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
+static SHARED: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
+
+pub fn is_running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
+
+pub fn url() -> Option<String> {
+    URL.lock().ok()?.clone()
+}
+
+pub fn received() -> Vec<String> {
+    RECEIVED.lock().map(|v| v.clone()).unwrap_or_default()
+}
+
+pub fn shared_count() -> usize {
+    SHARED.lock().map(|v| v.len()).unwrap_or(0)
+}
+
+pub fn add_shared_file(path: String) {
+    if Path::new(&path).is_file() {
+        let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.contains(&path) {
+            s.push(path);
+        }
+    }
+}
+
+pub fn clear_shared() {
+    SHARED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+pub fn downloads_dir() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = home.join("Downloads").join("GoldenGlass AirDrop");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn open_folder() {
+    crate::shell::launch(&downloads_dir().to_string_lossy());
+}
+
+pub fn open_nearby_settings() {
+    crate::shell::launch("ms-settings:crossdevice");
+}
+
+pub fn open_bluetooth_transfer() {
+    crate::shell::launch("fsquirt.exe");
+}
+
+pub fn stop() {
+    RUNNING.store(false, Ordering::Release);
+    *URL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+pub fn toggle() -> bool {
+    if is_running() {
+        stop();
+        false
+    } else {
+        start()
+    }
+}
+
+/// Detect the local LAN IPv4 address without sending any network packets.
+fn local_ip() -> String {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                if let std::net::IpAddr::V4(v4) = addr.ip() {
+                    if !v4.is_loopback() {
+                        return v4.to_string();
+                    }
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+pub fn start() -> bool {
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return true;
+    }
+    let listener = match TcpListener::bind("0.0.0.0:45123").or_else(|_| TcpListener::bind("0.0.0.0:0")) {
+        Ok(l) => l,
+        Err(_) => {
+            RUNNING.store(false, Ordering::Release);
+            return false;
+        }
+    };
+    let port = match listener.local_addr() {
+        Ok(a) => a.port(),
+        Err(_) => {
+            RUNNING.store(false, Ordering::Release);
+            return false;
+        }
+    };
+    let _ = listener.set_nonblocking(true);
+    let ip = local_ip();
+    let link = format!("http://{ip}:{port}/");
+    *URL.lock().unwrap_or_else(|e| e.into_inner()) = Some(link);
+
+    let ok = std::thread::Builder::new().name("airdrop".into()).spawn(move || {
+        while RUNNING.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = std::thread::Builder::new().name("airdrop-req".into()).spawn(move || {
+                        handle_client(stream);
+                    });
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                Err(_) => break,
+            }
+        }
+        RUNNING.store(false, Ordering::Release);
+        *URL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    });
+    if ok.is_err() {
+        RUNNING.store(false, Ordering::Release);
+        *URL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return false;
+    }
+    true
+}
+
+fn url_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 3]) {
+                if let Ok(v) = u8::from_str_radix(hex, 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if b[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn safe_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("arquivo");
+    let clean: String = base
+        .chars()
+        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { '_' } else { c })
+        .collect();
+    let trimmed = clean.trim().trim_matches('.');
+    if trimmed.is_empty() { "arquivo".to_string() } else { trimmed.to_string() }
+}
+
+fn unique_dest(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s, format!(".{e}")),
+        None => (name, String::new()),
+    };
+    for n in 1..1000 {
+        let cand = dir.join(format!("{stem} ({n}){ext}"));
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    dir.join(format!("{stem}_new{ext}"))
+}
+
+fn handle_client(mut stream: TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
+
+    let mut buf = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+                if buf.len() > 64 * 1024 {
+                    return;
+                }
+            }
+        }
+    };
+
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+
+    let mut content_len: usize = 0;
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+
+    match (method, path) {
+        ("GET", "/") => {
+            send_response(&mut stream, "200 OK", "text/html; charset=utf-8", PAGE_HTML.as_bytes());
+        }
+        ("GET", "/files") => {
+            let items: Vec<String> = SHARED
+                .lock()
+                .map(|v| {
+                    v.iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let name = Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
+                            let esc = name.replace('\\', "\\\\").replace('"', "\\\"");
+                            format!(r#"{{"id":{i},"name":"{esc}"}}"#)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let json = format!("[{}]", items.join(","));
+            send_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
+        }
+        ("GET", p) if p.starts_with("/dl/") => {
+            let idx: usize = p[4..].parse().unwrap_or(usize::MAX);
+            let file_path = SHARED.lock().ok().and_then(|v| v.get(idx).cloned());
+            if let Some(fp) = file_path {
+                if let Ok(data) = fs::read(&fp) {
+                    let name = Path::new(&fp).file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        name.replace('"', ""),
+                        data.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(&data);
+                    return;
+                }
+            }
+            send_response(&mut stream, "404 Not Found", "text/plain", b"Not found");
+        }
+        ("POST", "/upload") => {
+            let raw_name = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("name="))
+                .map(url_decode)
+                .unwrap_or_else(|| "arquivo".to_string());
+            let name = safe_filename(&raw_name);
+            let dest = unique_dest(&downloads_dir(), &name);
+            if content_len > 500 * 1024 * 1024 {
+                send_response(&mut stream, "413 Payload Too Large", "text/plain", b"Max 500 MB");
+                return;
+            }
+            let Ok(mut f) = fs::File::create(&dest) else {
+                send_response(&mut stream, "500 Internal Server Error", "text/plain", b"Write error");
+                return;
+            };
+            let initial = &buf[header_end..];
+            let mut written = initial.len().min(content_len);
+            if f.write_all(&initial[..written]).is_err() {
+                send_response(&mut stream, "500 Internal Server Error", "text/plain", b"Write error");
+                return;
+            }
+            while written < content_len {
+                let want = (content_len - written).min(chunk.len());
+                match stream.read(&mut chunk[..want]) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if f.write_all(&chunk[..n]).is_err() {
+                            break;
+                        }
+                        written += n;
+                    }
+                }
+            }
+            let saved_name = dest.file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string();
+            let mut rec = RECEIVED.lock().unwrap_or_else(|e| e.into_inner());
+            rec.insert(0, saved_name);
+            rec.truncate(20);
+            send_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#);
+        }
+        _ => send_response(&mut stream, "404 Not Found", "text/plain", b"Not found"),
+    }
+}
+
+fn send_response(stream: &mut TcpStream, status: &str, ct: &str, body: &[u8]) {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+}
+
+const PAGE_HTML: &str = r#"<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Golden Glass AirDrop</title>
+<style>
+*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Segoe UI,sans-serif}
+body{margin:0;min-height:100vh;background:linear-gradient(160deg,#0f172a,#1e293b);color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{width:100%;max-width:420px;background:rgba(255,255,255,.08);backdrop-filter:blur(24px);border:1px solid rgba(255,255,255,.16);border-radius:26px;padding:26px;box-shadow:0 24px 60px rgba(0,0,0,.4)}
+h1{margin:0 0 6px;font-size:22px;font-weight:700;display:flex;align-items:center;gap:10px}
+p{margin:0 0 20px;color:#cbd5e1;font-size:14px}
+.btn{display:block;width:100%;padding:16px;border-radius:16px;border:none;background:#0a84ff;color:#fff;font-size:16px;font-weight:600;text-align:center;cursor:pointer}
+.btn:active{transform:scale(.98);opacity:.9}
+.status{margin-top:14px;font-size:13px;color:#93c5fd;min-height:18px;text-align:center}
+.list{margin-top:22px;border-top:1px solid rgba(255,255,255,.12);padding-top:14px}
+.list h2{margin:0 0 10px;font-size:13px;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em}
+.item{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);margin-bottom:8px;color:#f8fafc;text-decoration:none;font-size:14px}
+</style></head><body><div class="card">
+<h1>AirDrop</h1><p>Envie fotos, vídeos ou arquivos direto para o seu PC sem instalar nada.</p>
+<input id="f" type="file" multiple hidden>
+<button class="btn" onclick="document.getElementById('f').click()">Selecionar e Enviar</button>
+<div class="status" id="st"></div>
+<div class="list" id="dlwrap" hidden><h2>Disponível no PC</h2><div id="dl"></div></div>
+</div><script>
+const f=document.getElementById('f'),st=document.getElementById('st');
+f.onchange=async()=>{
+  const files=[...f.files]; if(!files.length)return;
+  for(let i=0;i<files.length;i++){
+    const file=files[i];
+    st.textContent=`Enviando (${i+1}/${files.length}): ${file.name}…`;
+    const r=await fetch('/upload?name='+encodeURIComponent(file.name),{method:'POST',body:file});
+    if(!r.ok){st.textContent='Erro ao enviar '+file.name;return;}
+  }
+  st.textContent='Enviado para Downloads\\GoldenGlass AirDrop ✓';
+  f.value='';
+};
+fetch('/files').then(r=>r.json()).then(list=>{
+  if(!list.length)return;
+  document.getElementById('dlwrap').hidden=false;
+  const dl=document.getElementById('dl');
+  list.forEach(it=>{
+    const a=document.createElement('a');
+    a.className='item'; a.href='/dl/'+it.id; a.textContent=it.name;
+    dl.appendChild(a);
+  });
+}).catch(()=>{});
+</script></body></html>"#;
+
+// ------------------------------------------------------------------ pure-Rust QR Code (Version 2/3, ECC L, Byte mode)
+
+/// Encodes a short ASCII/UTF-8 URL (up to 53 bytes) into a scannable QR matrix (`true` = dark module).
+pub fn qr_matrix(text: &str) -> Option<Vec<Vec<bool>>> {
+    let data = text.as_bytes();
+    // (version, size, total_data_cw, ec_cw)
+    let (ver, size, data_cw, ec_cw) = if data.len() <= 32 {
+        (2usize, 25usize, 34usize, 10usize)
+    } else if data.len() <= 53 {
+        (3usize, 29usize, 55usize, 15usize)
+    } else {
+        return None;
+    };
+
+    // Bit stream: mode 0100 (byte), 8-bit length, payload, terminator, pad bytes
+    let mut bits = Vec::new();
+    let push_bits = |b: &mut Vec<bool>, val: u32, len: usize| {
+        for i in (0..len).rev() {
+            b.push(((val >> i) & 1) == 1);
+        }
+    };
+    push_bits(&mut bits, 0b0100, 4);
+    push_bits(&mut bits, data.len() as u32, 8);
+    for &byte in data {
+        push_bits(&mut bits, byte as u32, 8);
+    }
+    let max_bits = data_cw * 8;
+    let term = (max_bits - bits.len()).min(4);
+    push_bits(&mut bits, 0, term);
+    while bits.len() % 8 != 0 {
+        bits.push(false);
+    }
+    let mut cw: Vec<u8> = bits
+        .chunks(8)
+        .map(|c| c.iter().fold(0u8, |acc, &bit| (acc << 1) | u8::from(bit)))
+        .collect();
+    let pads = [0xECu8, 0x11u8];
+    let mut pi = 0;
+    while cw.len() < data_cw {
+        cw.push(pads[pi % 2]);
+        pi += 1;
+    }
+
+    let ec = rs_encode(&cw, ec_cw);
+    let mut all_cw = cw;
+    all_cw.extend_from_slice(&ec);
+
+    let mut m = vec![vec![false; size]; size];
+    let mut func = vec![vec![false; size]; size];
+
+    let set_mod = |m: &mut [Vec<bool>], func: &mut [Vec<bool>], r: isize, c: isize, v: bool| {
+        if r >= 0 && c >= 0 && (r as usize) < size && (c as usize) < size {
+            m[r as usize][c as usize] = v;
+            func[r as usize][c as usize] = true;
+        }
+    };
+
+    // Finder patterns + separators
+    for &(fr, fc) in &[(0isize, 0isize), (0, size as isize - 7), (size as isize - 7, 0)] {
+        for dr in -1..=7 {
+            for dc in -1..=7 {
+                let dark = if (0..=6).contains(&dr) && (0..=6).contains(&dc) {
+                    dr == 0 || dr == 6 || dc == 0 || dc == 6 || ((2..=4).contains(&dr) && (2..=4).contains(&dc))
+                } else {
+                    false
+                };
+                set_mod(&mut m, &mut func, fr + dr, fc + dc, dark);
+            }
+        }
+    }
+
+    // Alignment pattern (ver 2: 18, ver 3: 22)
+    let ac = if ver == 2 { 18isize } else { 22isize };
+    for dr in -2..=2 {
+        for dc in -2..=2 {
+            let dark = dr.abs().max(dc.abs()) != 1;
+            set_mod(&mut m, &mut func, ac + dr, ac + dc, dark);
+        }
+    }
+
+    // Timing patterns
+    for i in 8..size - 8 {
+        let dark = i % 2 == 0;
+        set_mod(&mut m, &mut func, 6, i as isize, dark);
+        set_mod(&mut m, &mut func, i as isize, 6, dark);
+    }
+
+    // Dark module
+    set_mod(&mut m, &mut func, (4 * ver + 9) as isize, 8, true);
+
+    // Reserve format info cells
+    for i in 0..9 {
+        if i != 6 {
+            func[8][i] = true;
+            func[i][8] = true;
+        }
+    }
+    for i in 0..8 {
+        func[8][size - 1 - i] = true;
+        func[size - 1 - i][8] = true;
+    }
+
+    // Place data bits in zig-zag columns with mask 0: (r + c) % 2 == 0
+    let mut bit_idx = 0usize;
+    let total_bits = all_cw.len() * 8;
+    let mut col = size as isize - 1;
+    let mut upward = true;
+    while col > 0 {
+        if col == 6 {
+            col -= 1;
+        }
+        for step in 0..size {
+            let r = if upward { size - 1 - step } else { step };
+            for dx in 0..2 {
+                let c = (col - dx) as usize;
+                if !func[r][c] {
+                    let raw = if bit_idx < total_bits {
+                        ((all_cw[bit_idx / 8] >> (7 - (bit_idx % 8))) & 1) == 1
+                    } else {
+                        false
+                    };
+                    bit_idx += 1;
+                    let masked = raw ^ ((r + c) % 2 == 0);
+                    m[r][c] = masked;
+                }
+            }
+        }
+        upward = !upward;
+        col -= 2;
+    }
+
+    // Format info for ECC L (01) + Mask 0 (000): 0x77C4 (15 bits, MSB first)
+    const FMT_L_MASK0: u16 = 0x77C4;
+    let fbit = |i: usize| ((FMT_L_MASK0 >> (14 - i)) & 1) == 1;
+    let pos_a = [(8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8), (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8)];
+    for (i, &(r, c)) in pos_a.iter().enumerate() {
+        m[r][c] = fbit(i);
+    }
+    for i in 0..7 {
+        m[size - 1 - i][8] = fbit(i);
+    }
+    for i in 7..15 {
+        m[8][size - 15 + i] = fbit(i);
+    }
+    Some(m)
+}
+
+fn gf_mul(mut a: u8, mut b: u8) -> u8 {
+    let mut res = 0u8;
+    for _ in 0..8 {
+        if (b & 1) != 0 {
+            res ^= a;
+        }
+        let hi = (a & 0x80) != 0;
+        a <<= 1;
+        if hi {
+            a ^= 0x1D;
+        }
+        b >>= 1;
+    }
+    res
+}
+
+fn rs_encode(data: &[u8], ec_len: usize) -> Vec<u8> {
+    let mut gen = vec![1u8];
+    let mut alpha = 1u8;
+    for _ in 0..ec_len {
+        let mut next = vec![0u8; gen.len() + 1];
+        for (i, &g) in gen.iter().enumerate() {
+            next[i] ^= g;
+            next[i + 1] ^= gf_mul(g, alpha);
+        }
+        gen = next;
+        alpha = gf_mul(alpha, 2);
+    }
+    let mut rem = vec![0u8; ec_len];
+    for &b in data {
+        let factor = b ^ rem[0];
+        rem.rotate_left(1);
+        rem[ec_len - 1] = 0;
+        for i in 0..ec_len {
+            rem[i] ^= gf_mul(gen[i + 1], factor);
+        }
+    }
+    rem
+}
