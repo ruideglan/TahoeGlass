@@ -105,7 +105,7 @@ impl SetupWizard {
             alt_backtick: c.alt_backtick,
             secondary_docks: c.secondary_docks,
             menu_bar_all_monitors: c.menu_bar_all_monitors,
-            widgets: c.widgets,
+            widgets: c.desktop_widgets,
             update_check: c.update_check,
         }
     }
