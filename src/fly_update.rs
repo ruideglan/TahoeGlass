@@ -3,10 +3,11 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use tiny_skia::{Color, FillRule, Paint, Pixmap, Transform};
+use tiny_skia::{Color, FillRule, Paint, Pixmap, Stroke, Transform};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::gfx::{self, Font, Surface};
@@ -14,7 +15,7 @@ use crate::shell;
 
 const MARGIN: f32 = 16.0;
 const W_DIP: f32 = 400.0;
-const H_DIP: f32 = 228.0;
+const H_DIP: f32 = 240.0;
 const WM_UPD_PROGRESS: u32 = WM_APP + 42;
 const WM_UPD_DONE: u32 = WM_APP + 43;
 
@@ -229,6 +230,14 @@ fn render() {
 
         gfx::specular_rim(&mut pm, gx, gy, gw, gh, gr, 1.2 * s, if dark { 0x9E } else { 0xE0 }, if dark { 0x46 } else { 0x80 });
 
+        // Subtle outer hairline border matching macOS GoldenGate 27 dialogs
+        if let Some(p) = gfx::rrect(gx + 0.5, gy + 0.5, gw - 1.0, gh - 1.0, gr) {
+            let mut paint = Paint::default();
+            paint.anti_alias = true;
+            paint.set_color(if dark { Color::from_rgba8(255, 255, 255, 0x20) } else { Color::from_rgba8(0, 0, 0, 0x16) });
+            pm.stroke_path(&p, &paint, &Stroke { width: 1.0 * s, ..Default::default() }, Transform::identity(), None);
+        }
+
         let (phase, version) = {
             let g = st.shared.lock().unwrap();
             (g.phase.clone(), g.version.clone())
@@ -255,41 +264,45 @@ fn render() {
             }
         };
 
-        // Close button (top-right subtle circle)
-        let (cx, cy, cr) = (W_DIP - 22.0, 22.0, 11.0);
-        let close_hov = st.hover == Some(ID_CLOSE);
-        if close_hov {
-            fill_rr(&mut pm, cx - cr, cy - cr, cr * 2.0, cr * 2.0, cr, if dark { (255, 255, 255, 0x26) } else { (0, 0, 0, 0x18) });
-        }
-        draw_text(&mut pm, "×", 15.0, 500, muted, cx - 4.5, cy - 10.5);
-        spots.push((ID_CLOSE, cx - cr, cy - cr, cr * 2.0, cr * 2.0));
+        // Unified macOS GoldenGate 27 traffic lights (only close red is active)
+        let tl_cfg = crate::traffic_lights::TrafficConfig {
+            x0: 18.0,
+            cy: 18.0,
+            radius: 5.8,
+            step: 20.0,
+            ids: [ID_CLOSE, 0, 0],
+            active: [true, false, false],
+            dark,
+            bgra: true,
+        };
+        crate::traffic_lights::draw_pixmap(&mut pm, ox, oy, s, st.hover, &mut spots, &tl_cfg);
 
         // App icon badge (Green check when up to date, Blue download when update available)
         let is_ok = phase == Phase::UpToDate;
         fill_rr(
-            &mut pm, 24.0, 24.0, 48.0, 48.0, 13.0,
+            &mut pm, 24.0, 38.0, 48.0, 48.0, 13.0,
             if is_ok { (0x58, 0xD1, 0x30, 0xFF) } else { (0xFF, 0x84, 0x0A, 0xFF) },
         );
         let glyph_font = Font { face: gfx::ICONS, px: (22.0 * s).round() as i32, weight: 400 };
         if let Some(t) = gfx::text_ex(if is_ok { "\u{E73E}" } else { "\u{E896}" }, glyph_font, (255, 255, 255)) {
-            gfx::blit_over(&mut pm, &t, ((ox + 48.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + 48.0) * s - t.height() as f32 / 2.0).round() as i32);
+            gfx::blit_over(&mut pm, &t, ((ox + 48.0) * s - t.width() as f32 / 2.0).round() as i32, ((oy + 62.0) * s - t.height() as f32 / 2.0).round() as i32);
         }
 
         // Title & Subtitle
         if is_ok {
-            draw_text(&mut pm, "Você está atualizado!", 17.5, 600, fg, 86.0, 26.0);
+            draw_text(&mut pm, "Você está atualizado!", 17.5, 600, fg, 86.0, 40.0);
             let sub = format!("Golden Glass {version} é a versão mais recente");
-            draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 52.0);
+            draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 66.0);
         } else {
-            draw_text(&mut pm, "Atualização do Golden Glass", 17.5, 600, fg, 86.0, 26.0);
+            draw_text(&mut pm, "Atualização do Golden Glass", 17.5, 600, fg, 86.0, 40.0);
             let sub = format!("Versão {version} disponível  ·  atual: {}", crate::update::CURRENT);
-            draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 52.0);
+            draw_text(&mut pm, &sub, 12.5, 400, muted, 86.0, 66.0);
         }
 
         match phase {
             Phase::UpToDate => {
-                draw_text(&mut pm, "Não há novas atualizações disponíveis no momento.", 13.0, 400, fg, 24.0, 96.0);
-                draw_text(&mut pm, "Você será avisado automaticamente quando sair uma nova versão.", 12.0, 400, muted, 24.0, 118.0);
+                draw_text(&mut pm, "Não há novas atualizações disponíveis no momento.", 13.0, 400, fg, 24.0, 108.0);
+                draw_text(&mut pm, "Você será avisado automaticamente quando sair uma nova versão.", 12.0, 400, muted, 24.0, 130.0);
                 let by = H_DIP - 54.0;
                 let bh = 32.0;
                 let bw = 120.0;
@@ -302,8 +315,8 @@ fn render() {
                 spots.push((ID_CLOSE, bx, by, bw, bh));
             }
             Phase::Prompt => {
-                draw_text(&mut pm, "O aplicativo vai baixar a nova versão, validar a", 13.0, 400, fg, 24.0, 92.0);
-                draw_text(&mut pm, "integridade SHA-256 e reiniciar automaticamente.", 13.0, 400, fg, 24.0, 112.0);
+                draw_text(&mut pm, "O aplicativo vai baixar a nova versão, validar a", 13.0, 400, fg, 24.0, 104.0);
+                draw_text(&mut pm, "integridade SHA-256 e reiniciar automaticamente.", 13.0, 400, fg, 24.0, 124.0);
 
                 let by = H_DIP - 54.0;
                 let bh = 32.0;
@@ -349,12 +362,12 @@ fn render() {
 
                 // Big percentage readout
                 let pct_str = format!("{pct}%");
-                draw_text(&mut pm, &pct_str, 26.0, 700, fg, 24.0, 96.0);
-                draw_text(&mut pm, &status_text, 12.5, 400, muted, 24.0, 168.0);
+                draw_text(&mut pm, &pct_str, 26.0, 700, fg, 24.0, 108.0);
+                draw_text(&mut pm, &status_text, 12.5, 400, muted, 24.0, 180.0);
 
                 // Sleek rounded progress bar track
                 let bar_x = 24.0;
-                let bar_y = 140.0;
+                let bar_y = 152.0;
                 let bar_w = W_DIP - 48.0;
                 let bar_h = 12.0;
                 fill_rr(&mut pm, bar_x, bar_y, bar_w, bar_h, bar_h / 2.0, if dark { (255, 255, 255, 0x26) } else { (0, 0, 0, 0x16) });
@@ -363,9 +376,9 @@ fn render() {
                 fill_rr(&mut pm, bar_x, bar_y, fw.min(bar_w), bar_h, bar_h / 2.0, (0xFF, 0x84, 0x0A, 0xFF));
             }
             Phase::Error(ref err) => {
-                draw_text(&mut pm, "Não foi possível concluir a atualização:", 13.0, 600, (0xFF, 0x6B, 0x6B), 24.0, 94.0);
+                draw_text(&mut pm, "Não foi possível concluir a atualização:", 13.0, 600, (0xFF, 0x6B, 0x6B), 24.0, 106.0);
                 let short = if err.chars().count() > 62 { format!("{}…", err.chars().take(61).collect::<String>()) } else { err.clone() };
-                draw_text(&mut pm, &short, 12.0, 400, muted, 24.0, 118.0);
+                draw_text(&mut pm, &short, 12.0, 400, muted, 24.0, 130.0);
 
                 let by = H_DIP - 54.0;
                 let bh = 32.0;
@@ -407,6 +420,22 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let hit = STATE.with(|s| {
+                let g = s.borrow();
+                let st = g.as_ref()?;
+                let dx = x / st.dpi as f32 - MARGIN;
+                let dy = y / st.dpi as f32 - MARGIN;
+                st.spots.iter().find(|&&(_, sx, sy, sw, sh)| dx >= sx && dx <= sx + sw && dy >= sy && dy <= sy + sh).map(|t| t.0)
+            });
+            if hit.is_none() {
+                let _ = ReleaseCapture();
+                let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
@@ -428,6 +457,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
                 Some(ID_INSTALL) => start_download(),
                 _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if wparam.0 == 0x1B {
+                close_window();
             }
             LRESULT(0)
         }
