@@ -1456,9 +1456,16 @@ impl Content for Settings {
                         }
                         _ => {
                             ui.fill(tx, ty, tw / 2.0, th, 7.0, (0xDC, 0xEB, 0xFC, 0xFF));
+                            ui.fill(tx + tw / 2.0 - 7.0, ty, 7.0, th, 0.0, (0xDC, 0xEB, 0xFC, 0xFF));
                             ui.fill(tx + tw / 2.0, ty, tw / 2.0, th, 7.0, (0x1B, 0x1F, 0x2E, 0xFF));
-                            ui.fill(tx + 8.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (255, 255, 255, 0xFF));
-                            ui.fill(tx + tw / 2.0, ty + 14.0, tw / 2.0 - 8.0, th - 14.0, 3.0, (0x2C, 0x30, 0x3F, 0xFF));
+                            ui.fill(tx + tw / 2.0, ty, 7.0, th, 0.0, (0x1B, 0x1F, 0x2E, 0xFF));
+                            ui.fill(tx + 8.0, ty + 12.0, tw / 2.0 - 8.0, th - 12.0, 4.0, (255, 255, 255, 0xFF));
+                            ui.fill(tx + tw / 2.0 - 4.0, ty + 12.0, 4.0, th - 12.0, 0.0, (255, 255, 255, 0xFF));
+                            ui.fill(tx + tw / 2.0, ty + 12.0, tw / 2.0 - 8.0, th - 12.0, 4.0, (0x2C, 0x30, 0x3F, 0xFF));
+                            ui.fill(tx + tw / 2.0, ty + 12.0, 4.0, th - 12.0, 0.0, (0x2C, 0x30, 0x3F, 0xFF));
+                            ui.circle(tx + 14.0, ty + 18.0, 2.0, (0xFF, 0x5F, 0x57, 0xFF));
+                            ui.circle(tx + 20.0, ty + 18.0, 2.0, (0xFE, 0xBC, 0x2E, 0xFF));
+                            ui.circle(tx + 26.0, ty + 18.0, 2.0, (0x28, 0xC8, 0x40, 0xFF));
                         }
                     }
                     let lw = ui.text_w(label, 11.0, if active { 600 } else { 400 });

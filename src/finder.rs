@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use tiny_skia::{Color, FillRule, FilterQuality, Paint, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{Color, FillRule, FilterQuality, Paint, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -1046,6 +1046,12 @@ fn render() {
         }
 
         gfx::specular_rim(&mut pm, gx, gy, gw, gh, gr, 1.0 * s, if dark { 0x60 } else { 0x90 }, if dark { 0x28 } else { 0x40 });
+        if let Some(border) = gfx::rrect(gx + 0.5, gy + 0.5, gw - 1.0, gh - 1.0, gr) {
+            let mut p = Paint::default();
+            p.anti_alias = true;
+            p.set_color_rgba8(if dark { 255 } else { 0 }, if dark { 255 } else { 0 }, if dark { 255 } else { 0 }, if dark { 0x1E } else { 0x16 });
+            pm.stroke_path(&border, &p, &Stroke { width: 1.0 * s, ..Default::default() }, Transform::identity(), None);
+        }
 
         let ox = MARGIN;
         let oy = MARGIN;
