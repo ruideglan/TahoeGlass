@@ -87,6 +87,12 @@ pub fn fill(template: &str, v: &str) -> String {
 
 fn pt_br(s: &str) -> Option<&'static str> {
     Some(match s {
+        // Spotlight & AI Usage
+        "Clipboard History (Win+V)" => "Histórico da Área de Transferência (Win+V)",
+        "offline" => "sem conexão",
+        "active now" => "ativo agora",
+        "now" => "agora",
+        "tok/s" => "tok/s",
         // Control Center pages
         "Efficiency" => "Eficiência",
         "Balanced" => "Equilibrado",

@@ -398,13 +398,14 @@ fn render() {
             pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
         }
 
-        // Thin outer border
+        // Thin outer border + GoldenGate 27 diagonal specular rim
         if let Some(p) = gfx::rrect(gx + 0.5, gy + 0.5, gw - 1.0, gh - 1.0, gr) {
             let mut paint = Paint::default();
             paint.anti_alias = true;
             paint.set_color(if dark { col(255, 255, 255, 0x1E) } else { col(0, 0, 0, 0x16) });
             pm.stroke_path(&p, &paint, &Stroke { width: 1.0 * s, ..Default::default() }, Transform::identity(), None);
         }
+        gfx::specular_rim(&mut pm, gx, gy, gw, gh, gr, 1.15 * s, if dark { 0x82 } else { 0xCC }, if dark { 0x38 } else { 0x6C });
 
         let ox = MARGIN;
         let oy = MARGIN;
@@ -508,7 +509,7 @@ fn render() {
         }
         spots.push((ID_SYS_REPORT, rx - 4.0, 432.0, rw + 8.0, 20.0));
 
-        let f1 = "Golden Glass · Windows Real Info";
+        let f1 = "Golden Glass · Informações do Sistema";
         let f1w = text_w(f1, 10.0, 400);
         draw_text(&mut pm, f1, 10.0, 400, muted, (W_DIP - f1w) / 2.0, 456.0);
 

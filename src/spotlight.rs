@@ -907,7 +907,7 @@ impl Spotlight {
                                     format!("= {:.2} {}", val, fx.to),
                                     format!("1 {} = {:.4} {}", fx.from, rate, fx.to),
                                 ),
-                                None if fx.error => (format!("{} → {} (offline)", fx.from, fx.to), t("Currency").to_string()),
+                                None if fx.error => (format!("{} → {} ({})", fx.from, fx.to, t("offline")), t("Currency").to_string()),
                                 None => (format!("{:.2} {} → {}…", fx.amount, fx.from, fx.to), t("Currency").to_string()),
                             }
                         } else {
@@ -941,7 +941,7 @@ impl Spotlight {
                     }
                     Hit::ClipboardHistory => {
                         tile(ui, '\u{E77F}', (0x5E, 0x5C, 0xE6, 0xFF));
-                        ("Clipboard History (Win+V)".to_string(), t("System Settings").to_string())
+                        (t("Clipboard History (Win+V)").to_string(), t("System Settings").to_string())
                     }
                     Hit::Web => {
                         ui.glyph(14.0, ty, '\u{E774}', 17.0, white(fade(0xE0)));
