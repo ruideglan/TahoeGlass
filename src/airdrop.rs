@@ -223,12 +223,268 @@ fn set_status(msg: Option<String>) {
     *STATUS_MSG.lock().unwrap_or_else(|e| e.into_inner()) = msg;
 }
 
+static BATCH_INFO: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+static PROGRESS_OPEN: AtomicBool = AtomicBool::new(false);
+static PROGRESS_SUMMARY: Mutex<Option<(String, String, bool, bool)>> = Mutex::new(None);
+
 pub fn transfer() -> Option<TransferProgress> {
     TRANSFER.lock().ok()?.clone()
 }
 
+fn set_batch(info: Option<(usize, usize)>) {
+    *BATCH_INFO.lock().unwrap_or_else(|e| e.into_inner()) = info;
+}
+
 fn set_transfer(t: Option<TransferProgress>) {
+    let show = t.is_some();
     *TRANSFER.lock().unwrap_or_else(|e| e.into_inner()) = t;
+    if show {
+        *PROGRESS_SUMMARY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        ensure_progress_window();
+    }
+}
+
+fn finish_progress_summary(title: &str, body: &str, ok: bool, open_folder_on_click: bool) {
+    *PROGRESS_SUMMARY.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((title.to_string(), body.to_string(), ok, open_folder_on_click));
+    ensure_progress_window();
+}
+
+/// Ensures the floating macOS GoldenGate 27 AirDrop progress window is open in the top-right corner.
+/// Repaints every 80ms while transferring and stays visible for 5s when finished.
+fn ensure_progress_window() {
+    if PROGRESS_OPEN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("airdrop-prog".into()).spawn(|| {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
+            FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, DT_END_ELLIPSIS,
+            DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_BOLD, FW_NORMAL, PAINTSTRUCT,
+            TRANSPARENT,
+        };
+        use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
+            KillTimer, PostQuitMessage, RegisterClassW, SetLayeredWindowAttributes, SetTimer, ShowWindow,
+            TranslateMessage, LWA_ALPHA, MB_ICONASTERISK, MB_ICONHAND, MSG, SM_CXSCREEN, SW_SHOWNOACTIVATE,
+            WM_CREATE, WM_DESTROY, WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        };
+
+        const WIN_W: i32 = 368;
+        const WIN_H: i32 = 98;
+        const TIMER_ID: usize = 7;
+
+        static FINISH_AT: Mutex<Option<Instant>> = Mutex::new(None);
+        static BEEPED: AtomicBool = AtomicBool::new(false);
+        static CLICK_FOLDER: AtomicBool = AtomicBool::new(false);
+
+        *FINISH_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        BEEPED.store(false, Ordering::SeqCst);
+        CLICK_FOLDER.store(false, Ordering::SeqCst);
+
+        unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, _wp: WPARAM, _lp: LPARAM) -> LRESULT {
+            match msg {
+                WM_CREATE => {
+                    let _ = SetTimer(hwnd, TIMER_ID, 80, None);
+                    LRESULT(0)
+                }
+                WM_TIMER => {
+                    let sum = PROGRESS_SUMMARY.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let tr = transfer();
+                    let batch_active = BATCH_INFO.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+                    let is_done = sum.is_some() || (!batch_active && tr.as_ref().is_some_and(|t| t.finished));
+                    if is_done {
+                        let mut fg = FINISH_AT.lock().unwrap_or_else(|e| e.into_inner());
+                        if fg.is_none() {
+                            *fg = Some(Instant::now());
+                            let ok = sum.as_ref().map(|s| s.2).unwrap_or_else(|| tr.as_ref().map(|t| t.ok).unwrap_or(true));
+                            let open_f = sum.as_ref().map(|s| s.3).unwrap_or_else(|| tr.as_ref().map(|t| !t.sending && t.ok).unwrap_or(false));
+                            CLICK_FOLDER.store(open_f, Ordering::SeqCst);
+                            if !BEEPED.swap(true, Ordering::SeqCst) {
+                                let _ = MessageBeep(if ok { MB_ICONASTERISK } else { MB_ICONHAND });
+                            }
+                        } else if fg.unwrap().elapsed().as_millis() >= 5000 {
+                            let _ = KillTimer(hwnd, TIMER_ID);
+                            let _ = DestroyWindow(hwnd);
+                            return LRESULT(0);
+                        }
+                    } else {
+                        *FINISH_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        BEEPED.store(false, Ordering::SeqCst);
+                    }
+                    let _ = InvalidateRect(hwnd, None, false);
+                    LRESULT(0)
+                }
+                WM_LBUTTONUP => {
+                    if CLICK_FOLDER.load(Ordering::SeqCst) {
+                        open_folder();
+                    }
+                    let _ = KillTimer(hwnd, TIMER_ID);
+                    let _ = DestroyWindow(hwnd);
+                    LRESULT(0)
+                }
+                WM_PAINT => {
+                    let mut ps = PAINTSTRUCT::default();
+                    let hdc = BeginPaint(hwnd, &mut ps);
+                    if !hdc.is_invalid() {
+                        let bg = CreateSolidBrush(COLORREF(0x00241D18)); // dark slate glass
+                        let rc = RECT { left: 0, top: 0, right: WIN_W, bottom: WIN_H };
+                        let _ = FillRect(hdc, &rc, bg);
+                        let _ = DeleteObject(bg);
+
+                        let sum = PROGRESS_SUMMARY.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        let tr = transfer();
+                        let batch = *BATCH_INFO.lock().unwrap_or_else(|e| e.into_inner());
+
+                        let (title, sub, pct, accent): (String, String, u8, u32) = if let Some((t, b, ok, _)) = sum {
+                            (t, b, if ok { 100 } else { 0 }, if ok { 0x0059C734 } else { 0x003A45FF })
+                        } else if let Some(t) = tr {
+                            let prefix = match batch {
+                                Some((i, n)) if n > 1 => format!(" ({i}/{n})"),
+                                _ => String::new(),
+                            };
+                            let verb = if t.finished && batch.is_none() {
+                                if t.ok { "Concluído ✓" } else { "Falha" }
+                            } else if t.sending {
+                                "Enviando"
+                            } else {
+                                "Recebendo"
+                            };
+                            let arrow = if t.sending { "→" } else { "←" };
+                            let hd = format!("{verb}{prefix} {arrow} {}", t.peer_name);
+                            let sb = if let Some(err) = t.error {
+                                err
+                            } else {
+                                format!("{} · {} / {}", t.file_name, format_bytes(t.done), format_bytes(t.total))
+                            };
+                            let col = if t.finished && !t.ok {
+                                0x003A45FF // red BGR
+                            } else if t.finished && t.ok && batch.is_none() {
+                                0x0059C734 // green BGR
+                            } else {
+                                0x00FF840A // accent blue BGR (#0A84FF)
+                            };
+                            (hd, sb, t.pct, col)
+                        } else {
+                            ("AirDrop".into(), "Aguardando…".into(), 0, 0x00FF840A)
+                        };
+
+                        // Left accent stripe
+                        let sb_brush = CreateSolidBrush(COLORREF(accent));
+                        let sb_rc = RECT { left: 0, top: 0, right: 5, bottom: WIN_H };
+                        let _ = FillRect(hdc, &sb_rc, sb_brush);
+                        let _ = DeleteObject(sb_brush);
+
+                        let _ = SetBkMode(hdc, TRANSPARENT);
+                        let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+                        let f_title = CreateFontW(-14, 0, 0, 0, FW_BOLD.0 as i32, 0, 0, 0, 1, 0, 0, 0, 0, PCWSTR(face.as_ptr()));
+                        let f_body = CreateFontW(-12, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, 1, 0, 0, 0, 0, PCWSTR(face.as_ptr()));
+
+                        let old = SelectObject(hdc, f_title);
+                        let _ = SetTextColor(hdc, COLORREF(0x00FFFFFF));
+                        let mut r1 = RECT { left: 16, top: 14, right: WIN_W - 68, bottom: 38 };
+                        let mut t_buf: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                        let _ = DrawTextW(hdc, &mut t_buf, &mut r1, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+                        // Percentage right-aligned
+                        let _ = SetTextColor(hdc, COLORREF(accent));
+                        let mut rp = RECT { left: WIN_W - 66, top: 14, right: WIN_W - 16, bottom: 38 };
+                        let mut p_buf: Vec<u16> = format!("{pct}%").encode_utf16().chain(std::iter::once(0)).collect();
+                        let _ = DrawTextW(hdc, &mut p_buf, &mut rp, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+                        // Subtitle
+                        SelectObject(hdc, f_body);
+                        let _ = SetTextColor(hdc, COLORREF(0x00D8C8BC));
+                        let mut r2 = RECT { left: 16, top: 40, right: WIN_W - 16, bottom: 62 };
+                        let mut b_buf: Vec<u16> = sub.encode_utf16().chain(std::iter::once(0)).collect();
+                        let _ = DrawTextW(hdc, &mut b_buf, &mut r2, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+                        // Progress bar track
+                        let track_brush = CreateSolidBrush(COLORREF(0x0040362F));
+                        let track_l = 16;
+                        let track_r = WIN_W - 16;
+                        let track_t = 70;
+                        let track_b = 78;
+                        let tr_rc = RECT { left: track_l, top: track_t, right: track_r, bottom: track_b };
+                        let _ = FillRect(hdc, &tr_rc, track_brush);
+                        let _ = DeleteObject(track_brush);
+
+                        // Progress bar fill
+                        let tw = track_r - track_l;
+                        let fw = ((tw as f32) * (pct as f32 / 100.0)).round() as i32;
+                        if fw > 0 {
+                            let fill_brush = CreateSolidBrush(COLORREF(accent));
+                            let fl_rc = RECT { left: track_l, top: track_t, right: (track_l + fw).min(track_r), bottom: track_b };
+                            let _ = FillRect(hdc, &fl_rc, fill_brush);
+                            let _ = DeleteObject(fill_brush);
+                        }
+
+                        SelectObject(hdc, old);
+                        let _ = DeleteObject(f_title);
+                        let _ = DeleteObject(f_body);
+                    }
+                    let _ = EndPaint(hwnd, &ps);
+                    LRESULT(0)
+                }
+                WM_DESTROY => {
+                    PostQuitMessage(0);
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, msg, _wp, _lp),
+            }
+        }
+
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let class_name: Vec<u16> = "GoldenGlassAirDropProgress\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinst.into(),
+                lpszClassName: PCWSTR(class_name.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            let sw = GetSystemMetrics(SM_CXSCREEN);
+            let x = (sw - WIN_W - 20).max(16);
+            let y = 44;
+
+            if let Ok(hwnd) = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR::null(),
+                WS_POPUP,
+                x,
+                y,
+                WIN_W,
+                WIN_H,
+                None,
+                None,
+                hinst,
+                None,
+            ) {
+                let rgn = CreateRoundRectRgn(0, 0, WIN_W + 1, WIN_H + 1, 20, 20);
+                let _ = SetWindowRgn(hwnd, rgn, true);
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 244, LWA_ALPHA);
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+        PROGRESS_OPEN.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        PROGRESS_OPEN.store(false, Ordering::SeqCst);
+    }
 }
 
 fn update_transfer_progress(done: u64, total: u64) {
@@ -616,6 +872,7 @@ pub fn send_files_to_peer(peer_id: String, paths: Vec<PathBuf>) {
         let mut ok_count = 0usize;
         let mut last_err = String::new();
         for (idx, path) in files.iter().enumerate() {
+            set_batch(if total > 1 { Some((idx + 1, total)) } else { None });
             let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo").to_string();
             let prefix = if total > 1 { format!("({}/{total}) ", idx + 1) } else { String::new() };
             set_status(Some(format!("Enviando {prefix}{fname} para {}…", peer.name)));
@@ -624,29 +881,26 @@ pub fn send_files_to_peer(peer_id: String, paths: Vec<PathBuf>) {
                 Err(e) => last_err = e,
             }
         }
+        set_batch(None);
         if total == 1 {
             let fname = files[0].file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
             if ok_count == 1 {
-                set_status(Some(format!("Enviado (100%): {fname} → {} ✓", peer.name)));
-                show_completion_toast(
-                    "AirDrop · Enviado (100%) ✓",
-                    &format!("{fname} → {}", peer.name),
-                    true,
-                    false,
-                );
+                let msg = format!("{fname} → {}", peer.name);
+                set_status(Some(format!("Enviado (100%): {msg} ✓")));
+                finish_progress_summary("AirDrop · Enviado (100%) ✓", &msg, true, false);
             } else {
                 set_status(Some(last_err.clone()));
-                show_completion_toast("AirDrop · Falha no envio", &last_err, false, false);
+                finish_progress_summary("AirDrop · Falha no envio", &last_err, false, false);
             }
         } else if ok_count == total {
             let msg = format!("{ok_count}/{total} arquivos enviados → {} ✓", peer.name);
             set_status(Some(msg.clone()));
-            show_completion_toast("AirDrop · Envio concluído ✓", &msg, true, false);
+            finish_progress_summary("AirDrop · Envio concluído ✓", &msg, true, false);
         } else {
             let fail = total - ok_count;
             let msg = format!("{ok_count}/{total} enviados ({fail} falha(s)) · {last_err}");
             set_status(Some(msg.clone()));
-            show_completion_toast("AirDrop · Envio parcial", &msg, false, false);
+            finish_progress_summary("AirDrop · Envio parcial", &msg, false, false);
         }
     });
 }

@@ -683,6 +683,7 @@ struct State {
     spots: Vec<(u32, f32, f32, f32, f32)>,
     side: Vec<SideEntry>,
     dragging: Option<(i32, i32, i32, i32)>,
+    marquee: Option<((f32, f32), (f32, f32))>,
 }
 
 thread_local! {
@@ -997,6 +998,7 @@ pub fn open(_owner: HWND, start_path: Option<PathBuf>) {
         spots: Vec::new(),
         side: build_sidebar(),
         dragging: None,
+        marquee: None,
     };
     st.reload();
     STATE.with(|c| *c.borrow_mut() = Some(st));
@@ -1422,12 +1424,33 @@ fn render() {
             }
         }
 
+        // Rubber-band marquee selection rectangle
+        if let Some(((x0, y0), (x1, y1))) = st.marquee {
+            let rx = x0.min(x1);
+            let ry = y0.min(y1);
+            let rw = (x1 - x0).abs();
+            let rh = (y1 - y0).abs();
+            if rw >= 2.0 || rh >= 2.0 {
+                let bcol = (0xFF, 0x84, 0x0A, 0xD8); // macOS blue (BGRA)
+                fill_rr(&mut pm, rx, ry, rw, rh, 3.0, (0xFF, 0x84, 0x0A, 0x28));
+                fill_rr(&mut pm, rx, ry, rw, 1.2, 0.0, bcol);
+                fill_rr(&mut pm, rx, ry + rh - 1.2, rw, 1.2, 0.0, bcol);
+                fill_rr(&mut pm, rx, ry, 1.2, rh, 0.0, bcol);
+                fill_rr(&mut pm, rx + rw - 1.2, ry, 1.2, rh, 0.0, bcol);
+            }
+        }
+
         // Bottom status bar
         fill_rr(&mut pm, SIDE_W, st.h - FOOT_H, st.w - SIDE_W, 1.0, 0.0, div_col);
-        let status = match st.selected_item() {
-            Some(it) if !it.is_dir => format!("{} itens  ·  1 selecionado  ·  {}", st.shown.len(), format_size(it.size)),
-            Some(_) => format!("{} itens  ·  1 pasta selecionada", st.shown.len()),
-            None => format!("{} itens", st.shown.len()),
+        let sel_count = st.shown.iter().filter(|&&idx| st.is_selected(idx)).count();
+        let status = if sel_count > 1 {
+            format!("{} itens  ·  {} selecionados", st.shown.len(), sel_count)
+        } else {
+            match st.selected_item() {
+                Some(it) if !it.is_dir => format!("{} itens  ·  1 selecionado  ·  {}", st.shown.len(), format_size(it.size)),
+                Some(_) => format!("{} itens  ·  1 pasta selecionada", st.shown.len()),
+                None => format!("{} itens", st.shown.len()),
+            }
         };
         let f = Font { face: gfx::ui_face(), px: (11.0 * s).round() as i32, weight: 400 };
         let stw = (gfx::smooth_text_width(&status, f) / s as f64) as f32;
@@ -1888,6 +1911,29 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     return;
                 }
                 let (x, y) = (px / st.dpi as f32 - MARGIN, py / st.dpi as f32 - MARGIN);
+                if let Some((start, _)) = st.marquee {
+                    st.marquee = Some((start, (x, y)));
+                    let rx0 = start.0.min(x);
+                    let ry0 = start.1.min(y);
+                    let rx1 = start.0.max(x);
+                    let ry1 = start.1.max(y);
+                    let mut first = None;
+                    st.sel_set.clear();
+                    for &(sid, sx, sy, sw, sh) in &st.spots {
+                        if sid >= ID_ITEM && sid < ID_COL_PARENT {
+                            if sx < rx1 && sx + sw > rx0 && sy < ry1 && sy + sh > ry0 {
+                                let idx = (sid - ID_ITEM) as usize;
+                                st.sel_set.insert(idx);
+                                if first.is_none() {
+                                    first = Some(idx);
+                                }
+                            }
+                        }
+                    }
+                    st.sel = first;
+                    redraw = true;
+                    return;
+                }
                 let h = hit_at(st, x, y);
                 if h != st.hover {
                     st.hover = h;
@@ -1922,6 +1968,13 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     st.dragging = Some((pt.x, pt.y, st.x, st.y));
                     unsafe { SetCapture(hwnd) };
                     start_drag = true;
+                } else if h.is_none() && x > SIDE_W && y > TOP_H && y < st.h - FOOT_H {
+                    st.sel = None;
+                    st.sel_set.clear();
+                    st.marquee = Some(((x, y), (x, y)));
+                    unsafe { SetCapture(hwnd) };
+                    start_drag = true;
+                    hit = None;
                 } else {
                     hit = h;
                 }
@@ -1936,6 +1989,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            let mut redraw = false;
             STATE.with(|c| {
                 if let Some(st) = c.borrow_mut().as_mut() {
                     if st.dragging.take().is_some() {
@@ -1943,8 +1997,17 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                             let _ = ReleaseCapture();
                         }
                     }
+                    if st.marquee.take().is_some() {
+                        unsafe {
+                            let _ = ReleaseCapture();
+                        }
+                        redraw = true;
+                    }
                 }
             });
+            if redraw {
+                render();
+            }
             LRESULT(0)
         }
         WM_RBUTTONUP => {
