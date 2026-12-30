@@ -563,6 +563,11 @@ impl App {
                 restart();
                 return false;
             }
+            Change::Uninstall { wipe_data } => {
+                uninstall_app(wipe_data);
+                unsafe { PostQuitMessage(0); }
+                return false;
+            }
             Change::OpenConfig => {
                 shell::launch(&config::path());
                 return true;
@@ -1035,6 +1040,59 @@ fn restart() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).arg("--restart").spawn();
     }
+}
+
+fn uninstall_app(wipe_data: bool) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    taskbar::restore(true);
+    genie::restore_system_animation();
+
+    let data_dir = config::dir();
+    let appdata_gg = std::env::var("APPDATA")
+        .map(|a| format!("{a}\\GoldenGlass"))
+        .unwrap_or_default();
+    let wipe_flag = if wipe_data { "1" } else { "0" };
+
+    // Wait briefly for this process to exit cleanly so files aren't locked, optionally wipe data,
+    // then trigger the MSI uninstaller from the Windows Uninstall registry (or inform portable users).
+    let ps = r#"
+Start-Sleep -Milliseconds 1200
+if ($env:GG_WIPE -eq '1') {
+  foreach ($d in @($env:GG_DATA_DIR, $env:GG_APPDATA_ALT)) {
+    if ($d -and (Test-Path -LiteralPath $d)) {
+      Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+$roots = @(
+  'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$entry = Get-ItemProperty $roots -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -eq 'Golden Glass' -or $_.DisplayName -eq 'TahoeGlass' } |
+  Select-Object -First 1
+if ($entry -and $entry.PSChildName -match '^\{[0-9A-Fa-f-]+\}$') {
+  Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName)"
+} elseif ($entry -and $entry.UninstallString) {
+  Start-Process cmd.exe -ArgumentList "/c $($entry.UninstallString)"
+} else {
+  Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
+  [System.Windows.MessageBox]::Show(
+    'O Golden Glass foi encerrado e a barra de tarefas restaurada.' + $(if ($env:GG_WIPE -eq '1') { ' Os dados do usuário foram removidos.' } else { '' }),
+    'Golden Glass'
+  ) | Out-Null
+}
+"#;
+    let _ = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+        .env("GG_WIPE", wipe_flag)
+        .env("GG_DATA_DIR", data_dir)
+        .env("GG_APPDATA_ALT", appdata_gg)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
 }
 
 /// Below medium integrity (a Low Mandatory Label on the exe or its folder carries over to the process).

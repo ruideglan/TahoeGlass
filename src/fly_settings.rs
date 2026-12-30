@@ -130,6 +130,8 @@ pub enum Change {
     SyncPinned(Vec<String>),
     /// Open the standalone Launchpad/Apps-style modal window to pin/unpin Dock programs.
     OpenPinPicker,
+    /// Restore Windows taskbar, optionally wipe user data for a clean reinstall, launch MSI uninstaller, and exit.
+    Uninstall { wipe_data: bool },
 }
 
 const STYLES: [&str; 2] = ["apps", "classic"];
@@ -465,6 +467,10 @@ const ID_REMAP_DEL: u32 = 640; // 640..672
 const ID_REMAP_TARGET: u32 = 680; // 680..712
 const ID_REMAP_BROWSE: u32 = 720; // 720..752
 const ID_PIN_OPEN: u32 = 760;
+const ID_UNINSTALL_OPEN: u32 = 770;
+const ID_UNINSTALL_WIPE: u32 = 771;
+const ID_UNINSTALL_CANCEL: u32 = 772;
+const ID_UNINSTALL_CONFIRM: u32 = 773;
 
 /// Exact 1:1 square visible panel: W - 2*MARGIN = 620, TITLE_H + 14 + PANE_H + 28 = 620.
 const W: f32 = 646.0;
@@ -762,6 +768,10 @@ pub struct Settings {
     started: [bool; 4],
     /// "Reset to Defaults" was clicked once: the next click on it resets
     confirm_reset: bool,
+    /// inline macOS uninstall confirmation card is open in General
+    confirm_uninstall: bool,
+    /// checkbox inside the uninstall card: wipe %APPDATA%\MacDock for a clean reinstall
+    uninstall_wipe_data: bool,
     /// the sidebar page shown
     pane: usize,
     /// navigation history stacks for `< | >`
@@ -795,6 +805,8 @@ impl Settings {
             cfg: cfg.clone(),
             started: restart_state(cfg),
             confirm_reset: false,
+            confirm_uninstall: false,
+            uninstall_wipe_data: false,
             pane: 0,
             back_stack: Vec::new(),
             fwd_stack: Vec::new(),
@@ -1944,7 +1956,46 @@ impl Content for Settings {
                     } else {
                         button(ui, ID_RESET_ALL, x, y, bw, t("Reset to Defaults"), false);
                     }
-                    y += 40.0;
+                    y += 46.0;
+                    if !self.confirm_uninstall {
+                        ui.fill(x, y, pw, 1.0, 0.0, if dark { (255, 255, 255, 0x12) } else { (0, 0, 0, 0x0A) });
+                        y += 14.0;
+                        button(ui, ID_UNINSTALL_OPEN, x, y, bw, "Desinstalar Golden Glass…", false);
+                        y += 38.0;
+                    } else {
+                        let card_h = 152.0;
+                        let card_bg = if dark { (0x2A, 0x20, 0x22, 0xF5) } else { (0xFD, 0xF4, 0xF4, 0xFF) };
+                        let card_border = (0xFF, 0x45, 0x3A, if dark { 0x66 } else { 0x55 });
+                        ui.fill(x - 1.0, y - 1.0, pw + 2.0, card_h + 2.0, GROUP_R + 1.0, card_border);
+                        ui.fill(x, y, pw, card_h, GROUP_R, card_bg);
+                        ui.text(x + INSET, y + 14.0, "Desinstalar Golden Glass?", 13.5, 600, fg(0xFF), pw - 2.0 * INSET);
+                        ui.text_wrap(
+                            x + INSET,
+                            y + 34.0,
+                            "A barra de tarefas do Windows será restaurada e o desinstalador será iniciado.",
+                            11.5,
+                            400,
+                            fg_muted(0xE0),
+                            pw - 2.0 * INSET,
+                        );
+                        let row_y = y + 70.0;
+                        ui.text_mid(x + INSET, row_y + 12.0, "Limpar dados e configurações", 12.5, 500, fg(0xF5), pw - 84.0);
+                        ui.switch(ID_UNINSTALL_WIPE, x + pw - INSET - 36.0, row_y + 2.0, self.uninstall_wipe_data);
+                        ui.text_wrap(
+                            x + INSET,
+                            row_y + 26.0,
+                            "Remove config.json, notas e tarefas (para instalação limpa).",
+                            10.5,
+                            400,
+                            fg_muted(0xB8),
+                            pw - 2.0 * INSET,
+                        );
+                        let by = y + card_h - 38.0;
+                        let ubw = (pw - 2.0 * INSET - 10.0) / 2.0;
+                        button(ui, ID_UNINSTALL_CANCEL, x + INSET, by, ubw, "Cancelar", false);
+                        button_red(ui, ID_UNINSTALL_CONFIRM, x + INSET + ubw + 10.0, by, ubw, "Desinstalar");
+                        y += card_h + 12.0;
+                    }
                 }
                 _ => {}
             }
@@ -2202,9 +2253,26 @@ impl Content for Settings {
                     self.back_stack.push(self.pane);
                     self.pane = next;
                     self.scroll = 0.0;
+                    self.confirm_uninstall = false;
                 }
             }
             ID_RESTART => push(Ev::Settings(Change::Restart)),
+            ID_UNINSTALL_OPEN => {
+                self.confirm_uninstall = true;
+                self.uninstall_wipe_data = false;
+            }
+            ID_UNINSTALL_WIPE => {
+                self.uninstall_wipe_data = !self.uninstall_wipe_data;
+            }
+            ID_UNINSTALL_CANCEL => {
+                self.confirm_uninstall = false;
+            }
+            ID_UNINSTALL_CONFIRM => {
+                let wipe = self.uninstall_wipe_data;
+                self.confirm_uninstall = false;
+                push(Ev::Settings(Change::Uninstall { wipe_data: wipe }));
+                return Cmd::Close;
+            }
             ID_REMAP_ADD => {
                 if self.cfg.key_remaps.len() < 32 {
                     self.cfg.key_remaps.push(config::KeyRemap::default());
@@ -2296,6 +2364,7 @@ impl Content for Settings {
                     self.fwd_stack.clear();
                     self.pane = next;
                     self.scroll = 0.0;
+                    self.confirm_uninstall = false;
                     if self.remap_capture.take().is_some() {
                         crate::winkey::stop_capture();
                     }
