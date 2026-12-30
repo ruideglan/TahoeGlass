@@ -2073,6 +2073,7 @@ impl Dock {
             Settings,
             Launchpad,
             OpenTrash,
+            CenterFinder,
             EmptyTrash,
             Activate(HWND),
             Launch,
@@ -2172,6 +2173,9 @@ impl Dock {
                     } else if it.launch.is_some() {
                         add(Entry::item("Open"), Some(Do::Launch));
                     }
+                    if it.launch.as_deref().is_some_and(|l| l == "goldenglass:finder" || Self::is_default_finder_spec(l)) {
+                        add(Entry::item("Mover para o centro"), Some(Do::CenterFinder));
+                    }
                     if it.wins.len() >= 2 {
                         add(Entry::item("Show All Windows"), Some(Do::ShowAll));
                         add(Entry::item("Minimize All"), Some(Do::MinimizeAll));
@@ -2218,6 +2222,7 @@ impl Dock {
             Do::Settings => return Some(Act::OpenSettings),
             Do::Launchpad => return Some(Act::OpenLaunchpad),
             Do::OpenTrash => crate::finder::open_trash(self.hwnd),
+            Do::CenterFinder => crate::finder::center_in_view(),
             Do::EmptyTrash => {
                 unsafe {
                     let _ = SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), 0);

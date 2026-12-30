@@ -902,14 +902,142 @@ impl State {
     }
 }
 
+fn work_area_at(x: i32, y: i32) -> windows::Win32::Foundation::RECT {
+    unsafe {
+        let pt = windows::Win32::Foundation::POINT { x, y };
+        let hm = windows::Win32::Graphics::Gdi::MonitorFromPoint(pt, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);
+        let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO {
+            cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if windows::Win32::Graphics::Gdi::GetMonitorInfoW(hm, &mut mi).as_bool() {
+            mi.rcWork
+        } else {
+            windows::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN),
+                bottom: GetSystemMetrics(SM_CYSCREEN),
+            }
+        }
+    }
+}
+
+/// Minimum window `y` so the visible Finder title bar never goes behind the top menu bar.
+fn min_top_y(x: i32, y: i32, dpi: f64) -> i32 {
+    let wa = work_area_at(x, y);
+    wa.top - (MARGIN * dpi as f32).round() as i32
+}
+
+/// Restore Finder (if minimized), center it cleanly inside the active monitor's work area,
+/// bring it to front, and notify the top menu bar immediately.
+pub fn center_in_view() {
+    let (wa, dpi) = crate::display::cursor_work_area();
+    let mut target_hwnd = None;
+    STATE.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            let s = dpi as f32;
+            st.dpi = dpi;
+            st.maximized = false;
+            let wa_w = (wa.right - wa.left) as f32 / s;
+            let wa_h = (wa.bottom - wa.top) as f32 / s;
+            st.w = DEFAULT_W.min(wa_w - 32.0).max(760.0);
+            st.h = DEFAULT_H.min(wa_h - 32.0).max(480.0);
+            let pw = ((st.w + 2.0 * MARGIN) * s).ceil() as i32;
+            let ph = ((st.h + 2.0 * MARGIN) * s).ceil() as i32;
+            let margin_px = (MARGIN * s).round() as i32;
+            st.x = wa.left + ((wa.right - wa.left) - pw) / 2;
+            st.y = (wa.top + ((wa.bottom - wa.top) - ph) / 2).max(wa.top - margin_px);
+            target_hwnd = Some((st.hwnd, st.x, st.y, pw, ph));
+        }
+    });
+    if let Some((hwnd, x, y, pw, ph)) = target_hwnd {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetWindowPos(hwnd, HWND::default(), x, y, pw, ph, SWP_NOZORDER | SWP_SHOWWINDOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        render();
+        crate::push(crate::Ev::Foreground(hwnd.0 as isize));
+    } else {
+        open(HWND::default(), None);
+    }
+}
+
+pub fn minimize_window() {
+    let h = FINDER_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if h != 0 {
+        unsafe {
+            let _ = ShowWindow(HWND(h as *mut _), SW_MINIMIZE);
+        }
+    }
+}
+
+pub fn close_window() {
+    close_win();
+}
+
+pub fn toggle_zoom() {
+    let mut changed = false;
+    STATE.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            if st.maximized {
+                let (ox, oy, ow, oh) = st.saved_rect;
+                st.x = ox;
+                st.y = oy;
+                st.w = ow;
+                st.h = oh;
+                st.maximized = false;
+            } else {
+                st.saved_rect = (st.x, st.y, st.w, st.h);
+                let wa = work_area_at(st.x + 40, st.y + 40);
+                let s = st.dpi as f32;
+                let margin_px = (MARGIN * s).round() as i32;
+                st.x = wa.left - margin_px;
+                st.y = wa.top - margin_px;
+                st.w = ((wa.right - wa.left) as f32 / s).max(760.0);
+                st.h = ((wa.bottom - wa.top) as f32 / s).max(480.0);
+                st.maximized = true;
+            }
+            changed = true;
+        }
+    });
+    if changed {
+        render();
+    }
+}
+
+pub fn snap_half(left: bool) {
+    let mut changed = false;
+    STATE.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            let wa = work_area_at(st.x + 40, st.y + 40);
+            let s = st.dpi as f32;
+            let margin_px = (MARGIN * s).round() as i32;
+            let half_w = (wa.right - wa.left) / 2;
+            st.maximized = false;
+            st.x = if left { wa.left - margin_px } else { wa.left + half_w - margin_px };
+            st.y = wa.top - margin_px;
+            st.w = (half_w as f32 / s).max(480.0);
+            st.h = ((wa.bottom - wa.top) as f32 / s).max(420.0);
+            changed = true;
+        }
+    });
+    if changed {
+        render();
+    }
+}
+
 pub fn open(owner: HWND, start_path: Option<PathBuf>) {
     let existing = STATE.with(|s| s.borrow().as_ref().map(|st| st.hwnd));
     if existing.is_some() && start_path.is_none() {
         let h = existing.unwrap();
         unsafe {
-            let _ = ShowWindow(h, SW_SHOW);
+            let _ = ShowWindow(h, SW_RESTORE);
             let _ = SetForegroundWindow(h);
         }
+        // Keep top menu bar in sync with Finder even if Windows skips EVENT_SYSTEM_FOREGROUND for same-PID windows.
+        crate::push(crate::Ev::Foreground(h.0 as isize));
         return;
     }
     open_location(owner, Location::Path(start_path.unwrap_or_else(|| user_dir("Documents"))));
@@ -929,20 +1057,24 @@ fn open_location(_owner: HWND, initial: Location) {
         });
         render();
         unsafe {
-            let _ = ShowWindow(h, SW_SHOW);
+            let _ = ShowWindow(h, SW_RESTORE);
             let _ = SetForegroundWindow(h);
         }
+        crate::push(crate::Ev::Foreground(h.0 as isize));
         return;
     }
 
-    let (sw, sh, dpi) = crate::dock::primary_screen();
-    let w = DEFAULT_W.min(sw as f32 - 48.0).max(760.0);
-    let h = DEFAULT_H.min(sh as f32 - 80.0).max(480.0);
+    let (wa, dpi) = crate::display::cursor_work_area();
     let s = dpi as f32;
+    let wa_w = (wa.right - wa.left) as f32 / s;
+    let wa_h = (wa.bottom - wa.top) as f32 / s;
+    let w = DEFAULT_W.min(wa_w - 32.0).max(760.0);
+    let h = DEFAULT_H.min(wa_h - 32.0).max(480.0);
     let pw = ((w + 2.0 * MARGIN) * s).ceil() as i32;
     let ph = ((h + 2.0 * MARGIN) * s).ceil() as i32;
-    let x = ((sw * dpi) as i32 - pw) / 2;
-    let y = ((sh * dpi) as i32 - ph) / 2;
+    let margin_px = (MARGIN * s).round() as i32;
+    let x = wa.left + ((wa.right - wa.left) - pw) / 2;
+    let y = (wa.top + ((wa.bottom - wa.top) - ph) / 2).max(wa.top - margin_px);
 
     let dark = crate::config::Config::load().is_dark(crate::sysctl::dark());
 
@@ -1021,6 +1153,7 @@ fn open_location(_owner: HWND, initial: Location) {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
     }
+    crate::push(crate::Ev::Foreground(hwnd.0 as isize));
 }
 
 fn close_win() {
@@ -1541,11 +1674,13 @@ fn handle_click(id: u32, sx: i32, sy: i32) {
                     st.maximized = false;
                 } else {
                     st.saved_rect = (st.x, st.y, st.w, st.h);
-                    let (sw, sh, _) = crate::dock::primary_screen();
-                    st.x = 0;
-                    st.y = 28;
-                    st.w = sw as f32 - 32.0;
-                    st.h = sh as f32 - 120.0;
+                    let wa = work_area_at(st.x + 40, st.y + 40);
+                    let s = st.dpi as f32;
+                    let margin_px = (MARGIN * s).round() as i32;
+                    st.x = wa.left - margin_px;
+                    st.y = wa.top - margin_px;
+                    st.w = ((wa.right - wa.left) as f32 / s).max(760.0);
+                    st.h = ((wa.bottom - wa.top) as f32 / s).max(480.0);
                     st.maximized = true;
                 }
             }
@@ -1919,8 +2054,11 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 if let Some((sx0, sy0, wx0, wy0)) = st.dragging {
                     let mut pt = windows::Win32::Foundation::POINT::default();
                     let _ = unsafe { GetCursorPos(&mut pt) };
-                    st.x = wx0 + (pt.x - sx0);
-                    st.y = wy0 + (pt.y - sy0);
+                    let nx = wx0 + (pt.x - sx0);
+                    let ny = wy0 + (pt.y - sy0);
+                    let min_y = min_top_y(pt.x, pt.y, st.dpi);
+                    st.x = nx;
+                    st.y = ny.max(min_y);
                     moved = true;
                     return;
                 }
@@ -2147,6 +2285,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 render();
             }
             LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            if (wp.0 & 0xFFFF) != 0 {
+                crate::push(crate::Ev::Foreground(hwnd.0 as isize));
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }

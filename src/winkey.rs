@@ -37,7 +37,7 @@ static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
 static HELD: AtomicBool = AtomicBool::new(false);
 /// another key went down while Win was down
 static COMBO: AtomicBool = AtomicBool::new(false);
-/// bitmask of currently held modifiers (bit0=LCtrl, bit1=RCtrl, bit2=LAlt, bit3=RAlt, bit4=LShift, bit5=RShift, bit6=LWin, bit7=RWin)
+/// bitmask of currently held modifiers (legacy fallback; real hardware state is read via GetAsyncKeyState)
 static MOD_BITS: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Clone)]
@@ -51,7 +51,7 @@ struct CompiledRemap {
 static REMAPS: OnceLock<Mutex<Vec<CompiledRemap>>> = OnceLock::new();
 static PENDING_ACTIONS: OnceLock<Mutex<Vec<(String, String)>>> = OnceLock::new();
 static CAPTURED: OnceLock<Mutex<Option<(u16, u8, String)>>> = OnceLock::new();
-static SWALLOWED: OnceLock<Mutex<Vec<u16>>> = OnceLock::new();
+static SWALLOWED: OnceLock<Mutex<Vec<(u16, std::time::Instant)>>> = OnceLock::new();
 
 fn remaps_cell() -> &'static Mutex<Vec<CompiledRemap>> {
     REMAPS.get_or_init(|| Mutex::new(Vec::new()))
@@ -65,8 +65,33 @@ fn captured_cell() -> &'static Mutex<Option<(u16, u8, String)>> {
     CAPTURED.get_or_init(|| Mutex::new(None))
 }
 
-fn swallowed_cell() -> &'static Mutex<Vec<u16>> {
+fn swallowed_cell() -> &'static Mutex<Vec<(u16, std::time::Instant)>> {
     SWALLOWED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+unsafe fn key_down_now(vk: VIRTUAL_KEY) -> bool {
+    (GetAsyncKeyState(vk.0 as i32) as u16) & 0x8000 != 0
+}
+
+/// Read the real hardware modifier state directly from Windows so a dropped key-up
+/// (UAC, Win+L, RDP, sleep, Bluetooth glitch) can NEVER leave a modifier stuck.
+unsafe fn real_mods(current_vk: u16, current_down: bool) -> (u8, bool) {
+    let lctrl = if current_vk == VK_LCONTROL.0 { current_down } else { key_down_now(VK_LCONTROL) };
+    let rctrl = if current_vk == VK_RCONTROL.0 { current_down } else { key_down_now(VK_RCONTROL) };
+    let lalt = if current_vk == VK_LMENU.0 { current_down } else { key_down_now(VK_LMENU) };
+    let ralt = if current_vk == VK_RMENU.0 { current_down } else { key_down_now(VK_RMENU) };
+    let lshift = if current_vk == VK_LSHIFT.0 { current_down } else { key_down_now(VK_LSHIFT) };
+    let rshift = if current_vk == VK_RSHIFT.0 { current_down } else { key_down_now(VK_RSHIFT) };
+    let lwin = if current_vk == VK_LWIN.0 { current_down } else { key_down_now(VK_LWIN) };
+    let rwin = if current_vk == VK_RWIN.0 { current_down } else { key_down_now(VK_RWIN) };
+    let mut m = 0u8;
+    if lctrl || rctrl { m |= MOD_CTRL; }
+    if lalt || ralt { m |= MOD_ALT; }
+    if lshift || rshift { m |= MOD_SHIFT; }
+    if lwin || rwin { m |= MOD_WIN; }
+    // AltGr on ABNT2/international keyboards reports LCtrl + RAlt simultaneously without Win.
+    let is_altgr = lctrl && ralt && !lwin && !rwin;
+    (m, is_altgr)
 }
 
 fn ensure_installed() {
@@ -333,12 +358,14 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             MOD_BITS.fetch_and(!mb, Ordering::Relaxed);
         }
     }
-    let mods = collapse_mods(MOD_BITS.load(Ordering::Relaxed));
+    let (mods, is_altgr) = real_mods(vk, down);
+    let now = std::time::Instant::now();
 
-    // Swallow matching key-up for any key whose key-down we intercepted.
+    // Swallow matching key-up for any key whose key-down we intercepted (expire stale entries after 500 ms).
     if up {
         if let Ok(mut sw) = swallowed_cell().try_lock() {
-            if let Some(pos) = sw.iter().position(|&x| x == vk) {
+            sw.retain(|&(_, ts)| now.duration_since(ts).as_millis() <= 500);
+            if let Some(pos) = sw.iter().position(|&(x, _)| x == vk) {
                 sw.swap_remove(pos);
                 return LRESULT(1);
             }
@@ -359,10 +386,15 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             }
         }
         if let Ok(mut sw) = swallowed_cell().try_lock() {
-            sw.push(vk);
+            sw.push((vk, now));
         }
         let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_CAPTURE_DONE), LPARAM(0));
         return LRESULT(1);
+    }
+
+    // Never interfere with AltGr combinations (ABNT2/international keyboards).
+    if is_altgr {
+        return CallNextHookEx(HHOOK::default(), code, wp, lp);
     }
 
     // 2. User-defined remaps (only on non-modifier key down).
@@ -381,7 +413,7 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
                 q.push((action, target));
             }
             if let Ok(mut sw) = swallowed_cell().try_lock() {
-                sw.push(vk);
+                sw.push((vk, now));
             }
             let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_REMAP_FIRE), LPARAM(0));
             return LRESULT(1);
@@ -392,7 +424,7 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     if down && mb == 0 && vk == 0x45 && mods == MOD_WIN {
         cancel_win_menu();
         if let Ok(mut sw) = swallowed_cell().try_lock() {
-            sw.push(vk);
+            sw.push((vk, now));
         }
         let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_FINDER_WIN), LPARAM(0));
         return LRESULT(1);
@@ -400,7 +432,7 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
 
     // 3. Lone Win-tap -> Spotlight.
     let win = vk == VK_LWIN.0 || vk == VK_RWIN.0;
-    if want_win && step(win, down) {
+    if want_win && step(win, down) && (mods & !MOD_WIN == 0) {
         let ext = if (k.flags.0 & LLKHF_EXTENDED.0) != 0 { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
         let inputs = [
             key_input(0xE8, 0, KEYBD_EVENT_FLAGS(0)),

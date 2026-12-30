@@ -808,6 +808,13 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     if !active {
         return CallNextHookEx(HHOOK::default(), code, wp, lp);
     }
+    // If Alt is no longer physically held (dropped WM_KEYUP after UAC, Win+L, RDP, etc.),
+    // immediately release the switcher so ESC / arrows / Enter / Q / H never stay swallowed.
+    if !alt {
+        ACTIVE.store(false, Ordering::Relaxed);
+        post(WM_SW_COMMIT, 0);
+        return CallNextHookEx(HHOOK::default(), code, wp, lp);
+    }
     if !is_down && (vk == VK_LMENU.0 || vk == VK_RMENU.0 || vk == VK_MENU.0) {
         ACTIVE.store(false, Ordering::Relaxed);
         post(WM_SW_COMMIT, 0);

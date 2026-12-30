@@ -1372,15 +1372,21 @@ impl MenuBar {
                 (Entry::item("Zoom Out").icon('\u{E71F}').gesture("Ctrl+-"), Do::Keys(&[VK_CONTROL, 0xBD])),
                 (Entry::item("Actual Size").icon('\u{E7E7}').gesture("Ctrl+0"), Do::Keys(&[VK_CONTROL, b'0'])),
             ]),
-            Item::Menu("Window") => split(vec![
-                (Entry::item("Minimize").icon('\u{E921}').gesture("Win+↓"), Do::Minimize),
-                (Entry::item("Zoom").icon('\u{E922}'), Do::Zoom),
-                (Entry::Sep, Do::None),
-                (Entry::item("Move to Left Half").icon('\u{E76B}').gesture("Win+←"), Do::Keys(&[VK_LWIN, 0x25])),
-                (Entry::item("Move to Right Half").icon('\u{E76C}').gesture("Win+→"), Do::Keys(&[VK_LWIN, 0x27])),
-                (Entry::Sep, Do::None),
-                (Entry::item("Mission Control").icon('\u{E7F4}').gesture("Win+Tab"), Do::KeysNow(&[VK_LWIN, 0x09])),
-            ]),
+            Item::Menu("Window") => {
+                let mut rows = vec![
+                    (Entry::item("Minimize").icon('\u{E921}').gesture("Win+↓"), Do::Minimize),
+                    (Entry::item("Zoom").icon('\u{E922}'), Do::Zoom),
+                    (Entry::Sep, Do::None),
+                    (Entry::item("Move to Left Half").icon('\u{E76B}').gesture("Win+←"), Do::Keys(&[VK_LWIN, 0x25])),
+                    (Entry::item("Move to Right Half").icon('\u{E76C}').gesture("Win+→"), Do::Keys(&[VK_LWIN, 0x27])),
+                ];
+                if crate::finder::is_window(self.target) {
+                    rows.push((Entry::item("Centralizar na Tela").icon('\u{E753}'), Do::CenterFinder));
+                }
+                rows.push((Entry::Sep, Do::None));
+                rows.push((Entry::item("Mission Control").icon('\u{E7F4}').gesture("Win+Tab"), Do::KeysNow(&[VK_LWIN, 0x09])));
+                split(rows)
+            }
             Item::Menu(_) => split(vec![
                 (Entry::item(crate::i18n::fill("{} Help", &app)).icon('\u{E897}').gesture("F1"), Do::Keys(&[0x70])),
                 (Entry::item("Windows Tips").icon('\u{E82F}'), Do::Launch("ms-get-started:")),
@@ -1437,6 +1443,24 @@ impl MenuBar {
         match d {
             Do::None => {}
             Do::Keys(k) => {
+                // Native Finder runs inside our own process and ignores synthetic Win+Arrows / generic menu shortcuts.
+                if crate::finder::is_window(self.target) {
+                    match k {
+                        &[VK_LWIN, 0x25] => {
+                            crate::finder::snap_half(true);
+                            return None;
+                        }
+                        &[VK_LWIN, 0x27] => {
+                            crate::finder::snap_half(false);
+                            return None;
+                        }
+                        &[VK_CONTROL, b'N'] => {
+                            crate::finder::open(self.hwnd, None);
+                            return None;
+                        }
+                        _ => {}
+                    }
+                }
                 // hand focus back to the app the user was in, then send it the shortcut
                 if self.target_ok() {
                     shell::activate(self.target);
@@ -1446,8 +1470,23 @@ impl MenuBar {
             }
             Do::KeysNow(k) => key(k),
             Do::Launch(t) => shell::launch(t),
+            Do::CenterFinder => crate::finder::center_in_view(),
             Do::HideApp | Do::QuitApp | Do::HideOthers => {
-                if self.target_ok() {
+                if crate::finder::is_window(self.target) {
+                    match d {
+                        Do::HideApp => crate::finder::minimize_window(),
+                        Do::QuitApp => crate::finder::close_window(),
+                        Do::HideOthers => {
+                            let me = std::process::id();
+                            for w in self.shell.app_windows() {
+                                if w.pid != me {
+                                    shell::minimize(w.hwnd);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if self.target_ok() {
                     let pid = shell::window_pid(self.target);
                     for w in self.shell.app_windows() {
                         match d {
@@ -1460,17 +1499,23 @@ impl MenuBar {
                 }
             }
             Do::CloseWindow => {
-                if self.target_ok() {
+                if crate::finder::is_window(self.target) {
+                    crate::finder::close_window();
+                } else if self.target_ok() {
                     shell::close(self.target);
                 }
             }
             Do::Minimize => {
-                if self.target_ok() {
+                if crate::finder::is_window(self.target) {
+                    crate::finder::minimize_window();
+                } else if self.target_ok() {
                     shell::minimize(self.target);
                 }
             }
             Do::Zoom => {
-                if self.target_ok() {
+                if crate::finder::is_window(self.target) {
+                    crate::finder::toggle_zoom();
+                } else if self.target_ok() {
                     let cmd = if unsafe { IsZoomed(self.target) }.as_bool() { SC_RESTORE } else { SC_MAXIMIZE };
                     unsafe {
                         let _ = PostMessageW(self.target, WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0));
@@ -1967,6 +2012,7 @@ enum Do {
     CloseWindow,
     Minimize,
     Zoom,
+    CenterFinder,
     Sleep,
     Restart,
     RestartApp,
