@@ -967,6 +967,8 @@ impl Dock {
             || old.dock_batteries != self.cfg.dock_batteries
             || old.dock_clock != self.cfg.dock_clock
             || old.dock_clock_show_text != self.cfg.dock_clock_show_text
+            || old.dock_clock_blocks != self.cfg.dock_clock_blocks
+            || old.dock_finder != self.cfg.dock_finder
             || old.dock_notes != self.cfg.dock_notes
             || old.dock_tasks != self.cfg.dock_tasks
             || old.dock_taskmgr != self.cfg.dock_taskmgr
@@ -1543,17 +1545,22 @@ impl Dock {
         let dark = self.cfg.is_dark(crate::sysctl::dark());
         let px = self.icon_px();
         if self.cfg.dock_clock != "off" {
-            let wide_clk = !self.edge().vertical() && self.cfg.dock_clock_show_text && self.cfg.dock_clock != "analog";
+            let blocks = if !self.edge().vertical() && self.cfg.dock_clock != "analog" {
+                self.cfg.dock_clock_blocks.clamp(1, 3)
+            } else {
+                1
+            };
             let mut clk = old.remove("dock_clock").unwrap_or_else(|| {
                 let mut c = Item::new("dock_clock".into(), "Relógio".into(), None, 1.0);
                 c.launch = Some("ms-clock:".into());
                 c
             });
-            clk.wide = if wide_clk { 2.0 } else { 1.0 };
-            clk.icon = crate::dock_extras::clock_icon_wide(px, &self.cfg.dock_clock, dark, self.cfg.dock_clock_show_text, wide_clk).map(Rc::new);
+            clk.wide = blocks as f64;
+            clk.icon = crate::dock_extras::clock_icon_blocks(px, &self.cfg.dock_clock, dark, self.cfg.dock_clock_show_text, blocks).map(Rc::new);
             next.push(clk);
         }
-        let quick_defs: [(bool, &str, &str, &str); 6] = [
+        let quick_defs: [(bool, &str, &str, &str); 7] = [
+            (self.cfg.dock_finder, "quick_finder", "Finder", "goldenglass:finder"),
             (self.cfg.dock_notes, "quick_notes", "Notas", "goldenglass:notes"),
             (self.cfg.dock_tasks, "quick_tasks", "Tarefas", "goldenglass:tasks"),
             (self.cfg.dock_taskmgr, "quick_taskmgr", "Gerenciador de Tarefas", "taskmgr.exe"),
@@ -1925,6 +1932,12 @@ impl Dock {
             self.wake();
             return true;
         }
+        if l == "goldenglass:finder" {
+            crate::finder::open(self.hwnd, None);
+            it.bounce_t = 0.001;
+            self.wake();
+            return true;
+        }
         if l == "goldenglass:notes" {
             crate::notes_app::open(self.hwnd);
             it.bounce_t = 0.001;
@@ -1955,7 +1968,7 @@ impl Dock {
         self.wake();
         let it = &mut self.items[i];
         if it.trash {
-            shell::launch(TRASH);
+            crate::finder::open_trash(self.hwnd);
             return None;
         }
         if it.stack {
@@ -2204,7 +2217,7 @@ impl Dock {
             Do::QuitDock => return Some(Act::Quit),
             Do::Settings => return Some(Act::OpenSettings),
             Do::Launchpad => return Some(Act::OpenLaunchpad),
-            Do::OpenTrash => shell::launch(TRASH),
+            Do::OpenTrash => crate::finder::open_trash(self.hwnd),
             Do::EmptyTrash => {
                 unsafe {
                     let _ = SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), 0);
@@ -2218,7 +2231,7 @@ impl Dock {
                     return Some(Act::OpenLaunchpad);
                 }
                 if let Some(l) = self.items[i].launch.clone() {
-                    if Self::is_default_finder_spec(&l) {
+                    if Self::is_default_finder_spec(&l) || l == "goldenglass:finder" {
                         crate::finder::open(self.hwnd, None);
                     } else if self.items[i].folder {
                         crate::finder::open(self.hwnd, Some(std::path::PathBuf::from(&l)));

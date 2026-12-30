@@ -99,7 +99,10 @@ pub enum Key {
     DockClock,
     /// Show day/date text on the live Dock clock
     DockClockShowText,
+    /// Width of the digital Dock clock in blocks (1, 2, or 3)
+    DockClockBlocks,
     /// Optional quick-action tiles in the Dock
+    DockFinder,
     DockNotes,
     DockTasks,
     DockTaskMgr,
@@ -330,6 +333,13 @@ pub fn apply(c: &mut Config, k: Key, v: f64) -> bool {
             c.dock_clock = s.into();
             return changed;
         }
+        Key::DockClockBlocks => {
+            let blk = (v.round() as u32 + 1).clamp(1, 3);
+            let changed = c.dock_clock_blocks != blk;
+            c.dock_clock_blocks = blk;
+            return changed;
+        }
+        Key::DockFinder => Some(&mut c.dock_finder),
         Key::DockNotes => Some(&mut c.dock_notes),
         Key::DockTasks => Some(&mut c.dock_tasks),
         Key::DockTaskMgr => Some(&mut c.dock_taskmgr),
@@ -607,8 +617,10 @@ fn pane_groups(p: usize, c: &Config) -> Vec<(&'static str, Vec<Row>)> {
             let mut clk = Vec::new();
             if c.dock_clock != "off" && c.dock_clock != "analog" {
                 clk.push(Row::Switch(Key::DockClockShowText, "Exibir dia/data no relógio"));
+                clk.push(Row::Choice(Key::DockClockBlocks, "Espaço do relógio na Dock", &["1 bloco", "2 blocos", "3 blocos"]));
             }
             clk.extend([
+                Row::Switch(Key::DockFinder, "Finder na Dock"),
                 Row::Switch(Key::DockNotes, "Notas rápidas na Dock"),
                 Row::Switch(Key::DockTasks, "Tarefas na Dock"),
                 Row::Switch(Key::DockTaskMgr, "Monitor / Gerenciador de Tarefas"),
@@ -1075,6 +1087,8 @@ fn value_of(c: &Config, k: Key) -> f64 {
         Key::MenuPosIsland => config::BAR_SIDES.iter().position(|l| *l == c.menu_pos_island).unwrap_or(1) as f64,
         Key::DockClock => config::DOCK_CLOCKS.iter().position(|l| *l == c.dock_clock).unwrap_or(0) as f64,
         Key::DockClockShowText => b(c.dock_clock_show_text),
+        Key::DockClockBlocks => (c.dock_clock_blocks.clamp(1, 3) - 1) as f64,
+        Key::DockFinder => b(c.dock_finder),
         Key::DockNotes => b(c.dock_notes),
         Key::DockTasks => b(c.dock_tasks),
         Key::DockTaskMgr => b(c.dock_taskmgr),
@@ -1128,7 +1142,7 @@ const ALL: [Key; 68] = [
     Key::FullscreenReveal, Key::WindowPreview, Key::WindowDots, Key::ClickCycles, Key::MenuBarFullscreen,
     Key::Appearance, Key::ControlCenterScale, Key::MenuTaskMgr, Key::DynamicIsland, Key::MenuClockFormat,
     Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
-    Key::DockClock, Key::DockClockShowText, Key::DockNotes, Key::DockTasks, Key::DockTaskMgr, Key::DockCalc, Key::DockTerminal, Key::DockSnip,
+    Key::DockClock, Key::DockClockShowText, Key::DockClockBlocks, Key::DockFinder, Key::DockNotes, Key::DockTasks, Key::DockTaskMgr, Key::DockCalc, Key::DockTerminal, Key::DockSnip,
 ];
 
 fn id_of(k: Key) -> u32 {
@@ -1611,35 +1625,47 @@ impl Content for Settings {
                     y += bh + 14.0;
                 }
                 1 => {
-                    // Visual miniature previews for the Dock Clock style (instead of text list)
+                    // Visual miniature previews for the Dock Clock style (faithful to the selected 1/2/3-block aspect ratio)
+                    let blk = self.cfg.dock_clock_blocks.clamp(1, 3);
                     ui.text(x + 4.0, y, "ESTILO DO RELÓGIO NA DOCK", 11.0, 600, fg_muted(0xD8), pw - 8.0);
                     y += 18.0;
-                    let n = config::DOCK_CLOCKS.len();
+                    let cols = 3usize;
                     let gap = 8.0;
-                    let tw = (pw - gap * (n as f32 - 1.0)) / n as f32;
-                    let th = 54.0;
+                    let tw = (pw - gap * (cols as f32 - 1.0)) / cols as f32;
+                    let th = 58.0;
+                    let rows = (config::DOCK_CLOCKS.len() + cols - 1) / cols;
                     for (i, &style) in config::DOCK_CLOCKS.iter().enumerate() {
-                        let tx = x + i as f32 * (tw + gap);
+                        let col = i % cols;
+                        let row = i / cols;
+                        let tx = x + col as f32 * (tw + gap);
+                        let ty = y + row as f32 * (th + gap);
                         let sel = self.cfg.dock_clock == style;
-                        let hov = ui.hit(ID_DOCK_CLOCK_TILE + i as u32, tx, y, tw, th);
+                        let hov = ui.hit(ID_DOCK_CLOCK_TILE + i as u32, tx, ty, tw, th);
                         let bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF2, 0xF3, 0xF7, 0xFF) };
-                        ui.fill(tx, y, tw, th, 10.0, bg);
+                        ui.fill(tx, ty, tw, th, 10.0, bg);
                         if sel {
-                            ui.outline(tx, y, tw, th, 10.0, 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+                            ui.outline(tx, ty, tw, th, 10.0, 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
                         } else if hov {
-                            ui.outline(tx, y, tw, th, 10.0, 1.0, if dark { white(0x38) } else { (0, 0, 0, 0x24) });
+                            ui.outline(tx, ty, tw, th, 10.0, 1.0, if dark { white(0x38) } else { (0, 0, 0, 0x24) });
                         }
                         let cx = tx + tw / 2.0;
-                        let cy = y + th / 2.0;
+                        let cy = ty + th / 2.0;
                         if style == "off" {
-                            ui.outline(cx - 10.0, cy - 10.0, 20.0, 20.0, 10.0, 1.6, fg_muted(0x88));
-                            ui.line(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0, 1.6, fg_muted(0x88));
-                        } else if let Some(pv) = crate::dock_extras::clock_icon_ex(96, style, dark, self.cfg.dock_clock_show_text) {
-                            let isz = 40.0;
-                            ui.image_uncached(&pv, cx - isz / 2.0, cy - isz / 2.0, isz, isz);
+                            ui.outline(cx - 11.0, cy - 11.0, 22.0, 22.0, 11.0, 1.6, fg_muted(0x88));
+                            ui.line(cx - 8.0, cy + 8.0, cx + 8.0, cy - 8.0, 1.6, fg_muted(0x88));
+                        } else if let Some(pv) = crate::dock_extras::clock_icon_blocks(96, style, dark, self.cfg.dock_clock_show_text, blk) {
+                            let max_w = tw - 16.0;
+                            let max_h = th - 14.0;
+                            let aspect = pv.width() as f32 / pv.height().max(1) as f32;
+                            let (dw, dh) = if aspect > max_w / max_h {
+                                (max_w, max_w / aspect)
+                            } else {
+                                (max_h * aspect, max_h)
+                            };
+                            ui.image_uncached(&pv, cx - dw / 2.0, cy - dh / 2.0, dw, dh);
                         }
                     }
-                    y += th + 14.0;
+                    y += rows as f32 * (th + gap) + 6.0;
                 }
                 2 => {
                     // GoldenGate 27 bundled wallpapers (2 light, 2 dark)

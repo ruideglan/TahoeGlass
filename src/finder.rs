@@ -902,17 +902,32 @@ impl State {
     }
 }
 
-pub fn open(_owner: HWND, start_path: Option<PathBuf>) {
+pub fn open(owner: HWND, start_path: Option<PathBuf>) {
+    let existing = STATE.with(|s| s.borrow().as_ref().map(|st| st.hwnd));
+    if existing.is_some() && start_path.is_none() {
+        let h = existing.unwrap();
+        unsafe {
+            let _ = ShowWindow(h, SW_SHOW);
+            let _ = SetForegroundWindow(h);
+        }
+        return;
+    }
+    open_location(owner, Location::Path(start_path.unwrap_or_else(|| user_dir("Documents"))));
+}
+
+pub fn open_trash(owner: HWND) {
+    open_location(owner, Location::Trash);
+}
+
+fn open_location(_owner: HWND, initial: Location) {
     let existing = STATE.with(|s| s.borrow().as_ref().map(|st| st.hwnd));
     if let Some(h) = existing {
-        if let Some(p) = start_path {
-            STATE.with(|s| {
-                if let Some(st) = s.borrow_mut().as_mut() {
-                    st.navigate(Location::Path(p), true);
-                }
-            });
-            render();
-        }
+        STATE.with(|s| {
+            if let Some(st) = s.borrow_mut().as_mut() {
+                st.navigate(initial, true);
+            }
+        });
+        render();
         unsafe {
             let _ = ShowWindow(h, SW_SHOW);
             let _ = SetForegroundWindow(h);
@@ -964,7 +979,6 @@ pub fn open(_owner: HWND, start_path: Option<PathBuf>) {
     let Ok(hwnd) = hwnd else { return };
     FINDER_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
 
-    let initial = Location::Path(start_path.unwrap_or_else(|| user_dir("Documents")));
     let mut st = State {
         hwnd,
         dpi,

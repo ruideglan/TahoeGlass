@@ -188,7 +188,10 @@ pub struct Config {
     pub dock_clock: String,
     /// Show day/date text on the live Dock clock tile.
     pub dock_clock_show_text: bool,
+    /// Width of the digital Dock clock tile in Dock icon blocks (1, 2, or 3).
+    pub dock_clock_blocks: u32,
     /// Optional quick-action tiles in the Dock.
+    pub dock_finder: bool,
     pub dock_notes: bool,
     pub dock_tasks: bool,
     pub dock_taskmgr: bool,
@@ -504,6 +507,8 @@ impl Default for Config {
             menu_status_order: DEFAULT_STATUS_ORDER.iter().map(|s| (*s).to_string()).collect(),
             dock_clock: "off".into(),
             dock_clock_show_text: true,
+            dock_clock_blocks: 2,
+            dock_finder: false,
             dock_notes: false,
             dock_tasks: false,
             dock_taskmgr: false,
@@ -566,6 +571,7 @@ impl Config {
         b("Snow", &mut c.snow);
         b("DownloadsStack", &mut c.downloads_stack);
         b("DockBatteries", &mut c.dock_batteries);
+        b("DockFinder", &mut c.dock_finder);
         b("DockNotes", &mut c.dock_notes);
         b("DockTasks", &mut c.dock_tasks);
         b("DockTaskMgr", &mut c.dock_taskmgr);
@@ -592,6 +598,9 @@ impl Config {
         b("MenuTaskManager", &mut c.menu_task_mgr);
         b("DynamicIsland", &mut c.dynamic_island);
         b("DockClockShowText", &mut c.dock_clock_show_text);
+        if let Some(n) = v.remove("DockClockBlocks").and_then(|x| x.as_u64()) {
+            c.dock_clock_blocks = (n as u32).clamp(1, 3);
+        }
         if let Some(s) = v.remove("AirDropName").and_then(|x| x.as_str().map(String::from)) {
             c.airdrop_name = s.trim().chars().take(40).collect();
         }
@@ -825,6 +834,8 @@ impl Config {
         m.insert("MenuStatusOrder".into(), json!(self.menu_status_order));
         m.insert("DockClock".into(), json!(self.dock_clock));
         m.insert("DockClockShowText".into(), json!(self.dock_clock_show_text));
+        m.insert("DockClockBlocks".into(), json!(self.dock_clock_blocks.clamp(1, 3)));
+        m.insert("DockFinder".into(), json!(self.dock_finder));
         m.insert("DockNotes".into(), json!(self.dock_notes));
         m.insert("DockTasks".into(), json!(self.dock_tasks));
         m.insert("DockTaskMgr".into(), json!(self.dock_taskmgr));
