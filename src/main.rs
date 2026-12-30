@@ -455,7 +455,7 @@ impl App {
             };
             let dpi = self.dock.dpi;
             let cx = mon.left + (mon.right - mon.left) / 2;
-            let panel_px = (646.0 * dpi) as i32;
+            let panel_px = ((if wizard_mode { 400.0 } else { 646.0 }) * dpi) as i32;
             let cy = mon.top + ((mon.bottom - mon.top - panel_px) / 2).max(8);
             (cx, cy, dpi, None)
         };

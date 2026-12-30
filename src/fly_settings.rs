@@ -795,8 +795,10 @@ pub struct Settings {
     remap_capture: Option<usize>,
     /// index of the custom command target field currently focused for typing
     remap_focus: Option<usize>,
-    /// when true, shows a guided 10-tab setup tour bar in the header (Voltar / Pular / Continuar)
+    /// when true, shows a dedicated 2:1 guided 10-step setup wizard without the left sidebar
     wizard_mode: bool,
+    /// current step index (0..SIDEBAR_ORDER.len()) inside `wizard_mode`
+    wiz_step: usize,
 }
 
 impl Settings {
@@ -821,15 +823,18 @@ impl Settings {
             remap_capture: None,
             remap_focus: None,
             wizard_mode: false,
+            wiz_step: 0,
         }
     }
 
-    /// Enable guided 10-tab onboarding tour controls in the Settings header.
+    /// Enable dedicated 2:1 guided 10-step onboarding wizard following `SIDEBAR_ORDER`.
     pub fn set_wizard_mode(&mut self, on: bool) {
         self.wizard_mode = on;
         if on {
-            self.pane = 0;
+            self.wiz_step = 0;
+            self.pane = SIDEBAR_ORDER[0];
             self.scroll = 0.0;
+            self.confirm_uninstall = false;
             crate::launchpad::refresh();
         }
     }
@@ -1217,7 +1222,7 @@ pub(crate) fn traffic_lights(ui: &mut Ui, cy: f32) {
 
 impl Content for Settings {
     fn width(&self) -> f32 {
-        W
+        if self.wizard_mode { 800.0 } else { W }
     }
 
     fn padding(&self) -> (f32, f32) {
@@ -1233,6 +1238,9 @@ impl Content for Settings {
     }
 
     fn left_sidebar(&self) -> Option<(f32, (u8, u8, u8, u8))> {
+        if self.wizard_mode {
+            return None;
+        }
         let dark = self.cfg.is_dark(crate::sysctl::dark());
         let side_bg = if dark { (0x1E, 0x1F, 0x24, 0xC4) } else { (0xF2, 0xF1, 0xEF, 0xB8) };
         Some((SIDE_W + 36.0, side_bg))
@@ -1329,119 +1337,105 @@ impl Content for Settings {
 
         traffic_lights(ui, TITLE_H / 2.0 + 2.0);
 
-        // White frosted macOS 27 Search capsule inside sidebar
-        let sby = TITLE_H + 14.0;
-        ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 29.0);
-        if self.search_focus {
-            ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 32.0, 16.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xB8));
-        } else {
-            ui.fill(-0.6, sby - 0.6, SIDE_W + 1.2, 30.2, 15.1, if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x16) });
-        }
-        ui.fill(0.0, sby, SIDE_W, 29.0, 14.5, if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xCC) });
-        ui.glyph(12.5, sby + 14.5, '\u{E721}', 11.0, fg_muted(0xCC));
-        let query_show = if self.search.is_empty() {
-            if self.search_focus { "|" } else { "Buscar" }
-        } else {
-            self.search.as_str()
-        };
-        let qcol = if self.search.is_empty() && !self.search_focus { fg_muted(0xC8) } else { fg(0xFF) };
-        ui.text_mid(28.0, sby + 14.0, query_show, 12.5, 400, qcol, SIDE_W - 48.0);
-        if !self.search.is_empty() {
-            ui.hit(ID_SEARCH_CLEAR, SIDE_W - 23.0, sby + 4.0, 20.0, 20.0);
-            ui.text_mid(SIDE_W - 15.0, sby + 14.0, "×", 13.0, 600, fg_muted(0xE0), 0.0);
-        }
-
         let top = TITLE_H + 14.0;
-        let bottom = top + PANE_H;
-        let mut sy = sby + 42.0;
-        for (slot, &i) in SIDEBAR_ORDER.iter().enumerate() {
-            let (name, icon_id, rgb) = PANES[i];
-            if slot == 1 || slot == 7 {
-                sy += 10.0; // exact macOS System Settings section spacer
-            }
-            let row_h = 30.0;
-            let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, row_h);
-            let sel = i == self.pane;
-            if sel {
-                ui.fill(0.0, sy, SIDE_W, row_h, 8.0, (0, 122, 255, 255));
-            } else if hov {
-                ui.fill(0.0, sy, SIDE_W, row_h, 8.0, pill_bg);
-            }
-            draw_macos_icon(ui, icon_id, 7.0, sy + 4.0, 22.0, rgb);
-            ui.text_mid(37.0, sy + row_h / 2.0, t(name), 13.0, if sel { 600 } else { 400 }, if sel { white(0xFF) } else { fg(0xF0) }, SIDE_W - 44.0);
-            sy += 32.0;
-        }
+        let bottom = if self.wizard_mode { 372.0 } else { top + PANE_H };
         let due = self.restart_due();
-        if due {
-            let msg = t("Restart MacDock to apply the menu bar, widgets and Alt+Tab changes.");
-            let mh = ui.wrapped_lines(msg, 11.5, 400, SIDE_W - 8.0).len() as f32 * ui.line_h(11.5, 400);
-            ui.text_wrap(4.0, bottom - 40.0 - mh - 8.0, msg, 11.5, 400, fg(0xE0), SIDE_W - 8.0);
-            button(ui, ID_RESTART, 0.0, bottom - 30.0, SIDE_W, t("Restart MacDock"), true);
-        }
+        let (x, pw, view_y, view_h) = if self.wizard_mode {
+            // Dedicated 2:1 setup wizard layout: NO left sidebar, clean header + progress bar + footer nav
+            let wx = 4.0;
+            let wpw = cw - 8.0;
+            let (pname, icon_id, icon_rgb) = PANES[self.pane];
+            let hy = TITLE_H / 2.0 + 2.0;
 
-        // Right content pane header: show "< | >" navigation pill only once history exists
-        let x = SIDE_W + COL_GAP + 8.0;
-        let pw = cw - x;
-        let (pname, _, _) = PANES[self.pane];
-        let hy = TITLE_H / 2.0 + 2.0;
-        let can_back = !self.back_stack.is_empty();
-        let can_fwd = !self.fwd_stack.is_empty();
-        let title_max_w = if self.wizard_mode { (pw - 285.0).max(80.0) } else { pw - 8.0 };
-        if !self.wizard_mode && (can_back || can_fwd) {
-            let nav_border = if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) };
-            let nav_bg = if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xFF) };
-            ui.fill(x - 0.5, hy - 14.0, 67.0, 31.0, 15.5, (0, 0, 0, if dark { 0x30 } else { 0x0C }));
-            ui.fill(x - 0.8, hy - 15.8, 67.6, 31.6, 15.8, nav_border);
-            ui.fill(x, hy - 15.0, 66.0, 30.0, 15.0, nav_bg);
-            ui.hit(ID_BACK, x, hy - 15.0, 33.0, 30.0);
-            ui.hit(ID_FWD, x + 33.0, hy - 15.0, 33.0, 30.0);
-            ui.text_mid(x + 12.0, hy - 1.0, "‹", 19.0, 500, if can_back { fg(0xF0) } else { fg_muted(0x66) }, 0.0);
-            ui.fill(x + 33.0, hy - 8.5, 1.0, 17.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x14) });
-            ui.text_mid(x + 45.5, hy - 1.0, "›", 19.0, 500, if can_fwd { fg(0xF0) } else { fg_muted(0x66) }, 0.0);
-            ui.text_mid(x + 80.0, hy, t(pname), 19.0, 700, fg(0xFF), pw - 86.0);
+            let tx = 66.0;
+            draw_macos_icon(ui, icon_id, tx, hy - 11.0, 22.0, icon_rgb);
+            ui.text_mid(tx + 30.0, hy, t(pname), 18.0, 700, fg(0xFF), (wpw - 200.0).max(120.0));
+
+            let step_txt = format!("Passo {} de {}", self.wiz_step + 1, SIDEBAR_ORDER.len());
+            let sw = ui.text_w(&step_txt, 11.5, 600);
+            ui.text_mid(wx + wpw - sw, hy, &step_txt, 11.5, 600, fg_muted(0xD8), sw + 4.0);
+
+            // Thin macOS progress track below header
+            let prog_y = 39.0;
+            let frac = (self.wiz_step + 1) as f32 / SIDEBAR_ORDER.len() as f32;
+            ui.fill(wx, prog_y, wpw, 3.0, 1.5, if dark { white(0x1A) } else { (0, 0, 0, 0x10) });
+            ui.fill(wx, prog_y, (wpw * frac).max(16.0), 3.0, 1.5, (ACCENT.0, ACCENT.1, ACCENT.2, 235));
+
+            (wx, wpw, 52.0, 272.0)
         } else {
-            ui.text_mid(x + 2.0, hy, t(pname), 19.0, 700, fg(0xFF), title_max_w);
-        }
-        if self.wizard_mode {
-            let rx = x + pw;
-            let last = self.pane + 1 >= PANES.len();
-            let next_lbl = if last { "Concluir" } else { "Continuar ›" };
-            let next_w = 88.0;
-            let skip_w = 54.0;
-            let prev_w = 64.0;
-            let gap = 6.0;
-            let bh = 26.0;
-            let by = hy - bh / 2.0;
-
-            let nx = rx - next_w;
-            let nhov = ui.hit(ID_WIZ_NEXT, nx, by, next_w, bh);
-            ui.fill(nx, by, next_w, bh, bh / 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, if nhov { 255 } else { 235 }));
-            let ntw = ui.text_w(next_lbl, 11.5, 600);
-            ui.text_mid(nx + (next_w - ntw) / 2.0, hy, next_lbl, 11.5, 600, white(0xFF), next_w - 8.0);
-
-            let sx = nx - gap - skip_w;
-            let shov = ui.hit(ID_WIZ_SKIP, sx, by, skip_w, bh);
-            ui.fill(sx, by, skip_w, bh, bh / 2.0, if dark { white(if shov { 0x26 } else { 0x16 }) } else { (0, 0, 0, if shov { 0x14 } else { 0x0A }) });
-            let stw = ui.text_w("Pular", 11.0, 600);
-            ui.text_mid(sx + (skip_w - stw) / 2.0, hy, "Pular", 11.0, 600, fg(0xE8), skip_w - 6.0);
-
-            let px = sx - gap - prev_w;
-            if self.pane > 0 {
-                let phov = ui.hit(ID_WIZ_PREV, px, by, prev_w, bh);
-                ui.fill(px, by, prev_w, bh, bh / 2.0, if dark { white(if phov { 0x26 } else { 0x16 }) } else { (0, 0, 0, if phov { 0x14 } else { 0x0A }) });
-                let ptw = ui.text_w("‹ Voltar", 11.0, 600);
-                ui.text_mid(px + (prev_w - ptw) / 2.0, hy, "‹ Voltar", 11.0, 600, fg(0xE8), prev_w - 6.0);
+            // White frosted macOS 27 Search capsule inside sidebar
+            let sby = TITLE_H + 14.0;
+            ui.hit(ID_SEARCH, 0.0, sby, SIDE_W, 29.0);
+            if self.search_focus {
+                ui.fill(-1.5, sby - 1.5, SIDE_W + 3.0, 32.0, 16.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0xB8));
+            } else {
+                ui.fill(-0.6, sby - 0.6, SIDE_W + 1.2, 30.2, 15.1, if dark { (255, 255, 255, 0x14) } else { (0, 0, 0, 0x16) });
+            }
+            ui.fill(0.0, sby, SIDE_W, 29.0, 14.5, if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xCC) });
+            ui.glyph(12.5, sby + 14.5, '\u{E721}', 11.0, fg_muted(0xCC));
+            let query_show = if self.search.is_empty() {
+                if self.search_focus { "|" } else { "Buscar" }
+            } else {
+                self.search.as_str()
+            };
+            let qcol = if self.search.is_empty() && !self.search_focus { fg_muted(0xC8) } else { fg(0xFF) };
+            ui.text_mid(28.0, sby + 14.0, query_show, 12.5, 400, qcol, SIDE_W - 48.0);
+            if !self.search.is_empty() {
+                ui.hit(ID_SEARCH_CLEAR, SIDE_W - 23.0, sby + 4.0, 20.0, 20.0);
+                ui.text_mid(SIDE_W - 15.0, sby + 14.0, "×", 13.0, 600, fg_muted(0xE0), 0.0);
             }
 
-            let step_txt = format!("{}/{}", self.pane + 1, PANES.len());
-            let sw = ui.text_w(&step_txt, 11.0, 600);
-            let step_x = if self.pane > 0 { px - 10.0 - sw } else { sx - 10.0 - sw };
-            ui.text_mid(step_x, hy, &step_txt, 11.0, 600, fg_muted(0xCC), sw + 4.0);
-        }
+            let mut sy = sby + 42.0;
+            for (slot, &i) in SIDEBAR_ORDER.iter().enumerate() {
+                let (name, icon_id, rgb) = PANES[i];
+                if slot == 1 || slot == 7 {
+                    sy += 10.0; // exact macOS System Settings section spacer
+                }
+                let row_h = 30.0;
+                let hov = ui.hit(ID_PANE + i as u32, 0.0, sy, SIDE_W, row_h);
+                let sel = i == self.pane;
+                if sel {
+                    ui.fill(0.0, sy, SIDE_W, row_h, 8.0, (0, 122, 255, 255));
+                } else if hov {
+                    ui.fill(0.0, sy, SIDE_W, row_h, 8.0, pill_bg);
+                }
+                draw_macos_icon(ui, icon_id, 7.0, sy + 4.0, 22.0, rgb);
+                ui.text_mid(37.0, sy + row_h / 2.0, t(name), 13.0, if sel { 600 } else { 400 }, if sel { white(0xFF) } else { fg(0xF0) }, SIDE_W - 44.0);
+                sy += 32.0;
+            }
+            if due {
+                let msg = t("Restart MacDock to apply the menu bar, widgets and Alt+Tab changes.");
+                let mh = ui.wrapped_lines(msg, 11.5, 400, SIDE_W - 8.0).len() as f32 * ui.line_h(11.5, 400);
+                ui.text_wrap(4.0, bottom - 40.0 - mh - 8.0, msg, 11.5, 400, fg(0xE0), SIDE_W - 8.0);
+                button(ui, ID_RESTART, 0.0, bottom - 30.0, SIDE_W, t("Restart MacDock"), true);
+            }
 
-        // Fixed 1:1 scrollable right viewport
-        let view_y = top + 16.0;
-        let view_h = PANE_H - 16.0;
+            // Right content pane header: show "< | >" navigation pill only once history exists
+            let rx = SIDE_W + COL_GAP + 8.0;
+            let rpw = cw - rx;
+            let (pname, _, _) = PANES[self.pane];
+            let hy = TITLE_H / 2.0 + 2.0;
+            let can_back = !self.back_stack.is_empty();
+            let can_fwd = !self.fwd_stack.is_empty();
+            if can_back || can_fwd {
+                let nav_border = if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x16) };
+                let nav_bg = if dark { (255, 255, 255, 0x12) } else { (255, 255, 255, 0xFF) };
+                ui.fill(rx - 0.5, hy - 14.0, 67.0, 31.0, 15.5, (0, 0, 0, if dark { 0x30 } else { 0x0C }));
+                ui.fill(rx - 0.8, hy - 15.8, 67.6, 31.6, 15.8, nav_border);
+                ui.fill(rx, hy - 15.0, 66.0, 30.0, 15.0, nav_bg);
+                ui.hit(ID_BACK, rx, hy - 15.0, 33.0, 30.0);
+                ui.hit(ID_FWD, rx + 33.0, hy - 15.0, 33.0, 30.0);
+                ui.text_mid(rx + 12.0, hy - 1.0, "‹", 19.0, 500, if can_back { fg(0xF0) } else { fg_muted(0x66) }, 0.0);
+                ui.fill(rx + 33.0, hy - 8.5, 1.0, 17.0, 0.0, if dark { (255, 255, 255, 0x1E) } else { (0, 0, 0, 0x14) });
+                ui.text_mid(rx + 45.5, hy - 1.0, "›", 19.0, 500, if can_fwd { fg(0xF0) } else { fg_muted(0x66) }, 0.0);
+                ui.text_mid(rx + 80.0, hy, t(pname), 19.0, 700, fg(0xFF), rpw - 86.0);
+            } else {
+                ui.text_mid(rx + 2.0, hy, t(pname), 19.0, 700, fg(0xFF), rpw - 8.0);
+            }
+
+            (rx, rpw, top + 16.0, PANE_H - 16.0)
+        };
+
         let mut final_end = view_y;
         ui.layer(x - 4.0, view_y, pw + 8.0, view_h, 1.0, 1.0, [8.0, 12.0, 0.0, 0.0], |ui| {
             let mut y = view_y - self.scroll;
@@ -2014,6 +2008,62 @@ impl Content for Settings {
             ui.fill(x + pw + 7.0, thumb_y, 3.5, thumb_h, 1.75, if dark { (255, 255, 255, 0x36) } else { (0, 0, 0, 0x1E) });
         }
 
+        if self.wizard_mode {
+            // Dedicated 2:1 setup wizard footer bar
+            let sep_y = view_y + view_h + 6.0;
+            ui.fill(x, sep_y, pw, 1.0, 0.0, div_col);
+
+            let fy = sep_y + 22.0;
+            let bh = 28.0;
+            let by = fy - bh / 2.0;
+
+            if self.wiz_step > 0 {
+                let prev_w = 88.0;
+                let phov = ui.hit(ID_WIZ_PREV, x, by, prev_w, bh);
+                ui.fill(x, by, prev_w, bh, bh / 2.0, if dark { white(if phov { 0x26 } else { 0x16 }) } else { (0, 0, 0, if phov { 0x14 } else { 0x0A }) });
+                let ptw = ui.text_w("‹ Voltar", 12.0, 600);
+                ui.text_mid(x + (prev_w - ptw) / 2.0, fy, "‹ Voltar", 12.0, 600, fg(0xF0), prev_w - 8.0);
+            }
+
+            // Centered 10 step dots
+            let dot_step = 13.0;
+            let dots_w = (SIDEBAR_ORDER.len() - 1) as f32 * dot_step;
+            let dx0 = x + (pw - dots_w) / 2.0;
+            for i in 0..SIDEBAR_ORDER.len() {
+                let dx = dx0 + i as f32 * dot_step;
+                let active = i == self.wiz_step;
+                let done = i < self.wiz_step;
+                let col = if active {
+                    (ACCENT.0, ACCENT.1, ACCENT.2, 255)
+                } else if done {
+                    (ACCENT.0, ACCENT.1, ACCENT.2, 130)
+                } else if dark {
+                    white(0x36)
+                } else {
+                    (0, 0, 0, 0x24)
+                };
+                ui.circle(dx, fy, if active { 4.0 } else { 2.8 }, col);
+            }
+
+            let last = self.wiz_step + 1 >= SIDEBAR_ORDER.len();
+            let next_lbl = if last { "Concluir" } else { "Continuar ›" };
+            let next_w = 104.0;
+            let skip_w = 68.0;
+            let gap = 8.0;
+
+            let nx = x + pw - next_w;
+            let nhov = ui.hit(ID_WIZ_NEXT, nx, by, next_w, bh);
+            ui.fill(nx, by, next_w, bh, bh / 2.0, (ACCENT.0, ACCENT.1, ACCENT.2, if nhov { 255 } else { 235 }));
+            let ntw = ui.text_w(next_lbl, 12.0, 600);
+            ui.text_mid(nx + (next_w - ntw) / 2.0, fy, next_lbl, 12.0, 600, white(0xFF), next_w - 8.0);
+
+            let sx = nx - gap - skip_w;
+            let shov = ui.hit(ID_WIZ_SKIP, sx, by, skip_w, bh);
+            ui.fill(sx, by, skip_w, bh, bh / 2.0, if dark { white(if shov { 0x26 } else { 0x16 }) } else { (0, 0, 0, if shov { 0x14 } else { 0x0A }) });
+            let stw = ui.text_w("Pular", 12.0, 600);
+            ui.text_mid(sx + (skip_w - stw) / 2.0, fy, "Pular", 12.0, 600, fg(0xE8), skip_w - 8.0);
+        }
+
         bottom
     }
 
@@ -2129,7 +2179,9 @@ impl Content for Settings {
                     match Config::import_from(&path) {
                         Some(new_cfg) => {
                             self.cfg = new_cfg;
-                            self.status_msg = Some("Configuração importada! Clique em Reiniciar Golden Glass para aplicar tudo.".into());
+                            self.status_msg = Some("Backup importado! Reiniciando Golden Glass…".into());
+                            push(Ev::Settings(Change::Restart));
+                            return Cmd::Close;
                         }
                         None => {
                             self.status_msg = Some("Arquivo inválido ou ilegível.".into());
@@ -2205,9 +2257,11 @@ impl Content for Settings {
                 return Cmd::Close;
             }
             ID_WIZ_PREV => {
-                if self.pane > 0 {
-                    self.pane -= 1;
+                if self.wiz_step > 0 {
+                    self.wiz_step -= 1;
+                    self.pane = SIDEBAR_ORDER[self.wiz_step];
                     self.scroll = 0.0;
+                    self.confirm_uninstall = false;
                     if self.remap_capture.take().is_some() {
                         crate::winkey::stop_capture();
                     }
@@ -2217,11 +2271,14 @@ impl Content for Settings {
             ID_WIZ_SKIP => {
                 self.wizard_mode = false;
                 push(Ev::FinishSetup);
+                return Cmd::Close;
             }
             ID_WIZ_NEXT => {
-                if self.pane + 1 < PANES.len() {
-                    self.pane += 1;
+                if self.wiz_step + 1 < SIDEBAR_ORDER.len() {
+                    self.wiz_step += 1;
+                    self.pane = SIDEBAR_ORDER[self.wiz_step];
                     self.scroll = 0.0;
+                    self.confirm_uninstall = false;
                     if self.remap_capture.take().is_some() {
                         crate::winkey::stop_capture();
                     }
