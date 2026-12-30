@@ -57,6 +57,7 @@ pub struct SetupWizard {
     app_switcher: bool,
     secondary_docks: bool,
     update_check: bool,
+    work_area: Option<(windows::Win32::Foundation::RECT, f64)>,
 }
 
 impl SetupWizard {
@@ -77,7 +78,12 @@ impl SetupWizard {
             app_switcher: c.app_switcher,
             secondary_docks: c.secondary_docks,
             update_check: c.update_check,
+            work_area: None,
         }
+    }
+
+    pub fn set_work_area(&mut self, rect: windows::Win32::Foundation::RECT, dpi: f64) {
+        self.work_area = Some((rect, dpi));
     }
 
     fn is_dark(&self) -> bool {
@@ -163,6 +169,10 @@ impl SetupWizard {
 impl Content for SetupWizard {
     fn width(&self) -> f32 {
         WIDTH
+    }
+
+    fn centered_work_area(&self) -> Option<(windows::Win32::Foundation::RECT, f64)> {
+        self.work_area
     }
 
     fn padding(&self) -> (f32, f32) {

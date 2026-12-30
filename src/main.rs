@@ -468,19 +468,30 @@ impl App {
         self.win = Some(win);
     }
 
-    /// First-run Setup Wizard (onboarding), centred like Settings.
+    /// First-run Setup Wizard (onboarding), centered exactly on the active monitor.
     fn open_wizard(&mut self) {
         if let Some(mut w) = self.win.take() {
             w.close();
         }
         self.win_widgets = false;
         self.close_flyout();
-        let wz = fly_wizard::SetupWizard::new(self.dock.config());
-        let (top, dpi) = match self.bar.as_ref() {
-            Some(b) => (b.bottom_px() + (48.0 * b.dpi()) as i32, b.dpi()),
-            None => ((88.0 * self.dock.dpi) as i32, self.dock.dpi),
+        let mut wz = fly_wizard::SetupWizard::new(self.dock.config());
+        let mut cur = windows::Win32::Foundation::POINT::default();
+        unsafe { let _ = GetCursorPos(&mut cur); }
+        let mon = unsafe {
+            let hm = windows::Win32::Graphics::Gdi::MonitorFromPoint(cur, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);
+            let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO { cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32, ..Default::default() };
+            if windows::Win32::Graphics::Gdi::GetMonitorInfoW(hm, &mut mi).as_bool() {
+                mi.rcWork
+            } else {
+                RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+            }
         };
-        self.win = Some(flyout::Flyout::open(menubar::Extra::Settings, Box::new(wz), 0, top, dpi));
+        let dpi = self.bar.as_ref().map_or(self.dock.dpi, |b| b.dpi());
+        wz.set_work_area(mon, dpi);
+        let cx = mon.left + (mon.right - mon.left) / 2;
+        let cy = mon.top + (mon.bottom - mon.top) / 2;
+        self.win = Some(flyout::Flyout::open(menubar::Extra::Settings, Box::new(wz), cx, cy, dpi));
     }
 
     /// Edit Widgets, in the window slot Settings uses (one of the two at a time).

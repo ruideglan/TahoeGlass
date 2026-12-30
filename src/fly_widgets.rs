@@ -311,7 +311,8 @@ impl EditWidgets {
             fy += 40.0;
         }
         if notes {
-            button(ui, ID_NOTEPAD, x + INSET, fy, w - 2.0 * INSET, t("Open in Notepad"), false);
+            let lbl = if tile.kind == "notes" { "Abrir Notas" } else { t("Open in Notepad") };
+            button(ui, ID_NOTEPAD, x + INSET, fy, w - 2.0 * INSET, lbl, false);
         }
         y += h;
         y
@@ -462,7 +463,7 @@ impl Content for EditWidgets {
             ID_NOTEPAD => {
                 match self.sel.and_then(|i| self.cfg.tiles.get(i)).map(|t| t.kind.as_str()) {
                     Some("tasks") => widget_data::edit_file(&widget_data::tasks_path(), widget_data::tasks_header()),
-                    Some("notes") => widget_data::edit_file(&widget_data::notes_path(), ""),
+                    Some("notes") => crate::notes_app::open(windows::Win32::Foundation::HWND::default()),
                     _ => {}
                 }
                 false

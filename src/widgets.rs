@@ -1395,7 +1395,7 @@ impl Widgets {
             "date" | "month" => crate::shell::launch("outlookcal:"),
             "battery" => crate::shell::launch("ms-settings:batterysaver"),
             "system" => crate::shell::launch("taskmgr.exe"),
-            "notes" => widget_data::edit_file(&widget_data::notes_path(), ""),
+            "notes" => crate::notes_app::open(self.hwnd),
             "tasks" => widget_data::edit_file(&widget_data::tasks_path(), widget_data::tasks_header()),
             "weather" if !tile.text.trim().is_empty() => crate::shell::launch("bingweather:"),
             "weather" | "countdown" => crate::push(crate::Ev::Settings(crate::fly_settings::Change::EditWidgets(i))),
