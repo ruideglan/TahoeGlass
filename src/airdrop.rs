@@ -611,7 +611,7 @@ pub fn send_files_to_peer(peer_id: String, paths: Vec<PathBuf>) {
         show_completion_toast("AirDrop", "Dispositivo não está mais na rede.", false, false);
         return;
     };
-    let _ = std::thread::Builder::new().name("airdrop-send").spawn(move || {
+    let _ = std::thread::Builder::new().name("airdrop-send".into()).spawn(move || {
         let total = files.len();
         let mut ok_count = 0usize;
         let mut last_err = String::new();
