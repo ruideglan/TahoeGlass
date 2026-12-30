@@ -32,11 +32,20 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk GoldenGlass-AirDrop.apk
           sha256sum GoldenGlass-AirDrop.apk > GoldenGlass-AirDrop.apk.sha256
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: GoldenGlass-AirDrop-apk
-          retention-days: 1
-          path: |
-            android-airdrop/GoldenGlass-AirDrop.apk
-            android-airdrop/GoldenGlass-AirDrop.apk.sha256
+      - name: Publish APK to GitHub Release (prerelease)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="airdrop-apk"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          NOTES="APK Android Golden Glass AirDrop (commit ${SHORT_SHA}). Publicado como prerelease para não interferir no OTA Windows (releases/latest)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" GoldenGlass-AirDrop.apk GoldenGlass-AirDrop.apk.sha256 --clobber
+            gh release edit "$TAG" --title "Golden Glass AirDrop APK" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" GoldenGlass-AirDrop.apk GoldenGlass-AirDrop.apk.sha256 \
+              --title "Golden Glass AirDrop APK" \
+              --notes "$NOTES" \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
