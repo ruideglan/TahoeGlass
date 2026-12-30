@@ -432,7 +432,7 @@ impl App {
         };
         match act {
             Action::Close => unsafe {
-                let _ = DestroyWindow(self.hwnd);
+                let _ = PostMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
             },
             Action::Minimize => unsafe {
                 let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
@@ -479,7 +479,7 @@ impl App {
                 self.render();
             } else {
                 unsafe {
-                    let _ = DestroyWindow(self.hwnd);
+                    let _ = PostMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
             }
             return;
@@ -530,6 +530,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     app.render();
                 }
             });
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
         WM_DESTROY => {

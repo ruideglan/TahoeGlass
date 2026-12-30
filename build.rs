@@ -9,10 +9,10 @@ use embed_manifest::manifest::DpiAwareness;
 use embed_manifest::new_manifest;
 use std::{env, fs, path::PathBuf};
 
-const PRODUCT: &str = "TahoeGlass";
-const DESCRIPTION: &str = "TahoeGlass";
-const COMPANY: &str = "TahoeGlass";
-const COPYRIGHT: &str = "TahoeGlass (baseado em MacDock, MIT License).";
+const PRODUCT: &str = "Golden Glass";
+const DESCRIPTION: &str = "Golden Glass";
+const COMPANY: &str = "Golden Glass";
+const COPYRIGHT: &str = "Golden Glass (baseado em TahoeGlass / MacDock, MIT License).";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
