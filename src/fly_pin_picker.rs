@@ -1,6 +1,8 @@
 //! Standalone GoldenGate 27 Launchpad/Apps-style modal window for choosing which installed programs
 //! are pinned on the Dock, with Grid/List modes and live search.
 
+use std::time::Instant;
+
 use crate::config::Config;
 use crate::flyout::{white, Cmd, Content, Ui, ACCENT};
 use crate::fly_settings::Change;
@@ -23,6 +25,7 @@ pub struct PinPicker {
     grid: bool,
     search: String,
     search_focus: bool,
+    caret_epoch: Instant,
     scroll: f32,
     max_scroll: f32,
     dark: bool,
@@ -36,10 +39,19 @@ impl PinPicker {
             grid: true,
             search: String::new(),
             search_focus: true,
+            caret_epoch: Instant::now(),
             scroll: 0.0,
             max_scroll: 0.0,
             dark: cfg.is_dark(crate::sysctl::dark()),
         }
+    }
+
+    fn reset_caret(&mut self) {
+        self.caret_epoch = Instant::now();
+    }
+
+    fn caret_visible(&self) -> bool {
+        self.search_focus && (self.caret_epoch.elapsed().as_millis() / 530) % 2 == 0
     }
 
     pub fn sync_pinned(&mut self, pins: Vec<String>) {
@@ -94,26 +106,40 @@ impl Content for PinPicker {
         self.scroll = (self.scroll - step).clamp(0.0, self.max_scroll);
     }
 
+    fn period_ms(&self) -> u32 {
+        530
+    }
+
+    fn tick(&mut self) {}
+
+    fn escape(&mut self) -> Cmd {
+        if !self.search.is_empty() {
+            self.search.clear();
+            self.search_focus = true;
+            self.reset_caret();
+            self.scroll = 0.0;
+            Cmd::None
+        } else {
+            Cmd::Close
+        }
+    }
+
     fn char(&mut self, c: char) -> Cmd {
         match c {
             '\u{8}' => {
                 self.search.pop();
+                self.search_focus = true;
+                self.reset_caret();
                 self.scroll = 0.0;
             }
-            '\u{1b}' => {
-                if !self.search.is_empty() {
-                    self.search.clear();
-                    self.scroll = 0.0;
-                } else {
-                    return Cmd::Close;
-                }
-            }
+            '\u{1b}' => return self.escape(),
             '\r' | '\n' => {
                 self.search_focus = false;
             }
             ch if !ch.is_control() && self.search.chars().count() < 48 => {
                 self.search_focus = true;
                 self.search.push(ch);
+                self.reset_caret();
                 self.scroll = 0.0;
             }
             _ => {}
@@ -123,16 +149,11 @@ impl Content for PinPicker {
 
     fn key(&mut self, vk: u32) -> Cmd {
         match vk {
-            0x1B => {
-                if !self.search.is_empty() {
-                    self.search.clear();
-                    self.scroll = 0.0;
-                } else {
-                    return Cmd::Close;
-                }
-            }
+            0x1B => return self.escape(),
             0x08 => {
                 self.search.pop();
+                self.search_focus = true;
+                self.reset_caret();
                 self.scroll = 0.0;
             }
             0x0D => {
@@ -156,10 +177,12 @@ impl Content for PinPicker {
             }
             ID_SEARCH => {
                 self.search_focus = true;
+                self.reset_caret();
             }
             ID_SEARCH_CLEAR => {
                 self.search.clear();
                 self.search_focus = true;
+                self.reset_caret();
                 self.scroll = 0.0;
             }
             id if (ID_APP..ID_APP + 300).contains(&id) => {
@@ -217,12 +240,19 @@ impl Content for PinPicker {
             ui.outline(PAD_X, cy, sb_w, ch, 9.0, 1.0, if dark { white(0x28) } else { (0, 0, 0, 0x16) });
         }
         ui.glyph(PAD_X + 16.0, cy + ch / 2.0, '\u{E721}', 12.5, fg_muted(0xCC));
+        let tx_start = PAD_X + 32.0;
+        let max_text_w = sb_w - 64.0;
         if self.search.is_empty() {
-            let ph = if self.search_focus { "Buscar programa instalado… |" } else { "Buscar programa instalado…" };
-            ui.text_mid(PAD_X + 32.0, cy + ch / 2.0, ph, 12.5, 400, fg_muted(0xB0), sb_w - 42.0);
+            if self.caret_visible() {
+                ui.fill(tx_start, cy + 7.5, 1.5, ch - 15.0, 0.75, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+            }
+            ui.text_mid(tx_start + 3.0, cy + ch / 2.0, "Buscar programa instalado…", 12.5, 400, fg_muted(0xB0), sb_w - 45.0);
         } else {
-            let shown = if self.search_focus { format!("{}|", self.search) } else { self.search.clone() };
-            ui.text_mid(PAD_X + 32.0, cy + ch / 2.0, &shown, 12.5, 400, fg(0xFA), sb_w - 64.0);
+            ui.text_mid(tx_start, cy + ch / 2.0, &self.search, 12.5, 400, fg(0xFA), max_text_w);
+            if self.caret_visible() {
+                let tw_s = ui.text_w(&self.search, 12.5, 400).min(max_text_w);
+                ui.fill(tx_start + tw_s + 1.5, cy + 7.5, 1.5, ch - 15.0, 0.75, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
+            }
             let cx_btn = PAD_X + sb_w - 27.0;
             if ui.hit(ID_SEARCH_CLEAR, cx_btn, cy, 27.0, ch) {
                 ui.circle(cx_btn + 13.5, cy + ch / 2.0, 9.0, if dark { white(0x22) } else { (0, 0, 0, 0x12) });

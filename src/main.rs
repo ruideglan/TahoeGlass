@@ -593,6 +593,7 @@ impl App {
             }
             Change::SyncPinned(pins) => {
                 self.dock.update_config(|c| c.pinned = pins.clone());
+                self.dock.settings_changed(&old, true);
                 self.sync_config(self.dock.hwnd, true);
                 return true;
             }

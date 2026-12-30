@@ -150,10 +150,10 @@ const PREVIEWS: [&str; 2] = ["fan", "picker"];
 const PREVIEW_NAMES: [&str; 2] = ["Fan", "Previews"];
 const POS_NAMES: [&str; 3] = ["Left", "Bottom", "Right"];
 /// the choice rows, in the order their option ids are numbered (ID_CHOICE + 10 * row + option)
-const CHOICES: [Key; 14] = [
+const CHOICES: [Key; 15] = [
     Key::LaunchpadStyle, Key::Seasonal, Key::DockTint, Key::DockTintColor, Key::WindowPreview, Key::Appearance,
     Key::MenuPosLogo, Key::MenuPosApp, Key::MenuPosMenus, Key::MenuPosStatus, Key::MenuPosClock, Key::MenuPosIsland,
-    Key::DockClock, Key::DynamicIsland,
+    Key::DockClock, Key::DynamicIsland, Key::DockClockBlocks,
 ];
 const DOCK_CLOCK_NAMES: [&str; 6] = ["Off", "Analog", "Minimal", "hh:mm", "Flip", "Neon"];
 const BAR_SIDE_NAMES: [&str; 3] = ["Left", "Center", "Right"];
@@ -991,7 +991,10 @@ impl Settings {
                     let mut cx = sx;
                     for (j, o) in opts.iter().enumerate() {
                         let sw = seg_w[j];
-                        let row = CHOICES.iter().position(|&key| key == k).unwrap() as u32;
+                        let Some(row) = CHOICES.iter().position(|&key| key == k).map(|p| p as u32) else {
+                            cx += sw;
+                            continue;
+                        };
                         let hov = ui.hit(ID_CHOICE + 10 * row + j as u32, cx, sy, sw, sh);
                         if j == cur {
                             ui.fill(cx + 2.0, sy + 2.0, sw - 4.0, sh - 4.0, 5.5, seg_active);
@@ -1006,7 +1009,10 @@ impl Settings {
                 Row::Swatches(k, label) => {
                     let cy = ry + CHOICE_H / 2.0;
                     ui.text_mid(x + INSET, cy, t(label), 13.0, 400, fg(0xF5), 0.0);
-                    let row = CHOICES.iter().position(|&key| key == k).unwrap() as u32;
+                    let Some(row) = CHOICES.iter().position(|&key| key == k).map(|p| p as u32) else {
+                        ry += CHOICE_H;
+                        continue;
+                    };
                     let cur = self.value(k).round() as usize;
                     let custom = config::tint_rgb(&self.cfg.dock_tint_color).filter(|_| cur == TINT_CUSTOM);
                     const R: f32 = 9.0;
