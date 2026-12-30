@@ -1222,7 +1222,7 @@ pub(crate) fn traffic_lights(ui: &mut Ui, cy: f32) {
 
 impl Content for Settings {
     fn width(&self) -> f32 {
-        if self.wizard_mode { 800.0 } else { W }
+        W
     }
 
     fn padding(&self) -> (f32, f32) {
@@ -1338,10 +1338,10 @@ impl Content for Settings {
         traffic_lights(ui, TITLE_H / 2.0 + 2.0);
 
         let top = TITLE_H + 14.0;
-        let bottom = if self.wizard_mode { 372.0 } else { top + PANE_H };
+        let bottom = top + PANE_H;
         let due = self.restart_due();
         let (x, pw, view_y, view_h) = if self.wizard_mode {
-            // Dedicated 2:1 setup wizard layout: NO left sidebar, clean header + progress bar + footer nav
+            // Dedicated 1:1 setup wizard layout: NO left sidebar, clean header + progress bar + footer nav
             let wx = 4.0;
             let wpw = cw - 8.0;
             let (pname, icon_id, icon_rgb) = PANES[self.pane];
@@ -1361,7 +1361,7 @@ impl Content for Settings {
             ui.fill(wx, prog_y, wpw, 3.0, 1.5, if dark { white(0x1A) } else { (0, 0, 0, 0x10) });
             ui.fill(wx, prog_y, (wpw * frac).max(16.0), 3.0, 1.5, (ACCENT.0, ACCENT.1, ACCENT.2, 235));
 
-            (wx, wpw, 52.0, 272.0)
+            (wx, wpw, 52.0, bottom - 52.0 - 48.0)
         } else {
             // White frosted macOS 27 Search capsule inside sidebar
             let sby = TITLE_H + 14.0;
