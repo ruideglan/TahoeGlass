@@ -58,10 +58,54 @@ thread_local! {
     static STATE: RefCell<Option<Widgets>> = const { RefCell::new(None) };
     /// show desktop is on: the desktop window sits in the topmost band, so we must too to stay visible
     static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Shell chrome (menu bar / dock) that raised widgets must stay strictly below.
+    static Z_CEILING: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    /// Active flyout (Control Center, Wifi, Battery, etc.) that widgets must stay strictly below.
+    static OVERLAY_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Widgets) -> R) -> Option<R> {
     STATE.with(|st| st.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(f)))
+}
+
+/// Choose the z-order anchor for the widget window:
+/// - Normally (not raised): `HWND_BOTTOM`, behind all app windows and shell chrome.
+/// - While Show Desktop is raised: strictly below the menu bar / dock (or active flyout),
+///   never above Control Center or other `HWND_TOPMOST` overlays.
+unsafe fn insert_after() -> HWND {
+    if !RAISED.with(|r| r.get()) {
+        return HWND_BOTTOM;
+    }
+    let ov = OVERLAY_HWND.with(|o| o.get());
+    if ov != 0 {
+        let h = HWND(ov as *mut _);
+        if IsWindow(h).as_bool() {
+            return h;
+        }
+    }
+    let ceil = Z_CEILING.with(|c| c.get());
+    if ceil != 0 {
+        let h = HWND(ceil as *mut _);
+        if IsWindow(h).as_bool() {
+            return h;
+        }
+    }
+    HWND_TOPMOST
+}
+
+/// Set the shell window (menu bar or dock) that raised widgets must remain below.
+pub fn set_ceiling(hwnd: HWND) {
+    Z_CEILING.with(|c| c.set(hwnd.0 as isize));
+}
+
+/// Track an open flyout (Control Center, Wifi, Spotlight, etc.) so widgets stay strictly below it.
+pub fn set_overlay_hwnd(hwnd: HWND) {
+    OVERLAY_HWND.with(|o| o.set(hwnd.0 as isize));
+    if RAISED.with(|r| r.get()) {
+        with(|w| unsafe {
+            let _ = SetWindowPos(w.hwnd, insert_after(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        });
+    }
 }
 
 /// Follow the desktop up while show desktop is on, back to the bottom when it ends.
@@ -70,8 +114,7 @@ pub fn set_raised(on: bool) {
         return;
     }
     with(|w| unsafe {
-        let after = if on { HWND_TOPMOST } else { HWND_BOTTOM };
-        let _ = SetWindowPos(w.hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(w.hwnd, insert_after(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     });
 }
 
@@ -327,8 +370,7 @@ impl Widgets {
             (p, _) => corner(p),
         };
         unsafe {
-            let after = if RAISED.with(|r| r.get()) { HWND_TOPMOST } else { HWND_BOTTOM };
-            let _ = SetWindowPos(self.hwnd, after, self.pos.0, self.pos.1, w, h, SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, insert_after(), self.pos.0, self.pos.1, w, h, SWP_NOACTIVATE);
         }
         self.festive = crate::config::Config::load().festive();
         self.glass = None;
@@ -615,8 +657,7 @@ impl Widgets {
             sf.present(self.hwnd, self.pos.0, self.pos.1);
         }
         unsafe {
-            let after = if RAISED.with(|r| r.get()) { HWND_TOPMOST } else { HWND_BOTTOM };
-            let _ = SetWindowPos(self.hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, insert_after(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
 
@@ -1520,8 +1561,7 @@ impl Widgets {
         self.drag_moved = true;
         self.pos = (self.initial_pos.0 + dx, self.initial_pos.1 + dy);
         unsafe {
-            let after = if RAISED.with(|r| r.get()) { HWND_TOPMOST } else { HWND_BOTTOM };
-            let _ = SetWindowPos(self.hwnd, after, self.pos.0, self.pos.1, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, insert_after(), self.pos.0, self.pos.1, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
         if let Some(sf) = self.surface.as_mut() {
             sf.present(self.hwnd, self.pos.0, self.pos.1);
@@ -1687,10 +1727,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return LRESULT(0);
         }
         WM_WINDOWPOSCHANGING => {
-            // stay on the desktop: never above another window (with show desktop on, above the desktop window)
+            // stay on the desktop: never above another window (with show desktop on, strictly below
+            // shell chrome / active flyouts like Control Center)
             let p = &mut *(lp.0 as *mut WINDOWPOS);
-            p.hwndInsertAfter = if RAISED.with(|r| r.get()) { HWND_TOPMOST } else { HWND_BOTTOM };
-            p.flags &= !SWP_NOZORDER;
+            let after = insert_after();
+            if after != h {
+                p.hwndInsertAfter = after;
+                p.flags &= !SWP_NOZORDER;
+            }
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {

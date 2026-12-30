@@ -217,6 +217,12 @@ impl App {
     /// is left. Put ours back on top of it while the desktop is up, and the widgets back down after.
     fn keep_over_desktop(&mut self, fg: HWND) {
         let up = is_desktop(fg) && desktop_raised();
+        let ceil = self.bar.as_ref().map(|b| b.hwnd).unwrap_or(self.dock.hwnd);
+        widgets::set_ceiling(ceil);
+        widgets::set_overlay_hwnd(self.fly.as_ref().map(|f| f.hwnd).unwrap_or_default());
+        // Always place widgets BEFORE raising dock, menu bar, and active flyout (Control Center),
+        // so widgets can never sit above shell overlays.
+        widgets::set_raised(up);
         unsafe {
             if up {
                 let f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
@@ -229,9 +235,11 @@ impl App {
                 for b in &self.secondary_bars {
                     let _ = SetWindowPos(b.hwnd, HWND_TOPMOST, 0, 0, 0, 0, f);
                 }
+                if let Some(fl) = self.fly.as_ref() {
+                    let _ = SetWindowPos(fl.hwnd, HWND_TOPMOST, 0, 0, 0, 0, f);
+                }
             }
         }
-        widgets::set_raised(up);
     }
 
     /// Returns false to quit.
@@ -326,6 +334,7 @@ impl App {
         if let Some(mut f) = self.fly.take() {
             f.close();
         }
+        widgets::set_overlay_hwnd(HWND::default());
         if let Some(b) = self.bar.as_mut() {
             b.set_open_extra(None);
         }
@@ -355,7 +364,13 @@ impl App {
         let Some(b) = self.bar.as_mut() else { return };
         b.set_open_extra(Some(kind));
         let top = b.bottom_px() + if kind.centred() { (40.0 * b.dpi()) as i32 } else { 0 };
-        self.fly = Some(flyout::Flyout::open(kind, content, right_px, top, b.dpi()));
+        let fly = flyout::Flyout::open(kind, content, right_px, top, b.dpi());
+        widgets::set_ceiling(b.hwnd);
+        widgets::set_overlay_hwnd(fly.hwnd);
+        unsafe {
+            let _ = SetWindowPos(fly.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        self.fly = Some(fly);
     }
 
     /// The Settings panel, centred near the top of the screen. It stays up until closed with Esc or a click
@@ -1346,6 +1361,8 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     app.dock.start();
     app.reconcile_displays();
     if want_widgets {
+        let ceil = app.bar.as_ref().map(|b| b.hwnd).unwrap_or(app.dock.hwnd);
+        widgets::set_ceiling(ceil);
         widgets::start(); // after the bar and dock reserved their strips, so the work area is final
     }
     if want_switcher {
