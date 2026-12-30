@@ -128,6 +128,7 @@ struct Data {
     media: Option<Media>,
     ai: Option<Arc<crate::ai_usage::Summary>>,
     notes: Arc<String>,
+    widget_notes: Vec<crate::notes_app::WidgetNote>,
     tasks: Vec<(bool, String)>,
     /// per tile, for weather tiles
     weather: Vec<Option<Result<Weather, String>>>,
@@ -582,7 +583,8 @@ impl Widgets {
         if n_ai {
             key += &format!(" a{}", crate::ai_usage::generation());
         }
-        let (notes, nstamp) = if n_notes { widget_data::notes() } else { (Arc::new(String::new()), 0) };
+        let (widget_notes, nstamp) = if n_notes { crate::notes_app::widget_notes_snapshot() } else { (Vec::new(), 0) };
+        let notes = Arc::new(String::new());
         let (tasks, tstamp) = if n_tasks { widget_data::tasks() } else { (Vec::new(), 0) };
         key += &format!(" n{nstamp} t{tstamp}");
         let mut weather = Vec::with_capacity(self.cfg.tiles.len());
@@ -602,7 +604,7 @@ impl Widgets {
             self.festive = crate::config::Config::load().festive(); // a new day
         }
         self.shown = key;
-        let d = Data { t, power, cpu: self.cpu, mem, dsk, media, ai, notes, tasks, weather };
+        let d = Data { t, power, cpu: self.cpu, mem, dsk, media, ai, notes, widget_notes, tasks, weather };
         let Some(pm) = self.draw_all(&d) else { return };
 
         if self.surface.as_ref().is_none_or(|sf| (sf.w, sf.h) != self.size) {
@@ -1041,21 +1043,116 @@ impl Widgets {
         self.text_fit(pm, &label, 12.0, 600, WHITE, 0xB0, x + w / 2.0, y + h - pad - 15.0 * u, 1, w - 2.0 * pad);
     }
 
-    fn draw_notes(&mut self, pm: &mut Pixmap, i: usize, r: (f32, f32, f32, f32), d: &Data) {
-        let (x, y, w, h) = r;
+    fn draw_sticky_note(&mut self, pm: &mut Pixmap, rect: (f32, f32, f32, f32), note: &crate::notes_app::WidgetNote) {
+        let (x, y, w, h) = rect;
         let u = self.u();
-        let pad = 16.0 * u;
-        self.text(pm, tr("Notes"), 13.0, 700, self.accent(i), 0xFF, x + pad, y + pad - 2.0 * u, 0);
-        let body = d.notes.trim();
-        let lh = 18.5 * u;
-        let top = y + pad + 24.0 * u;
-        if body.is_empty() {
-            self.text(pm, tr("Click to write a note"), 13.0, 500, WHITE, 0x80, x + pad, top, 0);
+        let (hdr, body_col) = crate::notes_app::sticky_palette(&note.color);
+        let ink = (0x1E, 0x1E, 0x1E);
+        let ink_muted = (0x4A, 0x4A, 0x4A);
+        let hdr_h = (28.0 * u).min(h * 0.34).max(20.0 * u);
+        let rad = 10.0 * u;
+
+        // Body card (pastel) + vibrant top header bar
+        fill_rr(pm, x, y, w, h, rad, body_col, 0xFF);
+        fill_rr(pm, x, y, w, hdr_h, rad, hdr, 0xFF);
+        // Square off the bottom corners of the header bar so it joins cleanly with the body
+        fill_rr(pm, x, y + hdr_h * 0.5, w, hdr_h * 0.5, 0.0, hdr, 0xFF);
+
+        // Minimalist color droplet dot on the left of the header
+        dot(pm, x + 13.0 * u, y + hdr_h * 0.5, 3.6 * u, ink, 0xCC);
+        let title_raw = note.title.trim();
+        let title = if title_raw.is_empty() { tr("Notes") } else { title_raw };
+        let title_max = (w - 36.0 * u).max(20.0 * u);
+        let title_fit = self.wrap(title, 12.5, 700, title_max, 1);
+        if let Some(tl) = title_fit.first() {
+            self.text(pm, tl, 12.5, 700, ink, 0xEE, x + 23.0 * u, y + (hdr_h - 15.0 * u) * 0.5, 0);
+        }
+
+        // Real note body text (with visual checkboxes for "- [ ] " / "- [x] " / "[ ] " / "[x] ")
+        let pad_x = 12.0 * u;
+        let mut cy = y + hdr_h + 9.0 * u;
+        let max_y = y + h - 8.0 * u;
+        let lh = 16.5 * u;
+        let content_w = (w - 2.0 * pad_x).max(20.0 * u);
+        let body_trim = note.body.trim();
+        if body_trim.is_empty() {
+            self.text(pm, "Clique para editar…", 11.5, 500, ink_muted, 0xAA, x + pad_x, cy, 0);
             return;
         }
-        let max = ((y + h - pad - top) / lh).floor().max(1.0) as usize;
-        for (n, l) in self.wrap(body, 13.0, 500, w - 2.0 * pad, max).iter().enumerate() {
-            self.text(pm, l, 13.0, 500, WHITE, 0xE6, x + pad, top + n as f32 * lh, 0);
+        for raw_line in body_trim.lines() {
+            if cy + lh * 0.6 > max_y {
+                break;
+            }
+            let trimmed = raw_line.trim_start();
+            let (check, text_part) = if let Some(rest) = trimmed.strip_prefix("- [x] ").or_else(|| trimmed.strip_prefix("- [X] ")).or_else(|| trimmed.strip_prefix("[x] ")).or_else(|| trimmed.strip_prefix("[X] ")) {
+                (Some(true), rest)
+            } else if let Some(rest) = trimmed.strip_prefix("- [ ] ").or_else(|| trimmed.strip_prefix("[ ] ")) {
+                (Some(false), rest)
+            } else {
+                (None, raw_line)
+            };
+
+            if let Some(done) = check {
+                let bx = x + pad_x;
+                let by = cy + 2.5 * u;
+                let bs = 10.5 * u;
+                if done {
+                    fill_rr(pm, bx, by, bs, bs, 2.2 * u, ink, 0xDD);
+                    line(pm, bx + 2.2 * u, by + 5.5 * u, bx + 4.4 * u, by + 7.8 * u, 1.5 * u, body_col, 0xFF);
+                    line(pm, bx + 4.4 * u, by + 7.8 * u, bx + 8.3 * u, by + 2.8 * u, 1.5 * u, body_col, 0xFF);
+                } else {
+                    fill_rr(pm, bx, by, bs, bs, 2.2 * u, ink, 0x99);
+                    fill_rr(pm, bx + 1.3 * u, by + 1.3 * u, bs - 2.6 * u, bs - 2.6 * u, 1.3 * u, body_col, 0xFF);
+                }
+                let lines_left = ((max_y - cy) / lh).floor().max(1.0) as usize;
+                for wl in self.wrap(text_part, 11.5, 500, content_w - 16.0 * u, lines_left) {
+                    if cy + lh * 0.6 > max_y {
+                        break;
+                    }
+                    self.text(pm, &wl, 11.5, 500, ink, if done { 0x99 } else { 0xEC }, x + pad_x + 15.0 * u, cy, 0);
+                    cy += lh;
+                }
+            } else if text_part.trim().is_empty() {
+                cy += lh * 0.5;
+            } else {
+                let lines_left = ((max_y - cy) / lh).floor().max(1.0) as usize;
+                for wl in self.wrap(text_part, 11.5, 500, content_w, lines_left) {
+                    if cy + lh * 0.6 > max_y {
+                        break;
+                    }
+                    self.text(pm, &wl, 11.5, 500, ink, 0xEC, x + pad_x, cy, 0);
+                    cy += lh;
+                }
+            }
+        }
+    }
+
+    fn draw_notes(&mut self, pm: &mut Pixmap, _i: usize, r: (f32, f32, f32, f32), d: &Data) {
+        let (x, y, w, h) = r;
+        let u = self.u();
+        let pad = 8.0 * u;
+        let inner_w = (w - 2.0 * pad).max(40.0 * u);
+        let inner_h = (h - 2.0 * pad).max(40.0 * u);
+
+        if d.widget_notes.is_empty() {
+            let empty = crate::notes_app::WidgetNote {
+                id: 0,
+                title: tr("Notes").into(),
+                body: "No app Notas, ative 'Widget' para exibir uma nota aqui.".into(),
+                color: "yellow".into(),
+                on_widget: false,
+            };
+            self.draw_sticky_note(pm, (x + pad, y + pad, inner_w, inner_h), &empty);
+            return;
+        }
+
+        if d.widget_notes.len() >= 2 && w > h * 1.25 {
+            let gap = 8.0 * u;
+            let nw = (inner_w - gap) / 2.0;
+            self.draw_sticky_note(pm, (x + pad, y + pad, nw, inner_h), &d.widget_notes[0]);
+            self.draw_sticky_note(pm, (x + pad + nw + gap, y + pad, nw, inner_h), &d.widget_notes[1]);
+        } else {
+            self.draw_sticky_note(pm, (x + pad, y + pad, inner_w, inner_h), &d.widget_notes[0]);
         }
     }
 
@@ -1395,7 +1492,14 @@ impl Widgets {
             "date" | "month" => crate::shell::launch("outlookcal:"),
             "battery" => crate::shell::launch("ms-settings:batterysaver"),
             "system" => crate::shell::launch("taskmgr.exe"),
-            "notes" => crate::notes_app::open(self.hwnd),
+            "notes" => {
+                let (wn, _) = crate::notes_app::widget_notes_snapshot();
+                if let Some(first) = wn.first() {
+                    crate::notes_app::open_note(self.hwnd, first.id);
+                } else {
+                    crate::notes_app::open(self.hwnd);
+                }
+            }
             "tasks" => widget_data::edit_file(&widget_data::tasks_path(), widget_data::tasks_header()),
             "weather" if !tile.text.trim().is_empty() => crate::shell::launch("bingweather:"),
             "weather" | "countdown" => crate::push(crate::Ev::Settings(crate::fly_settings::Change::EditWidgets(i))),

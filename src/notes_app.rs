@@ -27,8 +27,37 @@ struct Note {
     title: String,
     body: String,
     pinned: bool,
+    on_widget: bool,
+    color: String,
     updated_label: String,
     updated_ts: u64,
+}
+
+#[derive(Clone)]
+pub struct WidgetNote {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub color: String,
+    pub on_widget: bool,
+}
+
+const STICKY_COLORS: [&str; 5] = ["yellow", "orange", "cyan", "green", "pink"];
+
+/// Returns `(header_rgb, body_rgb)` matching the pastel sticky-note look.
+pub fn sticky_palette(color: &str) -> ((u8, u8, u8), (u8, u8, u8)) {
+    match color {
+        "orange" => ((0xFF, 0xB3, 0x47), (0xFF, 0xD2, 0x8F)),
+        "cyan" => ((0x22, 0xE5, 0xE5), (0xA6, 0xF5, 0xF5)),
+        "green" => ((0x4D, 0xF5, 0x5E), (0xB2, 0xFB, 0xB6)),
+        "pink" => ((0xFF, 0x85, 0xB8), (0xFF, 0xC6, 0xDD)),
+        _ => ((0xFF, 0xE6, 0x00), (0xFF, 0xF7, 0x99)),
+    }
+}
+
+fn next_color(cur: &str) -> &'static str {
+    let idx = STICKY_COLORS.iter().position(|&c| c == cur).unwrap_or(0);
+    STICKY_COLORS[(idx + 1) % STICKY_COLORS.len()]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +83,8 @@ enum Action {
     NewNote,
     DeleteNote,
     TogglePin,
+    ToggleWidget,
+    CycleColor,
     SelectNote(u64),
     FocusSearch,
     ClearSearch,
@@ -155,9 +186,11 @@ fn load_notes() -> Vec<Note> {
                 let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let body = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let pinned = v.get("pinned").and_then(|x| x.as_bool()).unwrap_or(false);
+                let on_widget = v.get("on_widget").and_then(|x| x.as_bool()).unwrap_or(false);
+                let color = v.get("color").and_then(|x| x.as_str()).unwrap_or("yellow").to_string();
                 let updated_label = v.get("updated_label").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let updated_ts = v.get("updated_ts").and_then(|x| x.as_u64()).unwrap_or(0);
-                out.push(Note { id, title, body, pinned, updated_label, updated_ts });
+                out.push(Note { id, title, body, pinned, on_widget, color, updated_label, updated_ts });
             }
             if !out.is_empty() {
                 return out;
@@ -167,8 +200,10 @@ fn load_notes() -> Vec<Note> {
     vec![Note {
         id: now_ts(),
         title: "Bem-vindo ao Notas".into(),
-        body: "Use este app nativo do Golden Glass para anotações rápidas.\n\n• Clique em + Nova para criar uma nota\n• Use a barra de busca para filtrar\n• Suas notas são salvas automaticamente.".into(),
+        body: "Use este app nativo do Golden Glass para anotações rápidas.\n\n• Clique em + Nova para criar uma nota\n• Ative 'Widget' no topo para fixar na área de trabalho\n• Suas notas são salvas automaticamente.".into(),
         pinned: true,
+        on_widget: true,
+        color: "yellow".into(),
         updated_label: now_label(),
         updated_ts: now_ts(),
     }]
@@ -183,6 +218,8 @@ fn save_notes(notes: &[Note]) {
                 "title": n.title,
                 "body": n.body,
                 "pinned": n.pinned,
+                "on_widget": n.on_widget,
+                "color": n.color,
                 "updated_label": n.updated_label,
                 "updated_ts": n.updated_ts,
             })
@@ -191,6 +228,43 @@ fn save_notes(notes: &[Note]) {
     if let Ok(s) = serde_json::to_string_pretty(&arr) {
         let _ = fs::write(notes_path(), s);
     }
+}
+
+/// Snapshot of notes pinned to the desktop Notes widget, with a lightweight file-change stamp.
+pub fn widget_notes_snapshot() -> (Vec<WidgetNote>, u64) {
+    let path = notes_path();
+    let stamp = fs::metadata(&path)
+        .ok()
+        .and_then(|m| {
+            let len = m.len();
+            let t = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
+            Some(t ^ (len.wrapping_mul(31)))
+        })
+        .unwrap_or(0);
+    let notes = load_notes();
+    let mut marked: Vec<WidgetNote> = notes
+        .iter()
+        .filter(|n| n.on_widget)
+        .map(|n| WidgetNote {
+            id: n.id,
+            title: n.title.clone(),
+            body: n.body.clone(),
+            color: n.color.clone(),
+            on_widget: true,
+        })
+        .collect();
+    if marked.is_empty() {
+        if let Some(first) = notes.iter().find(|n| n.pinned).or_else(|| notes.first()) {
+            marked.push(WidgetNote {
+                id: first.id,
+                title: first.title.clone(),
+                body: first.body.clone(),
+                color: first.color.clone(),
+                on_widget: false,
+            });
+        }
+    }
+    (marked, stamp)
 }
 
 fn wrap_lines(text: &str, max_chars: usize) -> Vec<String> {
@@ -375,9 +449,25 @@ impl App {
             let info = format!("{} · {} palavras", self.notes[si].updated_label, words);
             draw_text(&mut pm, &info, f_sub, fg_mut, sw + 20.0 * d, (th - 15.0 * d) * 0.5);
 
+            // Color dot button (cycles sticky-note color)
+            let on_widget = self.notes[si].on_widget;
+            let (hdr_col, _) = sticky_palette(&self.notes[si].color);
+            let py_btn = (th - 26.0 * d) * 0.5;
+            let cx_col = pw as f32 - 264.0 * d;
+            fill_rr(&mut pm, cx_col, py_btn, 26.0 * d, 26.0 * d, 13.0 * d, c_rgb(0, 0, 0, 0x22));
+            fill_rr(&mut pm, cx_col + 3.0 * d, py_btn + 3.0 * d, 20.0 * d, 20.0 * d, 10.0 * d, c_rgb(hdr_col.0, hdr_col.1, hdr_col.2, 0xFF));
+            self.hits.push(Hit { x: cx_col, y: py_btn, w: 26.0 * d, h: 26.0 * d, action: Action::CycleColor });
+
+            // Show on desktop Widget button
+            let wx_btn = pw as f32 - 230.0 * d;
+            let wz_bg = if on_widget { c_rgb(hdr_col.0, hdr_col.1, hdr_col.2, 0xDD) } else { sep };
+            let wz_fg = if on_widget { (20, 20, 20) } else { fg };
+            fill_rr(&mut pm, wx_btn, py_btn, 72.0 * d, 26.0 * d, 7.0 * d, wz_bg);
+            draw_text(&mut pm, if on_widget { "No Widget" } else { "Widget" }, f_sm, wz_fg, wx_btn + if on_widget { 8.0 * d } else { 17.0 * d }, py_btn + 5.0 * d);
+            self.hits.push(Hit { x: wx_btn, y: py_btn, w: 72.0 * d, h: 26.0 * d, action: Action::ToggleWidget });
+
             // Pin button
             let px_btn = pw as f32 - 152.0 * d;
-            let py_btn = (th - 26.0 * d) * 0.5;
             fill_rr(&mut pm, px_btn, py_btn, 68.0 * d, 26.0 * d, 7.0 * d, if pinned { accent_soft } else { sep });
             draw_text(&mut pm, if pinned { "Fixada" } else { "Fixar" }, f_sm, fg, px_btn + 14.0 * d, py_btn + 5.0 * d);
             self.hits.push(Hit { x: px_btn, y: py_btn, w: 68.0 * d, h: 26.0 * d, action: Action::TogglePin });
@@ -482,6 +572,8 @@ impl App {
                         title: String::new(),
                         body: String::new(),
                         pinned: false,
+                        on_widget: false,
+                        color: "yellow".into(),
                         updated_label: now_label(),
                         updated_ts: now_ts(),
                     },
@@ -502,6 +594,21 @@ impl App {
             Action::TogglePin => {
                 if let Some(si) = self.selected_idx() {
                     self.notes[si].pinned = !self.notes[si].pinned;
+                    self.save_current();
+                    self.render();
+                }
+            }
+            Action::ToggleWidget => {
+                if let Some(si) = self.selected_idx() {
+                    self.notes[si].on_widget = !self.notes[si].on_widget;
+                    self.save_current();
+                    self.render();
+                }
+            }
+            Action::CycleColor => {
+                if let Some(si) = self.selected_idx() {
+                    let c = next_color(&self.notes[si].color);
+                    self.notes[si].color = c.into();
                     self.save_current();
                     self.render();
                 }
@@ -641,6 +748,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+pub fn open_note(owner: HWND, note_id: u64) {
+    open(owner);
+    APP.with(|cell| {
+        if let Some(app) = cell.borrow_mut().as_mut() {
+            if app.notes.iter().any(|n| n.id == note_id) {
+                app.selected_id = Some(note_id);
+                app.focus = Focus::Body;
+                app.render();
+            }
+        }
+    });
 }
 
 pub fn open(_owner: HWND) {
