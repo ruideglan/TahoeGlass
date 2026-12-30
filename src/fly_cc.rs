@@ -40,6 +40,7 @@ const ID_AIRDROP_FOLDER: u32 = 26;
 const ID_AIRDROP_NEARBY: u32 = 27;
 const ID_AIRDROP_BT: u32 = 28;
 const ID_AIRDROP_RENAME: u32 = 29;
+const ID_AIRDROP_EXTRAS: u32 = 199;
 const ID_AIRDROP_PEER: u32 = 200; // 200..216: auto-discovered LAN peers
 const ID_BACK: u32 = 20;
 const ID_FOOTER: u32 = 21;
@@ -119,6 +120,7 @@ pub struct ControlCenter {
     vol_job: Job<f32>,
     mon_job: Job<(usize, u8)>,
     page: Page,
+    airdrop_extras: bool,
 }
 
 fn wifi_sub(on: Option<bool>) -> String {
@@ -179,7 +181,7 @@ impl ControlCenter {
             hwnd: 0, st: Arc::new(Mutex::new(st)), dark: sysctl::dark(), power: sysctl::power_mode(),
             saver: LAST_SAVER.load(std::sync::atomic::Ordering::Relaxed), drag: None,
             bright_job: Arc::new(Mutex::new((None, false))), vol_job: Arc::new(Mutex::new((None, false))),
-            mon_job: Arc::new(Mutex::new((None, false))), page: Page::Main,
+            mon_job: Arc::new(Mutex::new((None, false))), page: Page::Main, airdrop_extras: false,
         }
     }
 
@@ -508,6 +510,9 @@ impl Content for ControlCenter {
             ID_AIRDROP_NEARBY => crate::airdrop::open_nearby_settings(),
             ID_AIRDROP_BT => crate::airdrop::open_bluetooth_transfer(),
             ID_AIRDROP_RENAME => crate::airdrop::prompt_rename(),
+            ID_AIRDROP_EXTRAS => {
+                self.airdrop_extras = !self.airdrop_extras;
+            }
             id if (ID_AIRDROP_PEER..ID_AIRDROP_PEER + 16).contains(&id) => {
                 let idx = (id - ID_AIRDROP_PEER) as usize;
                 if let Some(peer) = crate::airdrop::peers().get(idx) {
@@ -739,37 +744,72 @@ impl ControlCenter {
         let w = ui.w;
         let mut y = header(ui, "AirDrop");
         let on = crate::airdrop::is_running();
+        let dark = self.dark;
         let pill_h = 44.0;
         let hov = ui.hit(ID_AIRDROP_TOGGLE, 0.0, y, w, pill_h);
         let bg = if on {
-            (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, if hov { 0xE8 } else { 0xCE })
+            (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, if hov { 0xEE } else { 0xDC })
         } else {
             ink(if hov { 0x26 } else { 0x16 })
         };
         ui.fill(0.0, y, w, pill_h, 12.0, bg);
-        ui.glyph(24.0, y + pill_h / 2.0, '\u{E72D}', 17.0, ink(0xFF));
+        ui.glyph(24.0, y + pill_h / 2.0, '\u{E72D}', 17.0, if on { white(0xFF) } else { ink(0xFF) });
         let lbl = if on { "AirDrop Wi-Fi ativo" } else { "Ativar AirDrop Wi-Fi" };
-        ui.text_mid(46.0, y + pill_h / 2.0, lbl, 13.0, 600, ink(0xFF), w - 60.0);
+        ui.text_mid(46.0, y + pill_h / 2.0, lbl, 13.0, 600, if on { white(0xFF) } else { ink(0xFF) }, w - 60.0);
         y += pill_h + 12.0;
 
         if on {
             let peers = crate::airdrop::peers();
             if !peers.is_empty() {
-                ui.text(2.0, y, "DISPOSITIVOS PRÓXIMOS", 10.5, 600, ink(0x9E), w - 4.0);
+                let hdr = format!("DISPOSITIVOS PRÓXIMOS ({})", peers.len());
+                ui.text(2.0, y, &hdr, 10.5, 700, ink(0xC0), w - 4.0);
                 y += 18.0;
                 for (i, peer) in peers.iter().take(16).enumerate() {
-                    let rh = 38.0;
+                    let rh = 52.0;
                     let rhov = ui.hit(ID_AIRDROP_PEER + i as u32, 0.0, y, w, rh);
-                    ui.fill(0.0, y, w, rh, 10.0, ink(if rhov { 0x26 } else { 0x12 }));
+                    let card_bg = if dark {
+                        if rhov { (52, 58, 72, 0xF2) } else { (40, 44, 54, 0xEA) }
+                    } else if rhov {
+                        (255, 255, 255, 0xF6)
+                    } else {
+                        (255, 255, 255, 0xE6)
+                    };
+                    let border_col = (
+                        crate::flyout::ACCENT.0,
+                        crate::flyout::ACCENT.1,
+                        crate::flyout::ACCENT.2,
+                        if rhov { 0xF0 } else { 0x90 },
+                    );
+                    ui.fill(0.0, y, w, rh, 12.0, card_bg);
+                    ui.outline(0.0, y, w, rh, 12.0, if rhov { 1.8 } else { 1.2 }, border_col);
+
                     let glyph = if peer.kind == "pc" { '\u{E7F4}' } else { '\u{E8EA}' };
-                    ui.circle(20.0, y + rh / 2.0, 12.0, (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, 0xCC));
-                    ui.glyph(20.0, y + rh / 2.0, glyph, 13.0, white(0xFF));
-                    ui.text_mid(40.0, y + 13.0, &peer.name, 12.5, 600, ink(0xF6), w - 50.0);
-                    let sub = format!("{} · clique para enviar", peer.ip);
-                    ui.text_mid(40.0, y + 27.0, &sub, 10.5, 400, ink(0xAA), w - 50.0);
-                    y += rh + 4.0;
+                    ui.circle(24.0, y + rh / 2.0, 15.0, (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, 0xFF));
+                    ui.glyph(24.0, y + rh / 2.0, glyph, 14.0, white(0xFF));
+                    // Green online indicator dot
+                    ui.circle(34.5, y + rh / 2.0 + 10.5, 4.5, if dark { (40, 44, 54, 0xFF) } else { (255, 255, 255, 0xFF) });
+                    ui.circle(34.5, y + rh / 2.0 + 10.5, 3.0, (52, 199, 89, 0xFF));
+
+                    let send_w = 56.0;
+                    let send_h = 26.0;
+                    let send_x = w - send_w - 10.0;
+                    let send_y = y + (rh - send_h) / 2.0;
+                    ui.fill(
+                        send_x,
+                        send_y,
+                        send_w,
+                        send_h,
+                        8.0,
+                        (crate::flyout::ACCENT.0, crate::flyout::ACCENT.1, crate::flyout::ACCENT.2, if rhov { 0xFF } else { 0xE6 }),
+                    );
+                    ui.text_mid(send_x + 11.0, send_y + send_h / 2.0, "Enviar", 11.0, 700, white(0xFF), send_w - 12.0);
+
+                    let name_col = if dark { white(0xFF) } else { (16, 18, 24, 0xFF) };
+                    let sub_col = if dark { (186, 194, 210, 0xFF) } else { (78, 86, 102, 0xFF) };
+                    ui.text_mid(48.0, y + 19.0, &peer.name, 13.0, 700, name_col, w - send_w - 66.0);
+                    ui.text_mid(48.0, y + 35.0, &peer.ip, 10.5, 500, sub_col, w - send_w - 66.0);
+                    y += rh + 8.0;
                 }
-                y += 4.0;
             } else {
                 y += note(ui, y, w, "Procurando celulares e PCs com Golden Glass AirDrop na rede…");
             }
@@ -820,44 +860,11 @@ impl ControlCenter {
             } else if let Some(st) = crate::airdrop::status_msg() {
                 y += note(ui, y, w, &st);
             }
-
-            if let Some(link) = crate::airdrop::url() {
-                if let Some(mat) = crate::airdrop::qr_matrix(&link) {
-                    let n = mat.len();
-                    let quiet = 3usize;
-                    let total = n + quiet * 2;
-                    let qr_px = 148.0;
-                    let cell = qr_px / total as f32;
-                    let qx = (w - qr_px) / 2.0;
-                    ui.fill(qx, y, qr_px, qr_px, 12.0, (255, 255, 255, 255));
-                    for (r, row) in mat.iter().enumerate() {
-                        for (c, &dark) in row.iter().enumerate() {
-                            if dark {
-                                ui.fill(
-                                    qx + (c + quiet) as f32 * cell,
-                                    y + (r + quiet) as f32 * cell,
-                                    cell + 0.3,
-                                    cell + 0.3,
-                                    0.0,
-                                    (16, 18, 24, 255),
-                                );
-                            }
-                        }
-                    }
-                    y += qr_px + 8.0;
-                }
-                let uh = 30.0;
-                let uhov = ui.hit(ID_AIRDROP_COPY, 0.0, y, w, uh);
-                ui.fill(0.0, y, w, uh, 8.0, ink(if uhov { 0x22 } else { 0x10 }));
-                let utw = ui.text_w(&link, 11.5, 500).min(w - 20.0);
-                ui.text_mid((w - utw) / 2.0, y + uh / 2.0, &link, 11.5, 500, ink(0xEE), w - 20.0);
-                y += uh + 8.0;
-                y += note(ui, y, w, "Aponte a câmera do iPhone ou Android no mesmo Wi-Fi. Nenhum app extra necessário.");
-            }
         } else {
-            y += note(ui, y, w, "Ative para gerar um QR Code e trocar arquivos direto pelo navegador do celular.");
+            y += note(ui, y, w, "Ative para procurar dispositivos e trocar arquivos pela rede Wi-Fi.");
         }
 
+        // Essential compact rows
         let rec = crate::airdrop::received();
         let rec_lbl = if rec.is_empty() {
             "Abrir pasta recebidos".to_string()
@@ -869,8 +876,6 @@ impl ControlCenter {
         for (id, g, text) in [
             (ID_AIRDROP_RENAME, '\u{E8AC}', rename_lbl.as_str()),
             (ID_AIRDROP_FOLDER, '\u{E8B7}', rec_lbl.as_str()),
-            (ID_AIRDROP_NEARBY, '\u{E898}', "Compartilhamento por Proximidade (Windows)"),
-            (ID_AIRDROP_BT, '\u{E702}', "Enviar / Receber via Bluetooth"),
         ] {
             let rh = 34.0;
             let rhov = ui.hit(id, 0.0, y, w, rh);
@@ -881,7 +886,82 @@ impl ControlCenter {
             ui.text_mid(38.0, y + rh / 2.0, text, 12.0, 500, ink(0xF2), w - 46.0);
             y += rh + 2.0;
         }
-        footer(ui, y, w, "Configurações de Proximidade…")
+        y += 6.0;
+
+        // Toggle button for extra fallback options (QR Code, Windows Nearby Share, Bluetooth, Settings)
+        let ext_h = 38.0;
+        let ehov = ui.hit(ID_AIRDROP_EXTRAS, 0.0, y, w, ext_h);
+        ui.fill(0.0, y, w, ext_h, 10.0, ink(if ehov { 0x26 } else { 0x14 }));
+        ui.outline(0.0, y, w, ext_h, 10.0, 1.0, ink(0x28));
+        let ext_lbl = if self.airdrop_extras {
+            "Ocultar opções extras"
+        } else {
+            "Nenhum dispositivo encontrado? Habilitar opções extras"
+        };
+        ui.text_mid(12.0, y + ext_h / 2.0, ext_lbl, 11.2, 600, ink(0xF6), w - 34.0);
+        ui.glyph(w - 16.0, y + ext_h / 2.0, if self.airdrop_extras { '\u{E70E}' } else { '\u{E70D}' }, 11.0, ink(0xC0));
+        y += ext_h + 8.0;
+
+        if self.airdrop_extras {
+            if on {
+                if let Some(link) = crate::airdrop::url() {
+                    if let Some(mat) = crate::airdrop::qr_matrix(&link) {
+                        let n = mat.len();
+                        let quiet = 3usize;
+                        let total = n + quiet * 2;
+                        let qr_px = 132.0;
+                        let cell = qr_px / total as f32;
+                        let qx = (w - qr_px) / 2.0;
+                        ui.fill(qx, y, qr_px, qr_px, 12.0, (255, 255, 255, 255));
+                        for (r, row) in mat.iter().enumerate() {
+                            for (c, &dark_c) in row.iter().enumerate() {
+                                if dark_c {
+                                    ui.fill(
+                                        qx + (c + quiet) as f32 * cell,
+                                        y + (r + quiet) as f32 * cell,
+                                        cell + 0.3,
+                                        cell + 0.3,
+                                        0.0,
+                                        (16, 18, 24, 255),
+                                    );
+                                }
+                            }
+                        }
+                        y += qr_px + 8.0;
+                    }
+                    let uh = 28.0;
+                    let uhov = ui.hit(ID_AIRDROP_COPY, 0.0, y, w, uh);
+                    ui.fill(0.0, y, w, uh, 8.0, ink(if uhov { 0x22 } else { 0x10 }));
+                    let utw = ui.text_w(&link, 11.0, 500).min(w - 20.0);
+                    ui.text_mid((w - utw) / 2.0, y + uh / 2.0, &link, 11.0, 500, ink(0xEE), w - 20.0);
+                    y += uh + 6.0;
+                    y += note(ui, y, w, "Aponte a câmera do celular no mesmo Wi-Fi.");
+                }
+            }
+            for (id, g, text) in [
+                (ID_AIRDROP_NEARBY, '\u{E898}', "Compartilhamento por Proximidade (Windows)"),
+                (ID_AIRDROP_BT, '\u{E702}', "Enviar / Receber via Bluetooth"),
+            ] {
+                let rh = 34.0;
+                let rhov = ui.hit(id, 0.0, y, w, rh);
+                if rhov {
+                    ui.fill(0.0, y, w, rh, 8.0, ink(0x1E));
+                }
+                ui.glyph(18.0, y + rh / 2.0, g, 14.0, ink(0xEE));
+                ui.text_mid(38.0, y + rh / 2.0, text, 11.8, 500, ink(0xF2), w - 46.0);
+                y += rh + 2.0;
+            }
+            // Clean footer row without dark overflow shadow
+            let fh = 34.0;
+            let fhov = ui.hit(ID_FOOTER, 0.0, y, w, fh);
+            if fhov {
+                ui.fill(0.0, y, w, fh, 8.0, ink(0x1E));
+            }
+            ui.glyph(18.0, y + fh / 2.0, '\u{E713}', 13.5, ink(0xCC));
+            ui.text_mid(38.0, y + fh / 2.0, "Configurações de Proximidade…", 11.8, 500, ink(0xE8), w - 46.0);
+            y += fh + 4.0;
+        }
+        y + 4.0
     }
 
     fn draw_power(&mut self, ui: &mut Ui, st: &State) -> f32 {
