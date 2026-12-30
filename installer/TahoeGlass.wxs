@@ -24,7 +24,7 @@
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="TahoeGlass" />
+      <Directory Id="ApplicationProgramsFolder" Name="Golden Glass" />
     </StandardDirectory>
 
     <StandardDirectory Id="DesktopFolder" />
@@ -110,5 +110,15 @@
       <ComponentGroupRef Id="ProductComponents" />
       <ComponentGroupRef Id="IconComponents" />
     </Feature>
+
+    <CustomAction
+      Id="LaunchGoldenGlass"
+      FileRef="TahoeGlassExe"
+      ExeCommand=""
+      Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="LaunchGoldenGlass" After="InstallFinalize" Condition="NOT Installed" />
+    </InstallExecuteSequence>
   </Package>
 </Wix>

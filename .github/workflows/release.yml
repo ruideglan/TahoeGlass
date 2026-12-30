@@ -35,6 +35,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/tahoe-icons | Out-Null
           Copy-Item target/release/macdock.exe dist/GoldenGlass.exe
+          Copy-Item target/release/macdock.exe dist/TahoeGlass.exe
           Copy-Item target/release/macdock.exe GoldenGlass.exe
           Copy-Item target/release/macdock.exe TahoeGlass.exe
           Copy-Item assets/tahoe/*.png dist/tahoe-icons/
