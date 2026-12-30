@@ -25,7 +25,7 @@ jobs:
           shared-key: windows-release
           cache-on-failure: false
 
-      - name: Build TahoeGlass (MSVC static CRT)
+      - name: Build Golden Glass (MSVC static CRT)
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: cargo build --release
@@ -34,13 +34,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/tahoe-icons | Out-Null
-          Copy-Item target/release/macdock.exe dist/TahoeGlass.exe
+          Copy-Item target/release/macdock.exe dist/GoldenGlass.exe
+          Copy-Item target/release/macdock.exe GoldenGlass.exe
           Copy-Item target/release/macdock.exe TahoeGlass.exe
           Copy-Item assets/tahoe/*.png dist/tahoe-icons/
           Copy-Item LICENSE dist/
           Copy-Item README.md dist/
-          Compress-Archive -Path dist/* -DestinationPath TahoeGlass-windows-x64.zip -Force
-          $hash = (Get-FileHash TahoeGlass.exe -Algorithm SHA256).Hash.ToLower()
+          Compress-Archive -Path dist/* -DestinationPath GoldenGlass-windows-x64.zip -Force
+          $hash = (Get-FileHash GoldenGlass.exe -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\GoldenGlass.exe.sha256", "$hash  GoldenGlass.exe`n")
           [IO.File]::WriteAllText("$PWD\TahoeGlass.exe.sha256", "$hash  TahoeGlass.exe`n")
 
       - name: Build MSI Installer (WiX v5)
@@ -48,25 +50,27 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
-          wix build installer/TahoeGlass.wxs -arch x64 -o TahoeGlass-Setup.msi
-          if (-not (Test-Path TahoeGlass-Setup.msi)) {
+          wix build installer/TahoeGlass.wxs -arch x64 -o GoldenGlass-Setup.msi
+          if (-not (Test-Path GoldenGlass-Setup.msi)) {
             throw "MSI installer was not generated"
           }
-          $msiHash = (Get-FileHash TahoeGlass-Setup.msi -Algorithm SHA256).Hash.ToLower()
-          [IO.File]::WriteAllText("$PWD\TahoeGlass-Setup.msi.sha256", "$msiHash  TahoeGlass-Setup.msi`n")
+          $msiHash = (Get-FileHash GoldenGlass-Setup.msi -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\GoldenGlass-Setup.msi.sha256", "$msiHash  GoldenGlass-Setup.msi`n")
 
       - name: Upload Artifact
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: TahoeGlass-windows-x64
+          name: GoldenGlass-windows-x64
           retention-days: 1
           path: |
-            TahoeGlass-Setup.msi
-            TahoeGlass-Setup.msi.sha256
+            GoldenGlass-Setup.msi
+            GoldenGlass-Setup.msi.sha256
+            GoldenGlass.exe
+            GoldenGlass.exe.sha256
+            GoldenGlass-windows-x64.zip
             TahoeGlass.exe
             TahoeGlass.exe.sha256
-            TahoeGlass-windows-x64.zip
 
       - name: Publish Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -76,6 +80,6 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           gh release create $tag `
-            TahoeGlass-Setup.msi TahoeGlass-Setup.msi.sha256 TahoeGlass.exe TahoeGlass.exe.sha256 TahoeGlass-windows-x64.zip `
-            --title "TahoeGlass $tag" `
-            --notes "TahoeGlass ${tag}: build migrado para Windows MSVC com CRT estatico (sem depender de vcruntime140.dll e sem strip agressivo), VERSIONINFO + manifesto embutidos no .exe e instalador nativo MSI (WiX v5) no lugar do NSIS para reduzir falsos positivos no Chrome e Windows Defender."
+            GoldenGlass-Setup.msi GoldenGlass-Setup.msi.sha256 GoldenGlass.exe GoldenGlass.exe.sha256 GoldenGlass-windows-x64.zip TahoeGlass.exe TahoeGlass.exe.sha256 `
+            --title "Golden Glass $tag" `
+            --notes "Golden Glass ${tag}: instalador nativo GoldenGlass-Setup.msi (WiX v5) e pacote GoldenGlass-windows-x64.zip. TahoeGlass.exe permanece anexado como alias de compatibilidade para o OTA de instalações antigas."

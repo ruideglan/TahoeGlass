@@ -98,16 +98,21 @@ pub fn install_progress(version: &str, mut on_progress: impl FnMut(usize, usize,
     let tag = LATEST.lock().unwrap().as_ref().filter(|r| r.version == version).map(|r| r.tag.clone()).unwrap_or_else(|| format!("v{version}"));
     let base = format!("/{REPO}/releases/download/{tag}");
     on_progress(0, 0, "download");
-    let (st, bin) = crate::claude_oauth::get_bytes_progress("github.com", &format!("{base}/TahoeGlass.exe"), UA, 64 << 20, |done, total| {
+    let (exe_name, (st, bin)) = match crate::claude_oauth::get_bytes_progress("github.com", &format!("{base}/GoldenGlass.exe"), UA, 64 << 20, |done, total| {
         on_progress(done, total, "download");
-    })?;
+    }) {
+        Ok((200, b)) => ("GoldenGlass.exe", (200, b)),
+        _ => ("TahoeGlass.exe", crate::claude_oauth::get_bytes_progress("github.com", &format!("{base}/TahoeGlass.exe"), UA, 64 << 20, |done, total| {
+            on_progress(done, total, "download");
+        })?),
+    };
     if st != 200 {
-        return Err(crate::i18n::fmt!("GitHub answered {st} for TahoeGlass.exe", "下载 TahoeGlass.exe 时 GitHub 返回状态码 {st}"));
+        return Err(crate::i18n::fmt!("GitHub answered {st} for GoldenGlass.exe", "下载 {exe_name} 时 GitHub 返回状态码 {st}"));
     }
     on_progress(bin.len(), bin.len(), "verify");
-    let (st, sum) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/TahoeGlass.exe.sha256"), UA, 4096)?;
+    let (st, sum) = crate::claude_oauth::get_bytes("github.com", &format!("{base}/{exe_name}.sha256"), UA, 4096)?;
     if st != 200 {
-        return Err(crate::i18n::fmt!("GitHub answered {st} for TahoeGlass.exe.sha256", "下载 TahoeGlass.exe.sha256 时 GitHub 返回状态码 {st}"));
+        return Err(crate::i18n::fmt!("GitHub answered {st} for {exe_name}.sha256", "下载 {exe_name}.sha256 时 GitHub 返回状态码 {st}"));
     }
     let want = String::from_utf8_lossy(&sum).split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     if want.len() != 64 || hex(&sha256(&bin)) != want {
