@@ -40,6 +40,8 @@ object AirDropState {
     @Volatile
     var transfer: TransferProgress? = null
     @Volatile
+    var isRunning: Boolean = false
+    @Volatile
     var status: String = "Ativo — procurando dispositivos…"
     @Volatile
     var listener: (() -> Unit)? = null
@@ -64,8 +66,10 @@ class AirDropService : Service() {
     private lateinit var deviceName: String
 
     companion object {
-        private const val CH_ID = "gg_airdrop_channel"
+        private const val OLD_CH_ID = "gg_airdrop_channel"
+        private const val CH_ID = "gg_airdrop_bg"
         const val CH_ALERTS = "gg_airdrop_alerts"
+        const val ACTION_STOP = "com.goldenglass.airdrop.STOP"
         private const val NOTIF_ID = 1001
         private const val TRANSFER_NOTIF_ID = 1002
         const val EXTRA_OPEN_RECEIVED = "open_received"
@@ -110,7 +114,14 @@ class AirDropService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIF_ID, buildNotification("Golden Glass AirDrop ativo na rede"))
+        if (intent?.action == ACTION_STOP) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(NOTIF_ID, buildNotification("Toque para abrir · ou desative pelo Painel Rápido"))
+        AirDropState.isRunning = true
+        AirDropTileService.requestRefresh(this)
         if (running.compareAndSet(false, true)) {
             acquireMulticastLock()
             startHttpServer()
@@ -122,6 +133,8 @@ class AirDropService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        AirDropState.isRunning = false
+        AirDropTileService.requestRefresh(this)
         try { serverSocket?.close() } catch (_: Exception) {}
         try { rxSocket?.close() } catch (_: Exception) {}
         try { multicastLock?.release() } catch (_: Exception) {}
@@ -450,8 +463,15 @@ class AirDropService : Service() {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            try { nm.deleteNotificationChannel(OLD_CH_ID) } catch (_: Exception) {}
             nm.createNotificationChannel(
-                NotificationChannel(CH_ID, "Golden Glass AirDrop", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CH_ID, "Serviço em segundo plano (silencioso)", NotificationManager.IMPORTANCE_MIN).apply {
+                    description = "Notificação mínima silenciosa para manter o AirDrop visível na rede Wi-Fi"
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                }
             )
             nm.createNotificationChannel(
                 NotificationChannel(CH_ALERTS, "Avisos de Transferência", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -466,11 +486,22 @@ class AirDropService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val stopIntent = Intent(this, AirDropService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPi = PendingIntent.getService(
+            this, 1, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, CH_ID)
             .setSmallIcon(R.drawable.ic_airdrop)
-            .setContentTitle("Golden Glass AirDrop")
+            .setContentTitle("Golden Glass AirDrop ativo")
             .setContentText(text)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setShowWhen(false)
             .setContentIntent(pi)
+            .addAction(0, "Desligar", stopPi)
             .setOngoing(true)
             .build()
     }
