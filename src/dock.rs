@@ -1543,21 +1543,23 @@ impl Dock {
         let dark = self.cfg.is_dark(crate::sysctl::dark());
         let px = self.icon_px();
         if self.cfg.dock_clock != "off" {
+            let wide_clk = !self.edge().vertical() && self.cfg.dock_clock_show_text && self.cfg.dock_clock != "analog";
             let mut clk = old.remove("dock_clock").unwrap_or_else(|| {
                 let mut c = Item::new("dock_clock".into(), "Relógio".into(), None, 1.0);
                 c.launch = Some("ms-clock:".into());
                 c
             });
-            clk.icon = crate::dock_extras::clock_icon_ex(px, &self.cfg.dock_clock, dark, self.cfg.dock_clock_show_text).map(Rc::new);
+            clk.wide = if wide_clk { 2.0 } else { 1.0 };
+            clk.icon = crate::dock_extras::clock_icon_wide(px, &self.cfg.dock_clock, dark, self.cfg.dock_clock_show_text, wide_clk).map(Rc::new);
             next.push(clk);
         }
         let quick_defs: [(bool, &str, &str, &str); 6] = [
-            (self.cfg.dock_notes, "quick_notes", "Notas", "ms-stickynotes:"),
-            (self.cfg.dock_tasks, "quick_tasks", "Tarefas", "ms-todo:"),
+            (self.cfg.dock_notes, "quick_notes", "Notas", "goldenglass:notes"),
+            (self.cfg.dock_tasks, "quick_tasks", "Tarefas", "goldenglass:tasks"),
             (self.cfg.dock_taskmgr, "quick_taskmgr", "Gerenciador de Tarefas", "taskmgr.exe"),
             (self.cfg.dock_calc, "quick_calc", "Calculadora", "calc.exe"),
             (self.cfg.dock_terminal, "quick_terminal", "Terminal", "wt.exe"),
-            (self.cfg.dock_snip, "quick_snip", "Captura de Tela", "ms-screenclip:"),
+            (self.cfg.dock_snip, "quick_snip", "Captura de Tela", "goldenglass:screenshot"),
         ];
         for (enabled, key, name, target) in quick_defs {
             if enabled {
@@ -1567,6 +1569,7 @@ impl Dock {
                     it.launch = Some(target.into());
                     it
                 });
+                q.launch = Some(target.into());
                 if q.icon.is_none() {
                     q.icon = crate::dock_extras::quick_icon(px, kind).map(Rc::new);
                 }
@@ -1922,6 +1925,24 @@ impl Dock {
             self.wake();
             return true;
         }
+        if l == "goldenglass:notes" {
+            crate::notes_app::open(self.hwnd);
+            it.bounce_t = 0.001;
+            self.wake();
+            return true;
+        }
+        if l == "goldenglass:tasks" {
+            crate::tasks_app::open(self.hwnd);
+            it.bounce_t = 0.001;
+            self.wake();
+            return true;
+        }
+        if l == "goldenglass:screenshot" {
+            crate::screenshot::open();
+            it.bounce_t = 0.001;
+            self.wake();
+            return true;
+        }
         shell::launch(&l);
         it.launching = true;
         it.launch_started = Instant::now();
@@ -2201,6 +2222,12 @@ impl Dock {
                         crate::finder::open(self.hwnd, None);
                     } else if self.items[i].folder {
                         crate::finder::open(self.hwnd, Some(std::path::PathBuf::from(&l)));
+                    } else if l == "goldenglass:notes" {
+                        crate::notes_app::open(self.hwnd);
+                    } else if l == "goldenglass:tasks" {
+                        crate::tasks_app::open(self.hwnd);
+                    } else if l == "goldenglass:screenshot" {
+                        crate::screenshot::open();
                     } else {
                         shell::launch(&l);
                     }

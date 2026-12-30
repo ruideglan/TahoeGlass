@@ -491,7 +491,7 @@ impl Content for ControlCenter {
             // Windows has no supported call that switches Energy Saver on or off, so the tile opens its page
             ID_SAVER_DOT | ID_SAVER_TEXT => return Cmd::Launch("ms-settings:batterysaver".into()),
             ID_QUICK_CALC => return Cmd::Launch("calc.exe".into()),
-            ID_QUICK_SHOT => return Cmd::Launch("ms-screenclip:".into()),
+            ID_QUICK_SHOT => return Cmd::Launch("goldenglass:screenshot".into()),
             ID_QUICK_CLOCK => {
                 crate::airdrop::start();
                 self.open_page(Page::AirDrop);

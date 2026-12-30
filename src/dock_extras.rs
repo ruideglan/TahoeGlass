@@ -184,7 +184,117 @@ pub fn clock_icon(px: u32, style: &str, dark: bool) -> Option<Pixmap> {
 }
 
 pub fn clock_icon_ex(px: u32, style: &str, dark: bool, show_text: bool) -> Option<Pixmap> {
+    clock_icon_wide(px, style, dark, show_text, false)
+}
+
+/// Renders a live Dock clock tile. When `wide` is true (2 slots, horizontal Dock with day/date enabled),
+/// renders a spacious 2×1 GoldenGate 27 card so the time, weekday and date are clearly readable.
+pub fn clock_icon_wide(px: u32, style: &str, dark: bool, show_text: bool, wide: bool) -> Option<Pixmap> {
     let sz = px.max(24);
+    let is_wide = wide && show_text && style != "analog";
+    if is_wide {
+        let mut pm = Pixmap::new(sz * 2, sz)?;
+        let h = sz as f32;
+        let tw = (sz * 2) as f32;
+        let m = h * 0.06;
+        let cw = tw - 2.0 * m;
+        let ch = h - 2.0 * m;
+        let r = ch * 0.24;
+        let st = unsafe { GetLocalTime() };
+        let dow_short = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"][st.wDayOfWeek as usize % 7];
+        let dow_full = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][st.wDayOfWeek as usize % 7];
+        let mon = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][(st.wMonth as usize).saturating_sub(1).min(11)];
+        let time_str = format!("{:02}:{:02}", st.wHour, st.wMinute);
+        let date_str = format!("{}, {:02} {}", dow_short, st.wDay, mon);
+
+        match style {
+            "digital_inline" => {
+                fill_rr_grad_v(
+                    &mut pm, m, m, cw, ch, r,
+                    if dark { c_rgb(0x23, 0x26, 0x30, 0xF8) } else { c_rgb(0xFF, 0xFF, 0xFF, 0xF8) },
+                    if dark { c_rgb(0x14, 0x16, 0x1D, 0xFC) } else { c_rgb(0xE8, 0xED, 0xF5, 0xFC) },
+                );
+                // Blue left calendar pill
+                let bw = cw * 0.36;
+                fill_rr_grad_v(
+                    &mut pm, m + ch * 0.08, m + ch * 0.08, bw, ch - ch * 0.16, r * 0.72,
+                    c_rgb(0x28, 0x98, 0xFF, 0xFF),
+                    c_rgb(0x0A, 0x74, 0xEE, 0xFF),
+                );
+                stroke_rr(&mut pm, m, m, cw, ch, r, (h * 0.016).max(0.8), if dark { c_rgb(0xFF, 0xFF, 0xFF, 0x28) } else { c_rgb(0x00, 0x00, 0x00, 0x18) });
+                let f_dow = Font { face: gfx::ui_face(), px: (h * 0.16).round() as i32, weight: 700 };
+                let f_day = Font { face: gfx::ui_face(), px: (h * 0.34).round() as i32, weight: 700 };
+                let bx = m + ch * 0.08 + bw * 0.5;
+                draw_centered_text(&mut pm, dow_short, f_dow, (235, 245, 255), bx, m + ch * 0.31);
+                draw_centered_text(&mut pm, &format!("{:02}", st.wDay), f_day, (255, 255, 255), bx, m + ch * 0.65);
+
+                let rx = m + ch * 0.08 + bw + (cw - ch * 0.08 - bw) * 0.5;
+                let f_time = Font { face: gfx::ui_face(), px: (h * 0.34).round() as i32, weight: 700 };
+                let f_mon = Font { face: gfx::ui_face(), px: (h * 0.17).round() as i32, weight: 500 };
+                let fg = if dark { (255, 255, 255) } else { (18, 20, 26) };
+                let fg_sub = if dark { (190, 200, 218) } else { (78, 86, 102) };
+                draw_centered_text(&mut pm, &time_str, f_time, fg, rx, m + ch * 0.39);
+                draw_centered_text(&mut pm, &format!("{} de {}", dow_full, mon), f_mon, fg_sub, rx, m + ch * 0.72);
+            }
+            "digital_flip" => {
+                fill_rr_grad_v(&mut pm, m, m, cw, ch, r, c_rgb(0x2C, 0x2E, 0x35, 0xFC), c_rgb(0x14, 0x15, 0x19, 0xFC));
+                stroke_rr(&mut pm, m, m, cw, ch, r, (h * 0.016).max(0.8), c_rgb(0xFF, 0xFF, 0xFF, 0x26));
+                let card_w = cw * 0.39;
+                let card_h = ch * 0.58;
+                let cy = m + ch * 0.09;
+                let x1 = m + cw * 0.08;
+                let x2 = m + cw * 0.53;
+                fill_rr(&mut pm, x1, cy, card_w, card_h, r * 0.40, c_rgb(0x0E, 0x0F, 0x12, 0xFF));
+                fill_rr(&mut pm, x2, cy, card_w, card_h, r * 0.40, c_rgb(0x0E, 0x0F, 0x12, 0xFF));
+                fill_rr(&mut pm, x1, cy + card_h * 0.5 - 0.5, card_w, 1.0, 0.0, c_rgb(0x00, 0x00, 0x00, 0xA0));
+                fill_rr(&mut pm, x2, cy + card_h * 0.5 - 0.5, card_w, 1.0, 0.0, c_rgb(0x00, 0x00, 0x00, 0xA0));
+                let f_t = Font { face: gfx::ui_face(), px: (h * 0.36).round() as i32, weight: 700 };
+                draw_centered_text(&mut pm, &format!("{:02}", st.wHour), f_t, (255, 255, 255), x1 + card_w * 0.5, cy + card_h * 0.52);
+                draw_centered_text(&mut pm, &format!("{:02}", st.wMinute), f_t, (255, 255, 255), x2 + card_w * 0.5, cy + card_h * 0.52);
+                let dot_a = if st.wSecond % 2 == 0 { 0xFF } else { 0x55 };
+                for dy in [0.36_f32, 0.64] {
+                    if let Some(p) = PathBuilder::from_circle(m + cw * 0.50, cy + card_h * dy, (h * 0.026).max(1.2)) {
+                        let mut paint = Paint::default();
+                        paint.anti_alias = true;
+                        paint.set_color(c_rgb(0xFF, 0x9F, 0x0A, dot_a));
+                        pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+                    }
+                }
+                let f_sub = Font { face: gfx::ui_face(), px: (h * 0.17).round() as i32, weight: 600 };
+                draw_centered_text(&mut pm, &format!("{}, {:02} de {}", dow_full, st.wDay, mon), f_sub, (212, 218, 228), m + cw * 0.5, m + ch * 0.82);
+            }
+            "digital_neon" => {
+                fill_rr_grad_v(&mut pm, m, m, cw, ch, r, c_rgb(0x0F, 0x17, 0x2A, 0xFA), c_rgb(0x09, 0x0D, 0x1A, 0xFC));
+                stroke_rr(&mut pm, m, m, cw, ch, r, (h * 0.026).max(1.2), c_rgb(0x38, 0xBD, 0xF8, 0xD8));
+                let f_big = Font { face: gfx::ui_face(), px: (h * 0.38).round() as i32, weight: 700 };
+                let f_sub = Font { face: gfx::ui_face(), px: (h * 0.18).round() as i32, weight: 600 };
+                draw_centered_text(&mut pm, &time_str, f_big, (0x38, 0xBD, 0xF8), m + cw * 0.5, m + ch * 0.38);
+                draw_centered_text(&mut pm, &date_str.to_uppercase(), f_sub, (0xBA, 0xE6, 0xFD), m + cw * 0.5, m + ch * 0.74);
+            }
+            _ => {
+                // digital_minimal wide: frosted dark glass with big HH:MM + crisp weekday/date line
+                fill_rr_grad_v(
+                    &mut pm, m, m, cw, ch, r,
+                    if dark { c_rgb(0x1C, 0x1E, 0x24, 0xF4) } else { c_rgb(0x28, 0x2A, 0x32, 0xF0) },
+                    if dark { c_rgb(0x0E, 0x10, 0x14, 0xFA) } else { c_rgb(0x16, 0x18, 0x1E, 0xF6) },
+                );
+                stroke_rr(&mut pm, m, m, cw, ch, r, (h * 0.014).max(0.8), c_rgb(0xFF, 0xFF, 0xFF, 0x24));
+                let f_big = Font { face: gfx::ui_face(), px: (h * 0.38).round() as i32, weight: 600 };
+                let f_sub = Font { face: gfx::ui_face(), px: (h * 0.185).round() as i32, weight: 500 };
+                draw_centered_text(&mut pm, &time_str, f_big, (255, 255, 255), m + cw * 0.5, m + ch * 0.38);
+                draw_centered_text(&mut pm, &format!("{}, {:02} {}", dow_full, st.wDay, mon), f_sub, (205, 212, 224), m + cw * 0.5, m + ch * 0.74);
+                let dot_a = if st.wSecond % 2 == 0 { 0xE8 } else { 0x45 };
+                if let Some(p) = PathBuilder::from_circle(m + cw - ch * 0.18, m + ch * 0.22, (h * 0.032).max(1.2)) {
+                    let mut paint = Paint::default();
+                    paint.anti_alias = true;
+                    paint.set_color(c_rgb(0xFF, 0x9F, 0x0A, dot_a));
+                    pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+                }
+            }
+        }
+        return Some(pm);
+    }
+
     let mut pm = Pixmap::new(sz, sz)?;
     let s = sz as f32;
     let m = s * 0.06;

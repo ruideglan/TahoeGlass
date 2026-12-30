@@ -16,6 +16,9 @@ mod dock_snow;
 mod dropfiles;
 mod fan;
 mod finder;
+mod notes_app;
+mod screenshot;
+mod tasks_app;
 mod ai_usage;
 mod airdrop;
 mod apps;
@@ -913,6 +916,9 @@ impl App {
                     match cmd {
                         flyout::Cmd::Launch(t) => match t.as_str() {
                             "goldenglass:finder" => finder::open(self.dock.hwnd, None),
+                            "goldenglass:notes" => notes_app::open(self.dock.hwnd),
+                            "goldenglass:tasks" => tasks_app::open(self.dock.hwnd),
+                            "goldenglass:screenshot" => screenshot::open(),
                             "goldenglass:airdrop" => {
                                 airdrop::start();
                                 if let Some((_, r)) = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::ControlCenter)) {
