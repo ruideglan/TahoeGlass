@@ -668,6 +668,7 @@ struct State {
     items: Vec<Item>,
     shown: Vec<usize>,
     sel: Option<usize>,
+    sel_set: std::collections::HashSet<usize>,
     last_click: Option<(usize, Instant)>,
     view: ViewMode,
     sort: SortBy,
@@ -767,6 +768,7 @@ impl State {
             if asc { ord } else { ord.reverse() }
         });
         self.shown = idxs;
+        self.sel_set.retain(|s| self.shown.contains(s));
         if let Some(s) = self.sel {
             if !self.shown.contains(&s) {
                 self.sel = None;
@@ -782,10 +784,29 @@ impl State {
         }
         self.loc = loc;
         self.sel = None;
+        self.sel_set.clear();
         self.scroll = 0.0;
         self.quick_look = None;
         self.renaming = None;
         self.reload();
+    }
+
+    fn is_selected(&self, idx: usize) -> bool {
+        self.sel == Some(idx) || self.sel_set.contains(&idx)
+    }
+
+    fn selected_file_paths(&self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for &idx in &self.shown {
+            if self.is_selected(idx) {
+                if let Some(it) = self.items.get(idx) {
+                    if !it.is_dir {
+                        out.push(it.path.clone());
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn selected_item(&self) -> Option<&Item> {
@@ -961,6 +982,7 @@ pub fn open(_owner: HWND, start_path: Option<PathBuf>) {
         items: Vec::new(),
         shown: Vec::new(),
         sel: None,
+        sel_set: std::collections::HashSet::new(),
         last_click: None,
         view: ViewMode::Icons,
         sort: SortBy::Name,
@@ -1243,7 +1265,7 @@ fn render() {
                         continue;
                     }
                     let it = &st.items[idx];
-                    let selected = st.sel == Some(idx);
+                    let selected = st.is_selected(idx);
                     if selected {
                         fill_rr(&mut pm, ix + 8.0, iy + 4.0, cell_w - 16.0, cell_h - 8.0, 10.0, if dark { (0xFF, 0x84, 0x0A, 0x38) } else { (0xFF, 0x84, 0x0A, 0x20) });
                     }
@@ -1295,7 +1317,7 @@ fn render() {
                         continue;
                     }
                     let it = &st.items[idx];
-                    let selected = st.sel == Some(idx);
+                    let selected = st.is_selected(idx);
                     if selected {
                         fill_rr(&mut pm, rx, iy, rw, rh, 6.0, accent);
                     } else if pos % 2 == 1 {
@@ -1326,7 +1348,7 @@ fn render() {
                         continue;
                     }
                     let it = &st.items[idx];
-                    let selected = st.sel == Some(idx);
+                    let selected = st.is_selected(idx);
                     if selected {
                         fill_rr(&mut pm, rx, iy, c1_w - 6.0, rh, 6.0, accent);
                     }
@@ -1617,8 +1639,43 @@ fn handle_click(id: u32, sx: i32, sy: i32) {
             }
             id if id >= ID_ITEM => {
                 let idx = (id - ID_ITEM) as usize;
-                let is_double = st.last_click.is_some_and(|(prev, at)| prev == idx && at.elapsed().as_millis() < 420);
-                st.sel = Some(idx);
+                let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16) & 0x8000 != 0 };
+                let shift = unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16) & 0x8000 != 0 };
+                let is_double = !ctrl && !shift && st.last_click.is_some_and(|(prev, at)| prev == idx && at.elapsed().as_millis() < 420);
+                if ctrl {
+                    if st.is_selected(idx) {
+                        st.sel_set.remove(&idx);
+                        if st.sel == Some(idx) {
+                            st.sel = st.sel_set.iter().next().copied();
+                        }
+                    } else {
+                        if let Some(prev) = st.sel {
+                            st.sel_set.insert(prev);
+                        }
+                        st.sel_set.insert(idx);
+                        st.sel = Some(idx);
+                    }
+                } else if shift {
+                    if let Some(anchor) = st.sel {
+                        if let (Some(a), Some(b)) = (
+                            st.shown.iter().position(|&v| v == anchor),
+                            st.shown.iter().position(|&v| v == idx),
+                        ) {
+                            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                            st.sel_set.clear();
+                            for &v in &st.shown[lo..=hi] {
+                                st.sel_set.insert(v);
+                            }
+                        }
+                    } else {
+                        st.sel_set.clear();
+                        st.sel_set.insert(idx);
+                    }
+                    st.sel = Some(idx);
+                } else {
+                    st.sel_set.clear();
+                    st.sel = Some(idx);
+                }
                 st.last_click = Some((idx, Instant::now()));
                 if is_double {
                     if let Some(it) = st.items.get(idx).cloned() {
@@ -1646,7 +1703,10 @@ fn handle_right_click(id: Option<u32>, sx: i32, sy: i32) {
         let Some(st) = g.as_mut() else { return };
         if let Some(i) = id.filter(|&v| v >= ID_ITEM) {
             let idx = (i - ID_ITEM) as usize;
-            st.sel = Some(idx);
+            if !st.is_selected(idx) {
+                st.sel_set.clear();
+                st.sel = Some(idx);
+            }
             let Some(it) = st.items.get(idx).cloned() else { return };
             if st.loc == Location::Trash {
                 let entries = vec![
@@ -1683,13 +1743,19 @@ fn handle_right_click(id: Option<u32>, sx: i32, sy: i32) {
                 }
                 return;
             }
+            let sel_files = st.selected_file_paths();
+            let airdrop_lbl = if sel_files.len() > 1 {
+                format!("Enviar {} arquivos pelo AirDrop", sel_files.len())
+            } else {
+                "Enviar pelo AirDrop".to_string()
+            };
             let entries = vec![
                 Entry::item("Abrir"),
                 Entry::item("Visualização Rápida (Espaço)"),
                 Entry::Sep,
                 Entry::item("Renomear"),
                 Entry::item("Duplicar"),
-                Entry::item("Compartilhar via AirDrop"),
+                Entry::item(airdrop_lbl),
                 Entry::item("Copiar caminho"),
                 Entry::Sep,
                 Entry::item("Etiqueta: Vermelho"),
@@ -1713,11 +1779,33 @@ fn handle_right_click(id: Option<u32>, sx: i32, sy: i32) {
                     3 => st.renaming = Some((idx, it.name.clone())),
                     4 => st.duplicate_selected(),
                     5 => {
-                        if !it.is_dir {
-                            crate::airdrop::add_shared_file(it.path.to_string_lossy().to_string());
-                        }
+                        let paths = if sel_files.is_empty() && !it.is_dir {
+                            vec![it.path.clone()]
+                        } else {
+                            sel_files
+                        };
                         crate::airdrop::start();
-                        crate::airdrop::open_folder();
+                        let peers = crate::airdrop::peers();
+                        if peers.is_empty() {
+                            for p in &paths {
+                                crate::airdrop::add_shared_file(p.to_string_lossy().to_string());
+                            }
+                            crate::airdrop::open_folder();
+                        } else {
+                            let mut peer_entries: Vec<Entry> = peers
+                                .iter()
+                                .map(|p| Entry::item(format!("Enviar para {} ({})", p.name, p.ip)))
+                                .collect();
+                            peer_entries.push(Entry::Sep);
+                            peer_entries.push(Entry::item("Abrir pasta compartilhada"));
+                            if let Some(pi) = popup(st.hwnd, &peer_entries, Anchor::Point(sx, sy), st.dpi) {
+                                if let Some(peer) = peers.get(pi) {
+                                    crate::airdrop::send_files_to_peer(peer.id.clone(), paths);
+                                } else {
+                                    crate::airdrop::open_folder();
+                                }
+                            }
+                        }
                     }
                     6 => {
                         crate::shell::copy_text(&it.path.to_string_lossy());

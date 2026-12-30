@@ -561,34 +561,72 @@ pub fn send_file_to_peer(ip: &str, port: u16, file_path: &Path, peer_name: &str)
     }
 }
 
-fn open_file_dialog() -> Option<PathBuf> {
-    use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW};
-    let mut file = vec![0u16; 1024];
+fn open_files_dialog() -> Vec<PathBuf> {
+    use windows::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+    let mut file = vec![0u16; 32 * 1024];
     let mut ofn = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         lpstrFile: windows::core::PWSTR(file.as_mut_ptr()),
         nMaxFile: file.len() as u32,
-        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+        Flags: OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
         ..Default::default()
     };
-    unsafe { GetOpenFileNameW(&mut ofn) }.as_bool().then(|| {
-        let end = file.iter().position(|&c| c == 0).unwrap_or(file.len());
-        PathBuf::from(String::from_utf16_lossy(&file[..end]))
-    })
+    if !unsafe { GetOpenFileNameW(&mut ofn) }.as_bool() {
+        return Vec::new();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < file.len() {
+        if file[i] == 0 {
+            break;
+        }
+        let start = i;
+        while i < file.len() && file[i] != 0 {
+            i += 1;
+        }
+        parts.push(String::from_utf16_lossy(&file[start..i]));
+        i += 1; // skip single NUL separator
+    }
+    if parts.is_empty() {
+        Vec::new()
+    } else if parts.len() == 1 {
+        vec![PathBuf::from(&parts[0])]
+    } else {
+        let dir = Path::new(&parts[0]);
+        parts[1..].iter().map(|name| dir.join(name)).collect()
+    }
 }
 
-pub fn pick_and_send_to_peer(peer_id: String) {
+pub fn send_files_to_peer(peer_id: String, paths: Vec<PathBuf>) {
+    let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+    if files.is_empty() {
+        set_status(Some("Nenhum arquivo selecionado para envio.".into()));
+        show_completion_toast("AirDrop", "Selecione ao menos um arquivo (pastas não são enviadas).", false, false);
+        return;
+    }
     let Some(peer) = peers().into_iter().find(|p| p.id == peer_id) else {
         set_status(Some("Dispositivo não está mais na rede.".into()));
         show_completion_toast("AirDrop", "Dispositivo não está mais na rede.", false, false);
         return;
     };
-    let _ = std::thread::Builder::new().name("airdrop-send".into()).spawn(move || {
-        let Some(path) = open_file_dialog() else { return };
-        let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo").to_string();
-        set_status(Some(format!("Enviando {fname} para {}…", peer.name)));
-        match send_file_to_peer(&peer.ip, peer.port, &path, &peer.name) {
-            Ok(()) => {
+    let _ = std::thread::Builder::new().name("airdrop-send").spawn(move || {
+        let total = files.len();
+        let mut ok_count = 0usize;
+        let mut last_err = String::new();
+        for (idx, path) in files.iter().enumerate() {
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo").to_string();
+            let prefix = if total > 1 { format!("({}/{total}) ", idx + 1) } else { String::new() };
+            set_status(Some(format!("Enviando {prefix}{fname} para {}…", peer.name)));
+            match send_file_to_peer(&peer.ip, peer.port, path, &peer.name) {
+                Ok(()) => ok_count += 1,
+                Err(e) => last_err = e,
+            }
+        }
+        if total == 1 {
+            let fname = files[0].file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
+            if ok_count == 1 {
                 set_status(Some(format!("Enviado (100%): {fname} → {} ✓", peer.name)));
                 show_completion_toast(
                     "AirDrop · Enviado (100%) ✓",
@@ -596,11 +634,28 @@ pub fn pick_and_send_to_peer(peer_id: String) {
                     true,
                     false,
                 );
+            } else {
+                set_status(Some(last_err.clone()));
+                show_completion_toast("AirDrop · Falha no envio", &last_err, false, false);
             }
-            Err(e) => {
-                set_status(Some(e.clone()));
-                show_completion_toast("AirDrop · Falha no envio", &e, false, false);
-            }
+        } else if ok_count == total {
+            let msg = format!("{ok_count}/{total} arquivos enviados → {} ✓", peer.name);
+            set_status(Some(msg.clone()));
+            show_completion_toast("AirDrop · Envio concluído ✓", &msg, true, false);
+        } else {
+            let fail = total - ok_count;
+            let msg = format!("{ok_count}/{total} enviados ({fail} falha(s)) · {last_err}");
+            set_status(Some(msg.clone()));
+            show_completion_toast("AirDrop · Envio parcial", &msg, false, false);
+        }
+    });
+}
+
+pub fn pick_and_send_to_peer(peer_id: String) {
+    let _ = std::thread::Builder::new().name("airdrop-pick".into()).spawn(move || {
+        let paths = open_files_dialog();
+        if !paths.is_empty() {
+            send_files_to_peer(peer_id, paths);
         }
     });
 }
