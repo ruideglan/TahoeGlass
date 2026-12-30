@@ -28,6 +28,7 @@ mod fly_cal;
 mod fly_cc;
 mod fly_island;
 mod fly_notif;
+mod fly_pin_picker;
 mod fly_settings;
 mod fly_tray;
 mod fly_update;
@@ -172,6 +173,8 @@ struct App {
     fly: Option<flyout::Flyout>,
     /// the Settings window, which lives beside the drop-down flyouts
     win: Option<flyout::Flyout>,
+    /// standalone Launchpad/Apps-style modal window for pinning programs to the Dock
+    pin_win: Option<flyout::Flyout>,
     /// the window in win is Edit Widgets, not Settings
     win_widgets: bool,
     /// Remembered screen origin for Settings / Edit Widgets so they always reopen on the same monitor.
@@ -377,6 +380,34 @@ impl App {
         }
     }
 
+    fn open_pin_picker(&mut self) {
+        if let Some(w) = self.pin_win.as_mut() {
+            return w.raise();
+        }
+        let mut cur = windows::Win32::Foundation::POINT::default();
+        unsafe { let _ = GetCursorPos(&mut cur); }
+        let mon = unsafe {
+            let hm = windows::Win32::Graphics::Gdi::MonitorFromPoint(cur, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);
+            let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO { cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32, ..Default::default() };
+            if windows::Win32::Graphics::Gdi::GetMonitorInfoW(hm, &mut mi).as_bool() {
+                mi.rcWork
+            } else {
+                RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+            }
+        };
+        let dpi = self.dock.dpi;
+        let cx = mon.left + (mon.right - mon.left) / 2;
+        let cy = mon.top + ((mon.bottom - mon.top - (460.0 * dpi) as i32) / 2).max(16);
+        let picker = fly_pin_picker::PinPicker::new(self.dock.config());
+        let mut win = flyout::Flyout::open(menubar::Extra::Settings, Box::new(picker), cx, cy, dpi);
+        win.raise();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(win.hwnd);
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(win.hwnd);
+        }
+        self.pin_win = Some(win);
+    }
+
     fn open_settings(&mut self) {
         self.open_settings_mode(false);
     }
@@ -560,6 +591,10 @@ impl App {
             Change::SyncPinned(pins) => {
                 self.dock.update_config(|c| c.pinned = pins.clone());
                 self.sync_config(self.dock.hwnd, true);
+                return true;
+            }
+            Change::OpenPinPicker => {
+                self.open_pin_picker();
                 return true;
             }
             Change::Set(k, v, d) => {
@@ -846,6 +881,15 @@ impl App {
                     None => {}
                 }
             }
+            Ev::Fly(h, fe) if self.pin_win.as_ref().is_some_and(|w| w.hwnd.0 as isize == h) => {
+                if let Some(cmd) = self.pin_win.as_mut().and_then(|w| w.handle(fe)) {
+                    if let flyout::Cmd::Close = cmd {
+                        if let Some(mut w) = self.pin_win.take() {
+                            w.close();
+                        }
+                    }
+                }
+            }
             Ev::Fly(h, fe) if self.win.as_ref().is_some_and(|w| w.hwnd.0 as isize == h) => {
                 // the Settings window: only its red light (or Esc) ends it
                 if let Some(cmd) = self.win.as_mut().and_then(|w| w.handle(fe)) {
@@ -960,7 +1004,7 @@ mod monitor_tests {
         cfg.hide_taskbar = false;
         cfg.badges = false;
         let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(),
-            genie: None, bar: None, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, settings_pos: None, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: None, started: [false; 4] };
+            genie: None, bar: None, secondary_bars: Vec::new(), fly: None, win: None, pin_win: None, win_widgets: false, settings_pos: None, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: None, started: [false; 4] };
         app.reconcile_displays();
         assert_eq!(app.secondary.len(), displays.len());
         let first = app.secondary[0].hwnd;
@@ -1205,7 +1249,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
     let want_widgets = cfg.desktop_widgets;
     let want_switcher = cfg.app_switcher;
     let started = [cfg.menu_bar, want_widgets, want_switcher, cfg.claude_usage_oauth];
-    let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(), genie, bar, secondary_bars: Vec::new(), fly: None, win: None, win_widgets: false, settings_pos: None, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: taskbar::explorer_pid(), started };
+    let mut app = App { dock: Dock::new(hwnd, cfg, display::Display::primary()), secondary: Vec::new(), genie, bar, secondary_bars: Vec::new(), fly: None, win: None, pin_win: None, win_widgets: false, settings_pos: None, fullscreen: false, fs_window: None, bar_away: false, explorer_pid: taskbar::explorer_pid(), started };
     app.apply_genie_timing();
     if app.dock.config().launchpad_style == "classic" {
         flyout::warm_backdrop(); // only the full-screen Launchpad draws over it (~8 MB at 1080p)

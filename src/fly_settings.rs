@@ -125,6 +125,8 @@ pub enum Change {
     SyncStatusOrder(Vec<String>),
     /// Persist and immediately reload pinned Dock apps.
     SyncPinned(Vec<String>),
+    /// Open the standalone Launchpad/Apps-style modal window to pin/unpin Dock programs.
+    OpenPinPicker,
 }
 
 const STYLES: [&str; 2] = ["apps", "classic"];
@@ -453,12 +455,6 @@ const ID_REMAP_DEL: u32 = 640; // 640..672
 const ID_REMAP_TARGET: u32 = 680; // 680..712
 const ID_REMAP_BROWSE: u32 = 720; // 720..752
 const ID_PIN_OPEN: u32 = 760;
-const ID_PIN_CLOSE: u32 = 761;
-const ID_PIN_GRID: u32 = 762;
-const ID_PIN_LIST: u32 = 763;
-const ID_PIN_SEARCH: u32 = 764;
-const ID_PIN_SEARCH_CLEAR: u32 = 765;
-const ID_PIN_APP: u32 = 1000; // 1000..1200: installed programs picker (grid/list) to pin on Dock
 
 /// Exact 1:1 square visible panel: W - 2*MARGIN = 620, TITLE_H + 14 + PANE_H + 28 = 620.
 const W: f32 = 646.0;
@@ -779,13 +775,6 @@ pub struct Settings {
     remap_focus: Option<usize>,
     /// when true, shows a guided 10-tab setup tour bar in the header (Voltar / Pular / Continuar)
     wizard_mode: bool,
-    /// when true, opens the compact Launchpad/Apps-style Dock pin picker inside the Dock pane
-    pin_picker_open: bool,
-    /// true = grid mode (Launchpad-style), false = list mode
-    pin_picker_grid: bool,
-    /// search query inside the Dock pin picker modal
-    pin_search: String,
-    pin_search_focus: bool,
 }
 
 impl Settings {
@@ -808,10 +797,6 @@ impl Settings {
             remap_capture: None,
             remap_focus: None,
             wizard_mode: false,
-            pin_picker_open: false,
-            pin_picker_grid: true,
-            pin_search: String::new(),
-            pin_search_focus: false,
         }
     }
 
@@ -1251,33 +1236,6 @@ impl Content for Settings {
             }
             self.remap_focus = None;
         }
-        if self.pin_picker_open && self.pin_search_focus {
-            match c {
-                '\u{8}' => {
-                    self.pin_search.pop();
-                    self.scroll = 0.0;
-                }
-                '\u{1b}' => {
-                    if !self.pin_search.is_empty() {
-                        self.pin_search.clear();
-                        self.scroll = 0.0;
-                    } else {
-                        self.pin_search_focus = false;
-                        self.pin_picker_open = false;
-                        self.scroll = 0.0;
-                    }
-                }
-                '\r' | '\n' => {
-                    self.pin_search_focus = false;
-                }
-                ch if !ch.is_control() && self.pin_search.chars().count() < 40 => {
-                    self.pin_search.push(ch);
-                    self.scroll = 0.0;
-                }
-                _ => {}
-            }
-            return Cmd::None;
-        }
         if !self.search_focus {
             return Cmd::None;
         }
@@ -1316,29 +1274,6 @@ impl Content for Settings {
                 return Cmd::None;
             }
             self.remap_focus = None;
-        }
-        if self.pin_picker_open && self.pin_search_focus {
-            if vk == 0x1B {
-                if !self.pin_search.is_empty() {
-                    self.pin_search.clear();
-                    self.scroll = 0.0;
-                } else {
-                    self.pin_search_focus = false;
-                    self.pin_picker_open = false;
-                    self.scroll = 0.0;
-                }
-            } else if vk == 0x08 {
-                self.pin_search.pop();
-                self.scroll = 0.0;
-            } else if vk == 0x0D {
-                self.pin_search_focus = false;
-            }
-            return Cmd::None;
-        }
-        if vk == 0x1B && self.pin_picker_open && !self.search_focus {
-            self.pin_picker_open = false;
-            self.scroll = 0.0;
-            return Cmd::None;
         }
         if !self.search_focus {
             return Cmd::None;
@@ -1478,179 +1413,6 @@ impl Content for Settings {
         let mut final_end = view_y;
         ui.layer(x - 4.0, view_y, pw + 8.0, view_h, 1.0, 1.0, [8.0, 12.0, 0.0, 0.0], |ui| {
             let mut y = view_y - self.scroll;
-
-            // Compact Launchpad/Apps-style installed programs picker inside Config > Dock
-            if self.pane == 0 && self.pin_picker_open {
-                let card_bg = if dark { (0x26, 0x27, 0x2E, 0xF5) } else { (0xF6, 0xF6, 0xF8, 0xFF) };
-                let sep_col = if dark { (255, 255, 255, 0x10) } else { (0, 0, 0, 0x09) };
-                let all_apps = crate::launchpad::list_apps_with_icons();
-                let q_low = self.pin_search.trim().to_lowercase();
-                let apps: Vec<_> = if q_low.is_empty() {
-                    all_apps.iter().collect()
-                } else {
-                    all_apps.iter().filter(|(n, _, _)| n.to_lowercase().contains(&q_low)).collect()
-                };
-                let total = apps.len().min(200);
-                let pinned_in_list = all_apps.iter().filter(|(_, spec, _)| self.cfg.pinned.iter().any(|p| p.eq_ignore_ascii_case(spec))).count();
-
-                // Header bar: Back button + Title + Segmented Grid/List toggle
-                let back_w = 72.0;
-                let bh = 28.0;
-                let bhov = ui.hit(ID_PIN_CLOSE, x, y, back_w, bh);
-                ui.fill(x, y, back_w, bh, 8.0, if bhov { if dark { white(0x22) } else { (0, 0, 0, 0x10) } } else { card_bg });
-                ui.glyph(x + 14.0, y + bh / 2.0, '\u{E76B}', 10.5, fg(0xF0));
-                ui.text_mid(x + 26.0, y + bh / 2.0, "Voltar", 12.0, 600, fg(0xF5), back_w - 30.0);
-
-                // Segmented Grid / List toggle
-                let seg_w = 128.0;
-                let seg_x = x + pw - seg_w;
-                ui.fill(seg_x, y, seg_w, bh, 8.0, card_bg);
-                let half = (seg_w - 4.0) / 2.0;
-                let g_sel = self.pin_picker_grid;
-                let g_hov = ui.hit(ID_PIN_GRID, seg_x + 2.0, y + 2.0, half, bh - 4.0);
-                let l_hov = ui.hit(ID_PIN_LIST, seg_x + 2.0 + half, y + 2.0, half, bh - 4.0);
-                if g_sel {
-                    ui.fill(seg_x + 2.0, y + 2.0, half, bh - 4.0, 6.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
-                } else if g_hov {
-                    ui.fill(seg_x + 2.0, y + 2.0, half, bh - 4.0, 6.0, if dark { white(0x16) } else { (0, 0, 0, 0x08) });
-                }
-                if !g_sel {
-                    ui.fill(seg_x + 2.0 + half, y + 2.0, half, bh - 4.0, 6.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
-                } else if l_hov {
-                    ui.fill(seg_x + 2.0 + half, y + 2.0, half, bh - 4.0, 6.0, if dark { white(0x16) } else { (0, 0, 0, 0x08) });
-                }
-                ui.glyph(seg_x + 15.0, y + bh / 2.0, '\u{E80A}', 11.0, if g_sel { white(0xFF) } else { fg_muted(0xDC) });
-                ui.text_mid(seg_x + 26.0, y + bh / 2.0, "Grade", 11.0, 600, if g_sel { white(0xFF) } else { fg_muted(0xDC) }, half - 26.0);
-                ui.glyph(seg_x + half + 16.0, y + bh / 2.0, '\u{E8FD}', 11.0, if !g_sel { white(0xFF) } else { fg_muted(0xDC) });
-                ui.text_mid(seg_x + half + 27.0, y + bh / 2.0, "Lista", 11.0, 600, if !g_sel { white(0xFF) } else { fg_muted(0xDC) }, half - 27.0);
-
-                ui.text_mid(x + back_w + 10.0, y + bh / 2.0, "Programas instalados", 13.0, 600, fg(0xFA), pw - back_w - seg_w - 18.0);
-                y += bh + 8.0;
-
-                // Search bar inside the modal
-                let sbh = 30.0;
-                let s_hov = ui.hit(ID_PIN_SEARCH, x, y, pw - if self.pin_search.is_empty() { 0.0 } else { 28.0 }, sbh);
-                ui.fill(x, y, pw, sbh, 8.0, card_bg);
-                if self.pin_search_focus {
-                    ui.outline(x, y, pw, sbh, 8.0, 1.5, (ACCENT.0, ACCENT.1, ACCENT.2, 230));
-                } else if s_hov {
-                    ui.outline(x, y, pw, sbh, 8.0, 1.0, if dark { white(0x2A) } else { (0, 0, 0, 0x16) });
-                }
-                ui.glyph(x + 15.0, y + sbh / 2.0, '\u{E721}', 12.0, fg_muted(0xCC));
-                if self.pin_search.is_empty() {
-                    ui.text_mid(x + 31.0, y + sbh / 2.0, "Buscar programa instalado…", 12.0, 400, fg_muted(0xAA), pw - 62.0);
-                } else {
-                    ui.text_mid(x + 31.0, y + sbh / 2.0, &self.pin_search, 12.0, 400, fg(0xFA), pw - 62.0);
-                    let cx_btn = x + pw - 26.0;
-                    if ui.hit(ID_PIN_SEARCH_CLEAR, cx_btn, y, 26.0, sbh) {
-                        ui.circle(cx_btn + 13.0, y + sbh / 2.0, 9.0, if dark { white(0x20) } else { (0, 0, 0, 0x10) });
-                    }
-                    ui.glyph(cx_btn + 13.0, y + sbh / 2.0, '\u{E711}', 9.5, fg_muted(0xE0));
-                }
-                y += sbh + 8.0;
-
-                let sub = if q_low.is_empty() {
-                    format!("{pinned_in_list} de {} fixado(s) na Dock · clique para marcar ou desmarcar", all_apps.len())
-                } else {
-                    format!("{} resultado(s) para \"{}\" · {pinned_in_list} fixado(s)", apps.len(), self.pin_search.trim())
-                };
-                ui.text(x + 2.0, y, &sub, 11.0, 400, fg_muted(0xD8), pw - 4.0);
-                y += 20.0;
-
-                if all_apps.is_empty() {
-                    ui.fill(x, y, pw, 64.0, 12.0, card_bg);
-                    ui.text_mid(x + 16.0, y + 32.0, "Carregando programas instalados…", 12.5, 400, fg_muted(0xD8), pw - 32.0);
-                    y += 74.0;
-                } else if apps.is_empty() {
-                    ui.fill(x, y, pw, 56.0, 12.0, card_bg);
-                    ui.text_mid(x + 16.0, y + 28.0, "Nenhum programa encontrado com esse nome.", 12.0, 400, fg_muted(0xD8), pw - 32.0);
-                    y += 66.0;
-                } else if self.pin_picker_grid {
-                    // Launchpad-style 4-column grid
-                    let cols = 4usize;
-                    let gap = 8.0;
-                    let tile_w = (pw - gap * (cols as f32 - 1.0)) / cols as f32;
-                    let tile_h = 84.0;
-                    let rows = (total + cols - 1) / cols;
-                    for (i, (name, spec, icon)) in apps.iter().take(total).enumerate() {
-                        let col = i % cols;
-                        let row = i / cols;
-                        let tx = x + col as f32 * (tile_w + gap);
-                        let ty = y + row as f32 * (tile_h + gap);
-                        let hov = ui.hit(ID_PIN_APP + i as u32, tx, ty, tile_w, tile_h);
-                        let pinned = self.cfg.pinned.iter().any(|p| p.eq_ignore_ascii_case(spec));
-                        let bg = if pinned {
-                            (ACCENT.0, ACCENT.1, ACCENT.2, if hov { 0x38 } else { 0x26 })
-                        } else if hov {
-                            if dark { white(0x18) } else { (0, 0, 0, 0x0A) }
-                        } else {
-                            card_bg
-                        };
-                        ui.fill(tx, ty, tile_w, tile_h, 12.0, bg);
-                        if pinned {
-                            ui.outline(tx, ty, tile_w, tile_h, 12.0, 1.5, (ACCENT.0, ACCENT.1, ACCENT.2, 0xDD));
-                        }
-                        let isz = 42.0;
-                        let ix = tx + (tile_w - isz) / 2.0;
-                        let iy = ty + 10.0;
-                        if let Some(pm) = icon {
-                            ui.image(pm, ix, iy, isz, isz);
-                        } else {
-                            ui.fill(ix, iy, isz, isz, 10.0, if dark { white(0x16) } else { (0, 0, 0, 0x0A) });
-                            ui.glyph(ix + isz / 2.0, iy + isz / 2.0, '\u{E71D}', 18.0, fg_muted(0xB8));
-                        }
-                        if pinned {
-                            let bx = tx + tile_w - 13.0;
-                            let by = ty + 13.0;
-                            ui.circle(bx, by, 8.5, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
-                            ui.glyph(bx, by, '\u{E73E}', 9.5, white(0xFF));
-                        }
-                        let nw = ui.text_w(name, 10.5, if pinned { 600 } else { 400 }).min(tile_w - 10.0);
-                        ui.text_mid(tx + (tile_w - nw) / 2.0, ty + 66.0, name, 10.5, if pinned { 600 } else { 400 }, fg(if pinned { 0xFF } else { 0xE2 }), tile_w - 10.0);
-                    }
-                    y += rows as f32 * (tile_h + gap) + 12.0;
-                } else {
-                    // List mode with icons, checkboxes, and "Fixado" pill
-                    let row_h = 38.0;
-                    let card_h = total as f32 * row_h;
-                    ui.fill(x, y, pw, card_h, 12.0, card_bg);
-                    for (i, (name, spec, icon)) in apps.iter().take(total).enumerate() {
-                        let ry = y + i as f32 * row_h;
-                        let hov = ui.hit(ID_PIN_APP + i as u32, x, ry, pw, row_h);
-                        if hov {
-                            ui.fill(x + 4.0, ry + 2.0, pw - 8.0, row_h - 4.0, 8.0, if dark { white(0x16) } else { (0, 0, 0, 0x08) });
-                        }
-                        let pinned = self.cfg.pinned.iter().any(|p| p.eq_ignore_ascii_case(spec));
-                        let cx = x + 18.0;
-                        let cy = ry + row_h / 2.0;
-                        if pinned {
-                            ui.circle(cx, cy, 8.0, (ACCENT.0, ACCENT.1, ACCENT.2, 255));
-                            ui.glyph(cx, cy, '\u{E73E}', 9.5, white(0xFF));
-                        } else {
-                            ui.outline(cx - 8.0, cy - 8.0, 16.0, 16.0, 8.0, 1.3, fg_muted(0x90));
-                        }
-                        let isz = 24.0;
-                        let ix = x + 34.0;
-                        if let Some(pm) = icon {
-                            ui.image(pm, ix, cy - isz / 2.0, isz, isz);
-                        } else {
-                            ui.fill(ix, cy - isz / 2.0, isz, isz, 6.0, if dark { white(0x14) } else { (0, 0, 0, 0x08) });
-                            ui.glyph(ix + isz / 2.0, cy, '\u{E71D}', 12.0, fg_muted(0xB8));
-                        }
-                        ui.text_mid(ix + isz + 10.0, cy, name, 12.5, if pinned { 600 } else { 400 }, fg(if pinned { 0xFA } else { 0xDC }), pw - 134.0);
-                        if pinned {
-                            ui.fill(x + pw - 62.0, cy - 9.0, 50.0, 18.0, 9.0, (ACCENT.0, ACCENT.1, ACCENT.2, 0x26));
-                            ui.text_mid(x + pw - 54.0, cy, "Fixado", 10.0, 600, (ACCENT.0, ACCENT.1, ACCENT.2, 255), 40.0);
-                        }
-                        if i + 1 < total {
-                            ui.fill(ix, ry + row_h - 0.5, pw - 46.0, 1.0, 0.0, sep_col);
-                        }
-                    }
-                    y += card_h + 14.0;
-                }
-                final_end = y;
-                return;
-            }
 
             // Exact macOS Golden Gate Appearance hero card (Appearance thumbnails + Liquid Glass preview + real Tint Strength slider)
             if self.pane == 2 {
@@ -2408,7 +2170,6 @@ impl Content for Settings {
                     self.back_stack.push(self.pane);
                     self.pane = next;
                     self.scroll = 0.0;
-                    self.pin_picker_open = false;
                 }
             }
             ID_RESTART => push(Ev::Settings(Change::Restart)),
@@ -2438,57 +2199,7 @@ impl Content for Settings {
                 }
             }
             ID_PIN_OPEN => {
-                crate::launchpad::refresh();
-                self.pin_picker_open = true;
-                self.pin_search.clear();
-                self.pin_search_focus = true;
-                self.search_focus = false;
-                self.scroll = 0.0;
-            }
-            ID_PIN_CLOSE => {
-                self.pin_picker_open = false;
-                self.pin_search_focus = false;
-                self.scroll = 0.0;
-            }
-            ID_PIN_SEARCH => {
-                self.pin_search_focus = true;
-                self.search_focus = false;
-            }
-            ID_PIN_SEARCH_CLEAR => {
-                self.pin_search.clear();
-                self.pin_search_focus = true;
-                self.scroll = 0.0;
-            }
-            ID_PIN_GRID => {
-                self.pin_picker_grid = true;
-                self.scroll = 0.0;
-            }
-            ID_PIN_LIST => {
-                self.pin_picker_grid = false;
-                self.scroll = 0.0;
-            }
-            id if (ID_PIN_APP..ID_PIN_APP + 200).contains(&id) => {
-                let idx = (id - ID_PIN_APP) as usize;
-                let all_apps = crate::launchpad::list_apps();
-                let q_low = self.pin_search.trim().to_lowercase();
-                let spec_opt = if q_low.is_empty() {
-                    all_apps.get(idx).map(|(_, s)| s.clone())
-                } else {
-                    all_apps
-                        .iter()
-                        .filter(|(n, _)| n.to_lowercase().contains(&q_low))
-                        .nth(idx)
-                        .map(|(_, s)| s.clone())
-                };
-                if let Some(spec) = spec_opt {
-                    if let Some(pos) = self.cfg.pinned.iter().position(|p| p.eq_ignore_ascii_case(&spec)) {
-                        self.cfg.pinned.remove(pos);
-                    } else {
-                        self.cfg.pinned.push(spec);
-                    }
-                    self.cfg.save();
-                    push(Ev::Settings(Change::SyncPinned(self.cfg.pinned.clone())));
-                }
+                push(Ev::Settings(Change::OpenPinPicker));
             }
             id if (ID_REMAP_TOGGLE..ID_REMAP_TOGGLE + 32).contains(&id) => {
                 let idx = (id - ID_REMAP_TOGGLE) as usize;
@@ -2553,7 +2264,6 @@ impl Content for Settings {
                     self.fwd_stack.clear();
                     self.pane = next;
                     self.scroll = 0.0;
-                    self.pin_picker_open = false;
                     if self.remap_capture.take().is_some() {
                         crate::winkey::stop_capture();
                     }
