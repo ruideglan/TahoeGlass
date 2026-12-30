@@ -1054,11 +1054,16 @@ fn uninstall_app(wipe_data: bool) {
         .map(|a| format!("{a}\\GoldenGlass"))
         .unwrap_or_default();
     let wipe_flag = if wipe_data { "1" } else { "0" };
+    let pid = std::process::id().to_string();
 
-    // Wait briefly for this process to exit cleanly so files aren't locked, optionally wipe data,
-    // then trigger the MSI uninstaller from the Windows Uninstall registry (or inform portable users).
+    // Wait for this exact process to exit cleanly so files aren't locked, optionally wipe data,
+    // then trigger the MSI uninstaller elevated (-Verb RunAs) to avoid Error 5 on Config.Msi\*.rbf.
     let ps = r#"
-Start-Sleep -Milliseconds 1200
+if ($env:GG_PID) {
+  $p = Get-Process -Id ([int]$env:GG_PID) -ErrorAction SilentlyContinue
+  if ($p) { $p.WaitForExit(5000) | Out-Null }
+}
+Start-Sleep -Milliseconds 300
 if ($env:GG_WIPE -eq '1') {
   foreach ($d in @($env:GG_DATA_DIR, $env:GG_APPDATA_ALT)) {
     if ($d -and (Test-Path -LiteralPath $d)) {
@@ -1075,7 +1080,11 @@ $entry = Get-ItemProperty $roots -ErrorAction SilentlyContinue |
   Where-Object { $_.DisplayName -eq 'Golden Glass' -or $_.DisplayName -eq 'TahoeGlass' } |
   Select-Object -First 1
 if ($entry -and $entry.PSChildName -match '^\{[0-9A-Fa-f-]+\}$') {
-  Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName)"
+  try {
+    Start-Process msiexec.exe -Verb RunAs -ArgumentList "/x $($entry.PSChildName) MSIRESTARTMANAGERCONTROL=Disable"
+  } catch {
+    Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName) MSIRESTARTMANAGERCONTROL=Disable"
+  }
 } elseif ($entry -and $entry.UninstallString) {
   Start-Process cmd.exe -ArgumentList "/c $($entry.UninstallString)"
 } else {
@@ -1088,6 +1097,7 @@ if ($entry -and $entry.PSChildName -match '^\{[0-9A-Fa-f-]+\}$') {
 "#;
     let _ = std::process::Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+        .env("GG_PID", pid)
         .env("GG_WIPE", wipe_flag)
         .env("GG_DATA_DIR", data_dir)
         .env("GG_APPDATA_ALT", appdata_gg)
