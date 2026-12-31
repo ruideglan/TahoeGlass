@@ -770,6 +770,57 @@ pub fn saturate(pm: &mut Pixmap, factor: f32) {
     }
 }
 
+/// Role of a glass surface: controls only the safe minimum opacity floor so every surface
+/// follows the user's configured transparency while keeping text readable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GlassRole {
+    /// Floating translucent controls (Control Center pills, Spotlight / glass cards).
+    Surface,
+    /// Menu bar flyouts (Wi-Fi, Bluetooth, Battery, Tray, Calendar, AI, etc.).
+    Flyout,
+    /// Reading windows (Settings, Wizard, etc.) with a higher readability floor.
+    Window,
+}
+
+/// Unified Liquid Glass parameters computed from the user's configuration.
+#[derive(Clone, Copy, Debug)]
+pub struct GlassRecipe {
+    pub tint: (u8, u8, u8, u8),
+    pub a0: u8,
+    pub a1: u8,
+    pub rim_strong: u8,
+    pub rim_soft: u8,
+    pub blur: f32,
+    pub band: f32,
+    pub effective_dark: bool,
+}
+
+/// Single source of truth for glass appearance across Golden Glass.
+/// Always applies the user's `dock_tint` + `dock_tint_strength` with a safe minimum alpha floor
+/// so text and icons remain legible even when transparency is set very high.
+pub fn glass_recipe(cfg: &crate::config::Config, dark: bool, role: GlassRole) -> GlassRecipe {
+    let user_tint = cfg.dock_tint_rgba(dark);
+    let (default_tint, min_a, a0, a1, rim_strong, rim_soft, blur, band) = match (role, dark) {
+        (GlassRole::Surface, true) => ((0x1C, 0x20, 0x2C, 0x58), 0x52, 0x22, 0x0E, 0x98, 0x4A, 18.0, 14.0),
+        (GlassRole::Surface, false) => ((0xF4, 0xF7, 0xFC, 0x7A), 0x70, 0x4A, 0x2C, 0xD4, 0x78, 18.0, 14.0),
+        (GlassRole::Flyout, true) => ((0x1A, 0x1E, 0x28, 0x8C), 0x80, 0x24, 0x10, 0x94, 0x46, 18.0, 14.0),
+        (GlassRole::Flyout, false) => ((0xF4, 0xF7, 0xFC, 0xA8), 0x9C, 0x54, 0x36, 0xD0, 0x78, 18.0, 14.0),
+        (GlassRole::Window, true) => ((0x18, 0x1A, 0x22, 0xC8), 0xBC, 0x16, 0x08, 0x92, 0x3C, 24.0, 16.0),
+        (GlassRole::Window, false) => ((0xF4, 0xF6, 0xFA, 0xD8), 0xCC, 0x38, 0x20, 0xE2, 0x7A, 24.0, 16.0),
+    };
+    let tint = match user_tint {
+        Some((r, g, b, a)) => (r, g, b, a.max(min_a)),
+        None => default_tint,
+    };
+    let effective_dark = if tint.3 >= 60 {
+        let lum = 0.299 * tint.0 as f32 + 0.587 * tint.1 as f32 + 0.114 * tint.2 as f32;
+        lum < 150.0
+    } else {
+        dark
+    };
+    GlassRecipe { tint, a0, a1, rim_strong, rim_soft, blur, band, effective_dark }
+}
+
 /// Diagonal top-left -> bottom-right specular rim highlight for Liquid Glass surfaces.
 #[allow(clippy::too_many_arguments)]
 pub fn specular_rim(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, strong: u8, soft: u8) {

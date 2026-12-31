@@ -1144,24 +1144,19 @@ impl Flyout {
     }
 
     fn glass_body(under: &Pixmap, pw: u32, ph: u32, w: f32, panel_h: f32, s: f32) -> Option<Pixmap> {
+        let cfg = crate::config::Config::load();
+        let dark = cfg.is_dark(crate::sysctl::dark());
+        let recipe = gfx::glass_recipe(&cfg, dark, gfx::GlassRole::Surface);
         let mut pm = Pixmap::new(pw, ph)?;
         let (gx, gy, gw, gh, r) = (MARGIN * s, MARGIN * s, w * s, panel_h * s, GLASS_R * s);
         if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 5.0 * s, gw, gh, r, 12.0 * s, (0, 0, 0, 0x70)) {
             // straight row blends (tiny-skia's general pipeline took several ms for these two big copies)
             gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
         }
-        let (mut g, lx, ly) = gfx::liquid_glass(under, gx, gy, gw, gh, r, 16.0 * s, (0.0, 0.0), (0.0, 0.0))?;
-        // like the dock: a light grey wash, a touch brighter at the top; just enough shade that white labels
-        // still read over a bright wallpaper. The glass is opaque inside, so the shadow under it never shows.
-        gfx::shade_wash(&mut g, gy - ly as f32, gh, (0x20, 0x20, 0x24, 0x40), 0x20, 0x0E);
+        let (mut g, lx, ly) = gfx::liquid_glass(under, gx, gy, gw, gh, r, recipe.band * s, (0.0, 0.0), (0.0, 0.0))?;
+        gfx::shade_wash(&mut g, gy - ly as f32, gh, recipe.tint, recipe.a0, recipe.a1);
         gfx::blit_over(&mut pm.as_mut(), &g, lx, ly);
-        // a hairline rim on top of the lens's own highlight
-        if let Some(p) = gfx::rrect(gx + 0.5 * s, gy + 0.5 * s, gw - s, gh - s, r - 0.5 * s) {
-            let mut paint = Paint::default();
-            paint.set_color(rgba(white(0x26)));
-            paint.anti_alias = true;
-            pm.stroke_path(&p, &paint, &Stroke { width: s, ..Default::default() }, Transform::identity(), None);
-        }
+        gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, r, 1.15 * s, recipe.rim_strong, recipe.rim_soft);
         Some(pm)
     }
 
@@ -1319,10 +1314,10 @@ impl Flyout {
             }
         } else if !self.window {
             // Non-window flyouts (Wi-Fi selector, Bluetooth, Battery, Sound, Display, Clock) share the same
-            // live Liquid Glass + vibrancy + user's DockTint ("Tom do vidro") as Control Center.
+            // unified Liquid Glass recipe and user transparency settings as the rest of the shell.
             let cfg = crate::config::Config::load();
             let dark = cfg.is_dark(crate::sysctl::dark());
-            let user_tint = cfg.dock_tint_rgba(dark);
+            let recipe = gfx::glass_recipe(&cfg, dark, gfx::GlassRole::Flyout);
             if self.under.is_none() {
                 let mut u = if live_glass {
                     gfx::capture_screen(x, y, pw, total_h).or_else(|| {
@@ -1338,7 +1333,7 @@ impl Flyout {
                 };
                 if live_glass {
                     if let Some(ref mut img) = u {
-                        gfx::blur(img, 18.0 * s);
+                        gfx::blur(img, recipe.blur * s);
                         gfx::saturate(img, 1.18);
                     }
                 }
@@ -1349,16 +1344,8 @@ impl Flyout {
                 gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
             }
             if let Some(u) = self.under.as_ref() {
-                let (tint, a0, a1) = match user_tint {
-                    Some(t) => (t, if dark { 0x12u8 } else { 0x26u8 }, if dark { 0x06u8 } else { 0x12u8 }),
-                    None => if dark {
-                        ((0x1A, 0x1E, 0x28, 0x78), 0x24u8, 0x10u8)
-                    } else {
-                        ((0xF4, 0xF7, 0xFC, 0xB8), 0x58u8, 0x3Cu8)
-                    },
-                };
-                if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, 14.0 * s, (0.0, 0.0), (0.0, 0.0)) {
-                    gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, a0, a1);
+                if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, recipe.band * s, (0.0, 0.0), (0.0, 0.0)) {
+                    gfx::shade_wash(&mut g, gy - ly as f32, gh, recipe.tint, recipe.a0, recipe.a1);
                     gfx::blit_over(&mut pm.as_mut(), &g, lx, ly);
                 }
             } else if let Some(path) = gfx::rrect(gx, gy, gw, gh, gr) {
@@ -1367,12 +1354,13 @@ impl Flyout {
                 paint.anti_alias = true;
                 pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
             }
-            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.15 * s, if dark { 0x94 } else { 0xD0 }, if dark { 0x46 } else { 0x78 });
+            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.15 * s, recipe.rim_strong, recipe.rim_soft);
         } else {
-            // Frosted Liquid Glass window panel (Settings, Wizard): heavy blur + solid translucent backing
-            // so background text never bleeds through sharply.
+            // Frosted Liquid Glass window panel (Settings, Wizard): unified recipe with a higher safe opacity floor
+            // so reading panes stay crisp over busy backgrounds.
             let cfg = crate::config::Config::load();
             let dark = cfg.is_dark(crate::sysctl::dark());
+            let recipe = gfx::glass_recipe(&cfg, dark, gfx::GlassRole::Window);
             let (gx, gy, gw, gh, gr) = (MARGIN * s, MARGIN * s, w * s, panel_h * s, 20.0 * s);
             if let Some((sh, sx, sy)) = gfx::rrect_shadow(gx, gy + 8.0 * s, gw, gh, gr, 14.0 * s, (0, 0, 0, 0x8A)) {
                 gfx::blit_over(&mut pm.as_mut(), &sh, sx.round() as i32, sy.round() as i32);
@@ -1392,16 +1380,15 @@ impl Flyout {
                 };
                 if live_glass {
                     if let Some(ref mut img) = u {
-                        gfx::blur(img, 24.0 * s);
+                        gfx::blur(img, recipe.blur * s);
                         gfx::saturate(img, 1.15);
                     }
                 }
                 self.under = u;
             }
             if let Some(u) = self.under.as_ref() {
-                let tint = cfg.dock_tint_rgba(dark).unwrap_or(if dark { (0x18, 0x1A, 0x22, 0xC8) } else { (0xF4, 0xF6, 0xFA, 0xD8) });
-                if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, 16.0 * s, (0.0, 0.0), (0.0, 0.0)) {
-                    gfx::shade_wash(&mut g, gy - ly as f32, gh, tint, if dark { 0x16 } else { 0x38 }, if dark { 0x08 } else { 0x20 });
+                if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, recipe.band * s, (0.0, 0.0), (0.0, 0.0)) {
+                    gfx::shade_wash(&mut g, gy - ly as f32, gh, recipe.tint, recipe.a0, recipe.a1);
                     gfx::blit_over(&mut pm.as_mut(), &g, lx, ly);
                 }
             }
@@ -1435,7 +1422,7 @@ impl Flyout {
                     pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
                 }
             }
-            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.2 * s, if dark { 0x92 } else { 0xE2 }, if dark { 0x3C } else { 0x7A });
+            gfx::specular_rim(&mut pm.as_mut(), gx, gy, gw, gh, gr, 1.2 * s, recipe.rim_strong, recipe.rim_soft);
         }
         spots.clear();
         if self.full {

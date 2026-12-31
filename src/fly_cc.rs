@@ -546,25 +546,12 @@ impl ControlCenter {
         let w = ui.w; // 312.0
         let gap = 12.0;
         let col = (w - gap) / 2.0; // 150.0
-        // Respect the user's configured "Tom do vidro" and "Appearance" polarity
+        // Unified Liquid Glass recipe driven by user's configured transparency with a safe minimum floor.
         let cfg = crate::config::Config::load();
         let dark = cfg.is_dark(crate::sysctl::dark());
-        let user_tint = cfg.dock_tint_rgba(dark);
-        let (tint, a0, a1) = match user_tint {
-            Some(t) => (t, 0x12, 0x06),
-            None => if dark { ((0x1C, 0x2E, 0x46, 0x36), 0x24, 0x10) } else { ((0xF4, 0xF7, 0xFC, 0x6E), 0x4A, 0x2E) },
-        };
-        // Compute readable foreground polarity from both Appearance mode and user's DockTint luminance
-        let effective_dark = if let Some((r, g, b, a)) = user_tint {
-            if a >= 60 {
-                let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
-                lum < 150.0
-            } else {
-                dark
-            }
-        } else {
-            dark
-        };
+        let recipe = crate::gfx::glass_recipe(&cfg, dark, crate::gfx::GlassRole::Surface);
+        let (tint, a0, a1) = (recipe.tint, recipe.a0, recipe.a1);
+        let effective_dark = recipe.effective_dark;
         let fg = |a: u8| if effective_dark { (255u8, 255u8, 255u8, a) } else { (18u8, 20u8, 26u8, a) };
         let fg_sub = |a: u8| if effective_dark { (235u8, 238u8, 245u8, a) } else { (45u8, 50u8, 62u8, a) };
         let mut tip: Option<&'static str> = None;
