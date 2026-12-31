@@ -1454,6 +1454,7 @@ impl Flyout {
                     content.draw(ui);
                 });
                 if !bare {
+                    let dark = crate::config::Config::load().is_dark(crate::sysctl::dark());
                     let vy_view = -pady + 6.0;
                     let vy = sc + vy_view;
                     let vh = (panel_h - 12.0).max(24.0);
