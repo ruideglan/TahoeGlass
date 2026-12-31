@@ -345,6 +345,10 @@ impl App {
 
     /// Open a menu bar extra under the item ending at `right_px`, or close it if it is the one open.
     fn toggle_flyout(&mut self, kind: menubar::Extra, right_px: i32) {
+        self.toggle_flyout_on(HWND::default(), kind, right_px);
+    }
+
+    fn toggle_flyout_on(&mut self, source: HWND, kind: menubar::Extra, right_px: i32) {
         let same = self.fly.as_ref().is_some_and(|f| f.kind == kind);
         self.close_flyout();
         if same {
@@ -361,7 +365,16 @@ impl App {
             menubar::Extra::Launchpad => self.all_apps(),
             menubar::Extra::Spotlight => Box::new(spotlight::Spotlight::new(!self.dock.config().reduce_motion)),
         };
-        let Some(b) = self.bar.as_mut() else { return };
+        let target = if source != HWND::default() {
+            if self.bar.as_ref().is_some_and(|b| b.hwnd == source) {
+                self.bar.as_mut()
+            } else {
+                self.secondary_bars.iter_mut().find(|b| b.hwnd == source)
+            }
+        } else {
+            self.bar.as_mut()
+        };
+        let Some(b) = target else { return };
         b.set_open_extra(Some(kind));
         let top = b.bottom_px() + if kind.centred() { (40.0 * b.dpi()) as i32 } else { 0 };
         let fly = flyout::Flyout::open(kind, content, right_px, top, b.dpi());
@@ -911,7 +924,7 @@ impl App {
                             ai_usage::start(c.claude_limit_5h, c.claude_usage_oauth, || {});
                         }
                     }
-                    Some(menubar::BarAct::Flyout(kind, _, r)) => self.toggle_flyout(kind, r),
+                    Some(menubar::BarAct::Flyout(kind, _, r)) => self.toggle_flyout_on(source, kind, r),
                     Some(menubar::BarAct::OpenSettings) => self.open_settings(),
                     None => {}
                 }

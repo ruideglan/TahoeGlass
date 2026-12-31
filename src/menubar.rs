@@ -1222,7 +1222,7 @@ impl MenuBar {
     }
 
     pub fn bottom_px(&self) -> i32 {
-        self.px(H)
+        self.display.rect.top + self.px(H)
     }
 
     fn slot_at(&self, x_px: i32) -> Option<usize> {
@@ -1287,7 +1287,9 @@ impl MenuBar {
             self.open = Some(i);
             self.dirty = true;
             self.render();
-            let result = menu::bar_popup(self.hwnd, &entries, self.px(self.slots[i].x), self.px(H) + 1, self.dpi);
+            let left = self.display.rect.left + self.px(self.slots[i].x);
+            let top = self.display.rect.top + self.px(H) + 1;
+            let result = menu::bar_popup(self.hwnd, &entries, left, top, self.dpi);
             self.open = None;
             self.hover = None;
             self.dirty = true;
@@ -1307,7 +1309,7 @@ impl MenuBar {
                     let act = acts.into_iter().nth(row)?;
                     if matches!(act, Do::GoldenGlassMenu) {
                         let (gg_entries, gg_acts) = self.golden_glass_menu();
-                        let gg_res = menu::bar_popup(self.hwnd, &gg_entries, self.px(self.slots[i].x), self.px(H) + 1, self.dpi);
+                        let gg_res = menu::bar_popup(self.hwnd, &gg_entries, left, top, self.dpi);
                         return match gg_res {
                             menu::MenuResult::Chosen(r) => self.run(gg_acts.into_iter().nth(r)?),
                             _ => None,
