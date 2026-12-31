@@ -18,6 +18,7 @@ const ID_GRID: u32 = 2;
 const ID_LIST: u32 = 3;
 const ID_SEARCH: u32 = 4;
 const ID_SEARCH_CLEAR: u32 = 5;
+const ID_SCROLLBAR: u32 = 6;
 const ID_APP: u32 = 100; // 100..400: up to 300 installed apps
 
 pub struct PinPicker {
@@ -28,6 +29,11 @@ pub struct PinPicker {
     caret_epoch: Instant,
     scroll: f32,
     max_scroll: f32,
+    sb_view_y: f32,
+    sb_view_h: f32,
+    sb_thumb_h: f32,
+    sb_dragging: bool,
+    sb_grab_offset: f32,
     dark: bool,
 }
 
@@ -42,8 +48,22 @@ impl PinPicker {
             caret_epoch: Instant::now(),
             scroll: 0.0,
             max_scroll: 0.0,
+            sb_view_y: 0.0,
+            sb_view_h: 0.0,
+            sb_thumb_h: 24.0,
+            sb_dragging: false,
+            sb_grab_offset: 0.0,
             dark: cfg.is_dark(crate::sysctl::dark()),
         }
+    }
+
+    fn set_scroll_from_y(&mut self, y: f32) {
+        if self.max_scroll <= 0.0 {
+            return;
+        }
+        let travel = (self.sb_view_h - self.sb_thumb_h).max(1.0);
+        let frac = ((y - self.sb_view_y - self.sb_grab_offset) / travel).clamp(0.0, 1.0);
+        self.scroll = frac * self.max_scroll;
     }
 
     fn reset_caret(&mut self) {
@@ -104,6 +124,34 @@ impl Content for PinPicker {
     fn wheel(&mut self, delta: i32) {
         let step = (delta as f32 / 120.0) * 56.0;
         self.scroll = (self.scroll - step).clamp(0.0, self.max_scroll);
+    }
+
+    fn press_xy(&mut self, id: u32, _fx: f32, _x: f32, y: f32) {
+        if id == ID_SCROLLBAR && self.max_scroll > 2.0 {
+            self.sb_dragging = true;
+            let travel = (self.sb_view_h - self.sb_thumb_h).max(0.0);
+            let thumb_y = self.sb_view_y + travel * (self.scroll / self.max_scroll);
+            if y >= thumb_y && y <= thumb_y + self.sb_thumb_h {
+                // Grabbed the thumb itself: keep pointer offset inside the thumb so it doesn't jump.
+                self.sb_grab_offset = y - thumb_y;
+            } else {
+                // Clicked the track: center the thumb at the cursor and jump immediately.
+                self.sb_grab_offset = self.sb_thumb_h * 0.5;
+                self.set_scroll_from_y(y);
+            }
+        }
+    }
+
+    fn drag_xy(&mut self, id: u32, _fx: f32, _x: f32, y: f32) {
+        if id == ID_SCROLLBAR && self.sb_dragging {
+            self.set_scroll_from_y(y);
+        }
+    }
+
+    fn release(&mut self, id: u32, _fx: f32) {
+        if id == ID_SCROLLBAR {
+            self.sb_dragging = false;
+        }
     }
 
     fn period_ms(&self) -> u32 {
@@ -420,13 +468,37 @@ impl Content for PinPicker {
         if self.scroll > self.max_scroll {
             self.scroll = self.max_scroll;
         }
-        // Subtle scrollbar thumb when scrollable
+        // Interactive scrollbar track & thumb when scrollable
         if self.max_scroll > 2.0 {
-            let track_x = cw - 8.0;
             let ratio = (view_h / content_h).clamp(0.12, 1.0);
             let thumb_h = (view_h * ratio).max(24.0);
+            self.sb_view_y = view_y;
+            self.sb_view_h = view_h;
+            self.sb_thumb_h = thumb_h;
+
+            let hit_w = 14.0;
+            let hit_x = cw - hit_w;
+            let sb_hov = ui.hit(ID_SCROLLBAR, hit_x, view_y, hit_w, view_h);
+            let active = sb_hov || self.sb_dragging;
+            if active {
+                ui.fill(hit_x + 3.0, view_y, 8.0, view_h, 4.0, if dark { white(0x10) } else { (0, 0, 0, 0x08) });
+            }
+            let thumb_w = if active { 6.0 } else { 3.5 };
+            let thumb_x = cw - 4.5 - thumb_w;
             let thumb_y = view_y + (view_h - thumb_h) * (self.scroll / self.max_scroll);
-            ui.fill(track_x, thumb_y, 3.5, thumb_h, 1.75, if dark { white(0x36) } else { (0, 0, 0, 0x24) });
+            let thumb_col = if self.sb_dragging {
+                (ACCENT.0, ACCENT.1, ACCENT.2, 0xDC)
+            } else if sb_hov {
+                if dark { white(0x66) } else { (0, 0, 0, 0x48) }
+            } else if dark {
+                white(0x36)
+            } else {
+                (0, 0, 0, 0x24)
+            };
+            ui.fill(thumb_x, thumb_y, thumb_w, thumb_h, thumb_w / 2.0, thumb_col);
+        } else {
+            self.sb_view_h = 0.0;
+            self.sb_dragging = false;
         }
 
         H

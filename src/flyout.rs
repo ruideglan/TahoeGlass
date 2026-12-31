@@ -569,6 +569,9 @@ pub trait Content {
     }
     /// A press started on this spot (sliders follow the mouse from here).
     fn press(&mut self, _id: u32, _fx: f32) {}
+    fn press_xy(&mut self, id: u32, fx: f32, _x: f32, _y: f32) {
+        self.press(id, fx);
+    }
     fn drag(&mut self, _id: u32, _fx: f32) {}
     fn drag_xy(&mut self, id: u32, fx: f32, _x: f32, _y: f32) {
         self.drag(id, fx);
@@ -939,7 +942,7 @@ impl Flyout {
                 let p = self.to_content(x, y);
                 if let Some(s) = self.spot_at(p) {
                     self.press = Some(s.id);
-                    self.content.press(s.id, Self::frac(&s, p));
+                    self.content.press_xy(s.id, Self::frac(&s, p), p.0, p.1);
                 } else if self.window && !self.full && self.content.drag_area(p.0, p.1) {
                     self.drag_window();
                 }
