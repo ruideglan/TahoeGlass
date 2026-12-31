@@ -27,6 +27,7 @@ mod claude_oauth;
 mod fly_about;
 mod fly_ai;
 mod fly_battery;
+mod fly_bt;
 mod fly_cal;
 mod fly_cc;
 mod fly_island;
@@ -357,6 +358,7 @@ impl App {
         let content: Box<dyn flyout::Content> = match kind {
             menubar::Extra::Battery => Box::new(fly_battery::BatteryFly::new()),
             menubar::Extra::Wifi => Box::new(fly_wifi::WifiFly::new()),
+            menubar::Extra::Bluetooth => Box::new(fly_bt::BluetoothFly::new()),
             menubar::Extra::ControlCenter => Box::new(fly_cc::ControlCenter::new()),
             menubar::Extra::Tray => Box::new(fly_tray::TrayFly::new()),
             menubar::Extra::Ai => Box::new(fly_ai::AiFly::new()),

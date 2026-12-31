@@ -15,7 +15,7 @@ use windows::Win32::System::Power::{GetSystemPowerStatus, SetSuspendState, SYSTE
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, TrackMouseEvent, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, ReleaseCapture, SetCapture, TrackMouseEvent, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -88,6 +88,7 @@ pub enum Extra {
     Ai,
     Battery,
     Wifi,
+    Bluetooth,
     ControlCenter,
     Calendar,
     Settings,
@@ -620,6 +621,7 @@ pub struct MenuBar {
     edit_mode: bool,
     drag_item: Option<Item>,
     drag_start_x: i32,
+    drag_moved: bool,
     cfg: crate::config::Config,
     tracking: bool,
     dirty: bool,
@@ -651,6 +653,7 @@ impl MenuBar {
             edit_mode: false,
             drag_item: None,
             drag_start_x: 0,
+            drag_moved: false,
             cfg: crate::config::Config::load(),
             tracking: false, dirty: true, auto_hide_dock: false,
             solid_opt: false, covered: false, solid_mix: 0.0, solid_dark: false, reduce_motion: false,
@@ -900,6 +903,10 @@ impl MenuBar {
                     if let Some(i) = self.slot_at(x) {
                         self.drag_item = Some(self.slots[i].item);
                         self.drag_start_x = x;
+                        self.drag_moved = false;
+                        unsafe {
+                            let _ = SetCapture(self.hwnd);
+                        }
                         self.dirty = true;
                         self.render();
                     }
@@ -912,6 +919,17 @@ impl MenuBar {
                         let _ = TrackMouseEvent(&mut t);
                     }
                     self.tracking = true;
+                }
+                if self.edit_mode {
+                    if let Some(it) = self.drag_item {
+                        if self.drag_moved || (x - self.drag_start_x).abs() >= 6 {
+                            self.drag_moved = true;
+                            if self.apply_drag_reorder(it, x) {
+                                self.render();
+                            }
+                        }
+                        return None;
+                    }
                 }
                 let h = self.slot_at(x);
                 if h != self.hover {
@@ -929,71 +947,19 @@ impl MenuBar {
             BarEv::Up(x) => {
                 if self.edit_mode {
                     if let Some(it) = self.drag_item.take() {
-                        if (x - self.drag_start_x).abs() < 12 {
+                        unsafe {
+                            let _ = ReleaseCapture();
+                        }
+                        let moved = self.drag_moved;
+                        self.drag_moved = false;
+                        if !moved && (x - self.drag_start_x).abs() < 12 {
                             // Short click exits Edit Mode immediately so menus never feel stuck/frozen
                             self.edit_mode = false;
                             self.dirty = true;
                             self.render();
                             return None;
                         }
-                        if let Some(src_key) = status_key(it) {
-                            let xd = x as f64 / self.dpi;
-                            // Find the nearest status/clock slot to reorder relative to it
-                            let target = self
-                                .slots
-                                .iter()
-                                .filter(|s| status_key(s.item).is_some() && s.item != it)
-                                .min_by(|a, b| {
-                                    let da = ((a.x + a.w / 2.0) - xd).abs();
-                                    let db = ((b.x + b.w / 2.0) - xd).abs();
-                                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                                });
-                            if let Some(t) = target {
-                                if let Some(dst_key) = status_key(t.item) {
-                                    let target_zone = match t.item {
-                                        Item::Clock | Item::Notif => self.cfg.menu_pos_clock.clone(),
-                                        _ => self.cfg.menu_pos_status.clone(),
-                                    };
-                                    let frac = xd / self.screen_w.max(1.0);
-                                    let drop_zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
-                                    if drop_zone == target_zone || (t.x - 24.0..=t.x + t.w + 24.0).contains(&xd) {
-                                        let mut order = self.cfg.menu_status_order.clone();
-                                        for &def in &crate::config::DEFAULT_STATUS_ORDER {
-                                            if !order.iter().any(|k| k == def) {
-                                                order.push(def.to_string());
-                                            }
-                                        }
-                                        order.retain(|k| k != src_key);
-                                        if let Some(pos) = order.iter().position(|k| k == dst_key) {
-                                            let after = xd > t.x + t.w / 2.0;
-                                            let idx = if after { pos + 1 } else { pos };
-                                            order.insert(idx, src_key.to_string());
-                                        } else {
-                                            order.push(src_key.to_string());
-                                        }
-                                        self.cfg.menu_status_order = order;
-                                        match it {
-                                            Item::Clock | Item::Notif => self.cfg.menu_pos_clock = target_zone,
-                                            _ => self.cfg.menu_pos_status = target_zone,
-                                        }
-                                        self.cfg.save();
-                                        self.dirty = true;
-                                        self.render();
-                                        return None;
-                                    }
-                                }
-                            }
-                        }
-                        let frac = (x as f64 / self.dpi) / self.screen_w.max(1.0);
-                        let zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
-                        match it {
-                            Item::Logo => self.cfg.menu_pos_logo = zone.into(),
-                            Item::App => self.cfg.menu_pos_app = zone.into(),
-                            Item::Menu(_) | Item::TaskMgr => self.cfg.menu_pos_menus = zone.into(),
-                            Item::Island => self.cfg.menu_pos_island = zone.into(),
-                            Item::Clock | Item::Notif => self.cfg.menu_pos_clock = zone.into(),
-                            _ => self.cfg.menu_pos_status = zone.into(),
-                        }
+                        self.apply_drag_reorder(it, x);
                         self.cfg.save();
                         self.dirty = true;
                         self.render();
@@ -1001,6 +967,7 @@ impl MenuBar {
                     }
                     // Clicking outside items exits edit mode
                     self.edit_mode = false;
+                    self.drag_moved = false;
                     self.dirty = true;
                     self.render();
                     return None;
@@ -1045,6 +1012,7 @@ impl MenuBar {
                         10 => {
                             self.edit_mode = !self.edit_mode;
                             self.drag_item = None;
+                            self.drag_moved = false;
                             self.dirty = true;
                             self.render();
                         }
@@ -1186,7 +1154,7 @@ impl MenuBar {
     pub fn set_open_extra(&mut self, e: Option<Extra>) {
         let want = e.and_then(|e| {
             self.slots.iter().position(|s| {
-                matches!((s.item, e), (Item::Chevron, Extra::Tray) | (Item::Ai, Extra::Ai) | (Item::Battery, Extra::Battery) | (Item::Net, Extra::Wifi) | (Item::Cc, Extra::ControlCenter) | (Item::Clock, Extra::Calendar) | (Item::Apps, Extra::Launchpad) | (Item::Search, Extra::Spotlight))
+                matches!((s.item, e), (Item::Chevron, Extra::Tray) | (Item::Ai, Extra::Ai) | (Item::Battery, Extra::Battery) | (Item::Net, Extra::Wifi) | (Item::Bluetooth, Extra::Bluetooth) | (Item::Cc, Extra::ControlCenter) | (Item::Clock, Extra::Calendar) | (Item::Apps, Extra::Launchpad) | (Item::Search, Extra::Spotlight))
             })
         });
         if want != self.open {
@@ -1203,6 +1171,7 @@ impl MenuBar {
             Extra::Ai => Item::Ai,
             Extra::Battery => Item::Battery,
             Extra::Wifi => Item::Net,
+            Extra::Bluetooth => Item::Bluetooth,
             Extra::ControlCenter => Item::Cc,
             Extra::Calendar => Item::Clock,
             Extra::Settings => Item::Logo,
@@ -1225,6 +1194,100 @@ impl MenuBar {
         self.display.rect.top + self.px(H)
     }
 
+    fn apply_drag_reorder(&mut self, it: Item, x: i32) -> bool {
+        let xd = x as f64 / self.dpi;
+        let old_order = self.cfg.menu_status_order.clone();
+        let old_logo = self.cfg.menu_pos_logo.clone();
+        let old_app = self.cfg.menu_pos_app.clone();
+        let old_menus = self.cfg.menu_pos_menus.clone();
+        let old_island = self.cfg.menu_pos_island.clone();
+        let old_clock = self.cfg.menu_pos_clock.clone();
+        let old_status = self.cfg.menu_pos_status.clone();
+
+        if let Some(src_key) = status_key(it) {
+            let src_x = self.slots.iter().find(|s| s.item == it).map(|s| s.x + s.w / 2.0);
+            // Find the nearest status/clock slot to reorder relative to it
+            let target = self
+                .slots
+                .iter()
+                .filter(|s| status_key(s.item).is_some() && s.item != it)
+                .min_by(|a, b| {
+                    let da = ((a.x + a.w / 2.0) - xd).abs();
+                    let db = ((b.x + b.w / 2.0) - xd).abs();
+                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                });
+            if let Some(t) = target {
+                if let Some(dst_key) = status_key(t.item) {
+                    let target_zone = match t.item {
+                        Item::Clock | Item::Notif => self.cfg.menu_pos_clock.clone(),
+                        _ => self.cfg.menu_pos_status.clone(),
+                    };
+                    let frac = xd / self.screen_w.max(1.0);
+                    let drop_zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
+                    if drop_zone == target_zone || (t.x - 24.0..=t.x + t.w + 24.0).contains(&xd) {
+                        let dst_mid = t.x + t.w / 2.0;
+                        // Avoid ping-ponging when widths differ: require crossing the target slot's midpoint
+                        // in the direction of the move before swapping.
+                        let cross_ok = match src_x {
+                            Some(sx) if dst_mid > sx => xd >= dst_mid,
+                            Some(sx) if dst_mid < sx => xd <= dst_mid,
+                            _ => true,
+                        };
+                        if cross_ok {
+                            let mut order = self.cfg.menu_status_order.clone();
+                            for &def in &crate::config::DEFAULT_STATUS_ORDER {
+                                if !order.iter().any(|k| k == def) {
+                                    order.push(def.to_string());
+                                }
+                            }
+                            order.retain(|k| k != src_key);
+                            if let Some(pos) = order.iter().position(|k| k == dst_key) {
+                                let after = xd > dst_mid;
+                                let idx = if after { pos + 1 } else { pos };
+                                order.insert(idx, src_key.to_string());
+                            } else {
+                                order.push(src_key.to_string());
+                            }
+                            self.cfg.menu_status_order = order;
+                            match it {
+                                Item::Clock | Item::Notif => self.cfg.menu_pos_clock = target_zone,
+                                _ => self.cfg.menu_pos_status = target_zone,
+                            }
+                        }
+                        let changed = self.cfg.menu_status_order != old_order
+                            || self.cfg.menu_pos_clock != old_clock
+                            || self.cfg.menu_pos_status != old_status;
+                        if changed {
+                            self.dirty = true;
+                        }
+                        return changed;
+                    }
+                }
+            }
+        }
+        let frac = xd / self.screen_w.max(1.0);
+        let zone = if frac < 0.33 { "left" } else if frac > 0.66 { "right" } else { "center" };
+        match it {
+            Item::Logo => self.cfg.menu_pos_logo = zone.into(),
+            Item::App => self.cfg.menu_pos_app = zone.into(),
+            Item::Menu(_) | Item::TaskMgr => self.cfg.menu_pos_menus = zone.into(),
+            Item::Island => self.cfg.menu_pos_island = zone.into(),
+            Item::Clock | Item::Notif => self.cfg.menu_pos_clock = zone.into(),
+            _ => self.cfg.menu_pos_status = zone.into(),
+        }
+        let changed = self.cfg.menu_status_order != old_order
+            || self.cfg.menu_pos_logo != old_logo
+            || self.cfg.menu_pos_app != old_app
+            || self.cfg.menu_pos_menus != old_menus
+            || self.cfg.menu_pos_island != old_island
+            || self.cfg.menu_pos_clock != old_clock
+            || self.cfg.menu_pos_status != old_status;
+        if changed {
+            self.dirty = true;
+        }
+        changed
+    }
+
     fn slot_at(&self, x_px: i32) -> Option<usize> {
         let x = x_px as f64 / self.dpi;
         self.slots.iter().position(|s| x >= s.x - GAP && x < s.x + s.w + GAP)
@@ -1243,10 +1306,7 @@ impl MenuBar {
             Item::Ai => return Some(BarAct::Flyout(Extra::Ai, l, r)),
             Item::Battery => return Some(BarAct::Flyout(Extra::Battery, l, r)),
             Item::Net => return Some(BarAct::Flyout(Extra::Wifi, l, r)),
-            Item::Bluetooth => {
-                crate::shell::launch("ms-settings:bluetooth");
-                return None;
-            }
+            Item::Bluetooth => return Some(BarAct::Flyout(Extra::Bluetooth, l, r)),
             Item::Cc => return Some(BarAct::Flyout(Extra::ControlCenter, l, r)),
             Item::Island => {
                 let rel = x_px as f64 / self.dpi - s.x;
@@ -1561,6 +1621,7 @@ impl MenuBar {
             Do::ToggleEditBar => {
                 self.edit_mode = !self.edit_mode;
                 self.drag_item = None;
+                self.drag_moved = false;
                 self.dirty = true;
                 self.render();
             }

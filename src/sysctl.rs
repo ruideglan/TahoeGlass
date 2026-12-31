@@ -490,3 +490,41 @@ pub fn bt_paired() -> Vec<BtDevice> {
     out.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     out
 }
+
+/// Available (unpaired) Classic and LE Bluetooth devices cached/seen by Windows, excluding names
+/// already in `paired`. Blocking: workers only.
+pub fn bt_available(paired: &[BtDevice]) -> Vec<BtDevice> {
+    use windows::Devices::Bluetooth::{BluetoothDevice, BluetoothLEDevice};
+    use windows::Devices::Enumeration::DeviceInformation;
+    let mut out: Vec<BtDevice> = Vec::new();
+    for le in [false, true] {
+        let sel = if le {
+            BluetoothLEDevice::GetDeviceSelectorFromPairingState(false)
+        } else {
+            BluetoothDevice::GetDeviceSelectorFromPairingState(false)
+        };
+        let Ok(sel) = sel else { continue };
+        let Ok(list) = DeviceInformation::FindAllAsyncAqsFilter(&sel).and_then(|o| o.get()) else { continue };
+        for di in list {
+            let Ok(name) = di.Name() else { continue };
+            let name = name.to_string().trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            if paired.iter().any(|d| d.name.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            if !out.iter().any(|d| d.name.eq_ignore_ascii_case(&name)) {
+                out.push(BtDevice { name, connected: false });
+            }
+            if out.len() >= 20 {
+                break;
+            }
+        }
+        if out.len() >= 20 {
+            break;
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
