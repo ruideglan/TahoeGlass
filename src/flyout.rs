@@ -730,6 +730,8 @@ fn work_bottom_px() -> i32 {
     }
 }
 
+const ID_FLY_SCROLLBAR: u32 = u32::MAX - 1;
+
 pub struct Flyout {
     pub hwnd: HWND,
     pub kind: crate::menubar::Extra,
@@ -769,6 +771,9 @@ pub struct Flyout {
     /// a panel taller than the screen scrolls: how far (DIPs), and how far it can
     scroll: f32,
     overflow: f32,
+    sb_dragging: bool,
+    sb_grab_offset: f32,
+    sb_geom: (f32, f32, f32), // (view_y, view_h, thumb_h) in content coords
 }
 
 impl Flyout {
@@ -793,6 +798,7 @@ impl Flyout {
             press: None, spots: Vec::new(), surface: None, stage_pm: None, glass: None, under: None, glass_h: 0.0, tracking: false, stay_open: window, window, moved: None,
             full: false, view: (dpi as f32, 0.0, 0.0), stage: false, born: std::time::Instant::now(), anim_timer: false, last_anim: std::time::Instant::now(),
             scroll: 0.0, overflow: 0.0,
+            sb_dragging: false, sb_grab_offset: 0.0, sb_geom: (0.0, 0.0, 24.0),
         };
         f.content.opened(hwnd.0 as isize);
         // the animation starts once it can be seen: setting up the content can take a while (Control Center)
@@ -917,7 +923,13 @@ impl Flyout {
                 let p = self.to_content(x, y);
                 self.mouse = Some(p);
                 if let Some(id) = self.press {
-                    if let Some(s) = self.spots.iter().find(|s| s.id == id).copied() {
+                    if id == ID_FLY_SCROLLBAR && self.sb_dragging && self.overflow > 0.0 {
+                        let (vy, vh, th) = self.sb_geom;
+                        let travel = (vh - th).max(1.0);
+                        let py_view = p.1 - self.scroll;
+                        let frac = ((py_view - vy - self.sb_grab_offset) / travel).clamp(0.0, 1.0);
+                        self.scroll = frac * self.overflow;
+                    } else if let Some(s) = self.spots.iter().find(|s| s.id == id).copied() {
                         self.content.drag_xy(id, Self::frac(&s, p), p.0, p.1);
                     }
                 }
@@ -942,7 +954,22 @@ impl Flyout {
                 let p = self.to_content(x, y);
                 if let Some(s) = self.spot_at(p) {
                     self.press = Some(s.id);
-                    self.content.press_xy(s.id, Self::frac(&s, p), p.0, p.1);
+                    if s.id == ID_FLY_SCROLLBAR && self.overflow > 0.0 {
+                        self.sb_dragging = true;
+                        let (vy, vh, th) = self.sb_geom;
+                        let travel = (vh - th).max(0.0);
+                        let py_view = p.1 - self.scroll;
+                        let ty = vy + travel * (self.scroll / self.overflow).clamp(0.0, 1.0);
+                        if py_view >= ty && py_view <= ty + th {
+                            self.sb_grab_offset = py_view - ty;
+                        } else {
+                            self.sb_grab_offset = th * 0.5;
+                            let frac = ((py_view - vy - self.sb_grab_offset) / travel.max(1.0)).clamp(0.0, 1.0);
+                            self.scroll = frac * self.overflow;
+                        }
+                    } else {
+                        self.content.press_xy(s.id, Self::frac(&s, p), p.0, p.1);
+                    }
                 } else if self.window && !self.full && self.content.drag_area(p.0, p.1) {
                     self.drag_window();
                 }
@@ -953,18 +980,22 @@ impl Flyout {
                     cmd = Cmd::Close; // a click on the background, like macOS Launchpad
                 }
                 if let Some(id) = self.press.take() {
-                    if let Some(s) = self.spots.iter().find(|s| s.id == id).copied() {
-                        self.content.release(id, Self::frac(&s, p));
-                    }
-                    if self.spot_at(p).is_some_and(|s| s.id == id) {
-                        let s = self.spot_at(p).unwrap();
-                        let (scale, ox, oy) = self.view;
-                        let anchor = (self.pos.0 + ((ox + s.x) * scale).round() as i32,
-                                      self.pos.1 + ((oy + s.y + s.h) * scale).round() as i32);
-                        cmd = self.content.click_at(id, Self::frac(&s, p), self.hwnd, anchor);
+                    if id == ID_FLY_SCROLLBAR {
+                        self.sb_dragging = false;
                     } else {
-                        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) } as f32 / self.dpi;
-                        cmd = self.content.drop_at(id, p.0, p.1, sh);
+                        if let Some(s) = self.spots.iter().find(|s| s.id == id).copied() {
+                            self.content.release(id, Self::frac(&s, p));
+                        }
+                        if self.spot_at(p).is_some_and(|s| s.id == id) {
+                            let s = self.spot_at(p).unwrap();
+                            let (scale, ox, oy) = self.view;
+                            let anchor = (self.pos.0 + ((ox + s.x) * scale).round() as i32,
+                                          self.pos.1 + ((oy + s.y + s.h) * scale).round() as i32);
+                            cmd = self.content.click_at(id, Self::frac(&s, p), self.hwnd, anchor);
+                        } else {
+                            let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) } as f32 / self.dpi;
+                            cmd = self.content.drop_at(id, p.0, p.1, sh);
+                        }
                     }
                 }
             }
@@ -1422,7 +1453,36 @@ impl Flyout {
                 ui.layer(-padx, sc - pady + 1.0, w, panel_h - 2.0, 1.0, 1.0, fade, |ui| {
                     content.draw(ui);
                 });
+                if !bare {
+                    let vy_view = -pady + 6.0;
+                    let vy = sc + vy_view;
+                    let vh = (panel_h - 12.0).max(24.0);
+                    let ratio = (vh / (vh + ov)).clamp(0.12, 1.0);
+                    let th = (vh * ratio).max(24.0);
+                    self.sb_geom = (vy_view, vh, th);
+                    let hit_w = 14.0;
+                    let hit_x = w - padx - hit_w;
+                    let sb_hov = ui.hit(ID_FLY_SCROLLBAR, hit_x, vy, hit_w, vh);
+                    let active = sb_hov || self.sb_dragging;
+                    if active {
+                        ui.fill(hit_x + 3.0, vy, 8.0, vh, 4.0, if dark { white(0x12) } else { (0, 0, 0, 0x0A) });
+                    }
+                    let tw = if active { 6.0 } else { 3.5 };
+                    let tx = w - padx - 3.5 - tw;
+                    let ty = vy + (vh - th) * (sc / ov).clamp(0.0, 1.0);
+                    let col = if self.sb_dragging {
+                        (ACCENT.0, ACCENT.1, ACCENT.2, 0xDC)
+                    } else if sb_hov {
+                        if dark { white(0x66) } else { (0, 0, 0, 0x48) }
+                    } else if dark {
+                        white(0x36)
+                    } else {
+                        (0, 0, 0, 0x24)
+                    };
+                    ui.fill(tx, ty, tw, th, tw / 2.0, col);
+                }
             } else {
+                self.sb_dragging = false;
                 self.content.draw(&mut ui);
             }
         }

@@ -118,6 +118,7 @@ const TOUCH_END_MS: u128 = 90;
 
 const ID_SEARCH: u32 = 1;
 const ID_MORE: u32 = 2;
+const ID_SCROLLBAR: u32 = 3;
 const ID_CHIP: u32 = 10; // 10.. the category chips
 const ID_APP: u32 = 100; // 100.. the cells drawn, an index into `cells`
 
@@ -146,6 +147,10 @@ pub struct Apps {
     scroll: f32,
     target: f32,
     max_scroll: f32,
+    sb_view_h: f32,
+    sb_thumb_h: f32,
+    sb_dragging: bool,
+    sb_grab_offset: f32,
     /// the chip row scrolls sideways when it is wider than the window
     chip_scroll: f32,
     chip_max: f32,
@@ -174,7 +179,8 @@ impl Apps {
         Apps {
             work_area: None, width: DEFAULT_W, height: DEFAULT_H, cols: COLS, dark: crate::sysctl::dark(), theme_checked: Instant::now(),
             apps, cat_of: Vec::new(), cats: Vec::new(), recent_specs, query: String::new(), cat: None, recent: Vec::new(),
-            shown: Vec::new(), sel: 0, kb: false, scroll: 0.0, target: 0.0, max_scroll: 0.0, chip_scroll: 0.0,
+            shown: Vec::new(), sel: 0, kb: false, scroll: 0.0, target: 0.0, max_scroll: 0.0,
+            sb_view_h: 0.0, sb_thumb_h: 28.0, sb_dragging: false, sb_grab_offset: 0.0, chip_scroll: 0.0,
             chip_max: 0.0, over_chips: false, touch: None, focus: true, focus_t: 1.0, blink: Instant::now(),
             changed: None, last_tick: None, motion,
         }
@@ -455,12 +461,30 @@ impl Apps {
                 this.draw_cell(ui, i, x, y, cell_w);
             }
         });
-        // a slim scroll bar while there is more than fits
-        if self.max_scroll > 0.0 && (self.touch.is_some() || (self.scroll - self.target).abs() > 0.5) {
+        // Interactive scrollbar whenever there is more than fits
+        if self.max_scroll > 0.0 {
             let frac = view / (view + self.max_scroll);
             let bh = (view * frac).max(28.0);
-            let by = GRID_Y + (view - bh) * (self.scroll / self.max_scroll).clamp(0.0, 1.0);
-            ui.fill(cw + 6.0, by, 4.0, bh, 2.0, self.ink(0x55));
+            let travel = (view - bh).max(0.0);
+            self.sb_view_h = view;
+            self.sb_thumb_h = bh;
+
+            let hit_x = cw - 2.0;
+            let hit_w = 14.0;
+            let sb_hov = ui.hit(ID_SCROLLBAR, hit_x, GRID_Y, hit_w, view);
+            let active = sb_hov || self.sb_dragging;
+            let scrolling = self.touch.is_some() || (self.scroll - self.target).abs() > 0.5;
+            if active {
+                ui.fill(cw + 2.0, GRID_Y, 8.0, view, 4.0, self.ink(0x12));
+            }
+            let bw = if active { 6.0 } else { 4.0 };
+            let bx = cw + 10.0 - bw;
+            let by = GRID_Y + travel * (self.scroll / self.max_scroll).clamp(0.0, 1.0);
+            let alpha = if self.sb_dragging { 0xB8 } else if sb_hov { 0x80 } else if scrolling { 0x55 } else { 0x2E };
+            ui.fill(bx, by, bw, bh, bw / 2.0, self.ink(alpha));
+        } else {
+            self.sb_view_h = 0.0;
+            self.sb_dragging = false;
         }
     }
 
@@ -624,6 +648,37 @@ impl Content for Apps {
     fn drop_at(&mut self, _id: u32, _x: f32, _y: f32, _sh: f32) -> Cmd {
         // Pinning to the Dock is done via the right-click menu ("Fixar na Dock").
         Cmd::None
+    }
+
+    fn press_xy(&mut self, id: u32, _fx: f32, _x: f32, y: f32) {
+        if id == ID_SCROLLBAR && self.max_scroll > 0.0 {
+            self.sb_dragging = true;
+            let travel = (self.sb_view_h - self.sb_thumb_h).max(0.0);
+            let by = GRID_Y + travel * (self.scroll / self.max_scroll).clamp(0.0, 1.0);
+            if y >= by && y <= by + self.sb_thumb_h {
+                self.sb_grab_offset = y - by;
+            } else {
+                self.sb_grab_offset = self.sb_thumb_h * 0.5;
+                let frac = ((y - GRID_Y - self.sb_grab_offset) / travel.max(1.0)).clamp(0.0, 1.0);
+                self.scroll = frac * self.max_scroll;
+                self.target = self.scroll;
+            }
+        }
+    }
+
+    fn drag_xy(&mut self, id: u32, _fx: f32, _x: f32, y: f32) {
+        if id == ID_SCROLLBAR && self.sb_dragging && self.max_scroll > 0.0 {
+            let travel = (self.sb_view_h - self.sb_thumb_h).max(1.0);
+            let frac = ((y - GRID_Y - self.sb_grab_offset) / travel).clamp(0.0, 1.0);
+            self.scroll = frac * self.max_scroll;
+            self.target = self.scroll;
+        }
+    }
+
+    fn release(&mut self, id: u32, _fx: f32) {
+        if id == ID_SCROLLBAR {
+            self.sb_dragging = false;
+        }
     }
 
     fn wheel(&mut self, delta: i32) {

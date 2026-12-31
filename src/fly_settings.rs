@@ -458,6 +458,7 @@ const ID_WALLPAPER_TILE: u32 = 450; // 450..454: GoldenGate 27 bundled wallpaper
 const ID_WIZ_PREV: u32 = 910;
 const ID_WIZ_SKIP: u32 = 911;
 const ID_WIZ_NEXT: u32 = 912;
+const ID_SCROLLBAR: u32 = 915;
 const ID_REMAP_ADD: u32 = 500;
 const ID_REMAP_PRESET_FINDER: u32 = 501;
 const ID_REMAP_TOGGLE: u32 = 520; // 520..552
@@ -783,6 +784,11 @@ pub struct Settings {
     /// vertical scroll offset inside the right pane
     scroll: f32,
     max_scroll: f32,
+    sb_view_y: f32,
+    sb_view_h: f32,
+    sb_thumb_h: f32,
+    sb_dragging: bool,
+    sb_grab_offset: f32,
     /// transient status reorder highlight (index, timestamp) for smooth transition feedback
     status_flash: Option<(usize, std::time::Instant)>,
     /// index of status icon currently being dragged horizontally
@@ -816,6 +822,11 @@ impl Settings {
             search_focus: false,
             scroll: 0.0,
             max_scroll: 0.0,
+            sb_view_y: 0.0,
+            sb_view_h: 0.0,
+            sb_thumb_h: 28.0,
+            sb_dragging: false,
+            sb_grab_offset: 0.0,
             status_flash: None,
             status_drag: None,
             status_strip: None,
@@ -2000,12 +2011,38 @@ impl Content for Settings {
         self.max_scroll = (content_h - view_h).max(0.0);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll);
 
-        // Ultra-slim macOS overlay scrollbar thumb when content overflows
+        // Interactive macOS overlay scrollbar thumb when content overflows
         if self.max_scroll > 0.0 {
-            let thumb_h = (view_h * (view_h / content_h.max(1.0))).clamp(28.0, view_h - 16.0);
+            let thumb_h = (view_h * (view_h / content_h.max(1.0))).clamp(28.0, (view_h - 16.0).max(28.0));
+            let travel = (view_h - thumb_h - 8.0).max(0.0);
+            self.sb_view_y = view_y + 4.0;
+            self.sb_view_h = view_h - 8.0;
+            self.sb_thumb_h = thumb_h;
+
+            let hit_x = x + pw + 1.0;
+            let hit_w = 15.0;
+            let sb_hov = ui.hit(ID_SCROLLBAR, hit_x, view_y, hit_w, view_h);
+            let active = sb_hov || self.sb_dragging;
+            if active {
+                ui.fill(hit_x + 3.0, view_y, 8.0, view_h, 4.0, if dark { white(0x10) } else { (0, 0, 0, 0x08) });
+            }
+            let thumb_w = if active { 6.0 } else { 3.5 };
+            let thumb_x = x + pw + 10.5 - thumb_w;
             let frac = (self.scroll / self.max_scroll).clamp(0.0, 1.0);
-            let thumb_y = view_y + 4.0 + frac * (view_h - thumb_h - 8.0);
-            ui.fill(x + pw + 7.0, thumb_y, 3.5, thumb_h, 1.75, if dark { (255, 255, 255, 0x36) } else { (0, 0, 0, 0x1E) });
+            let thumb_y = view_y + 4.0 + frac * travel;
+            let thumb_col = if self.sb_dragging {
+                (ACCENT.0, ACCENT.1, ACCENT.2, 0xDC)
+            } else if sb_hov {
+                if dark { white(0x66) } else { (0, 0, 0, 0x48) }
+            } else if dark {
+                (255, 255, 255, 0x36)
+            } else {
+                (0, 0, 0, 0x1E)
+            };
+            ui.fill(thumb_x, thumb_y, thumb_w, thumb_h, thumb_w / 2.0, thumb_col);
+        } else {
+            self.sb_view_h = 0.0;
+            self.sb_dragging = false;
         }
 
         if self.wizard_mode {
@@ -2068,6 +2105,9 @@ impl Content for Settings {
     }
 
     fn press(&mut self, id: u32, fx: f32) {
+        if id == ID_SCROLLBAR {
+            return;
+        }
         if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
             let idx = (id - ID_STATUS_ITEM) as usize;
             if idx < self.cfg.menu_status_order.len() {
@@ -2078,13 +2118,40 @@ impl Content for Settings {
         self.slide(id, fx, false);
     }
 
+    fn press_xy(&mut self, id: u32, fx: f32, _x: f32, y: f32) {
+        if id == ID_SCROLLBAR && self.max_scroll > 0.0 {
+            self.sb_dragging = true;
+            let travel = (self.sb_view_h - self.sb_thumb_h).max(0.0);
+            let thumb_y = self.sb_view_y + travel * (self.scroll / self.max_scroll).clamp(0.0, 1.0);
+            if y >= thumb_y && y <= thumb_y + self.sb_thumb_h {
+                self.sb_grab_offset = y - thumb_y;
+            } else {
+                self.sb_grab_offset = self.sb_thumb_h * 0.5;
+                let denom = travel.max(1.0);
+                let frac = ((y - self.sb_view_y - self.sb_grab_offset) / denom).clamp(0.0, 1.0);
+                self.scroll = frac * self.max_scroll;
+            }
+            return;
+        }
+        self.press(id, fx);
+    }
+
     fn drag(&mut self, id: u32, fx: f32) {
+        if id == ID_SCROLLBAR {
+            return;
+        }
         if !(ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
             self.slide(id, fx, false);
         }
     }
 
-    fn drag_xy(&mut self, id: u32, fx: f32, x: f32, _y: f32) {
+    fn drag_xy(&mut self, id: u32, fx: f32, x: f32, y: f32) {
+        if id == ID_SCROLLBAR && self.sb_dragging && self.max_scroll > 0.0 {
+            let travel = (self.sb_view_h - self.sb_thumb_h).max(1.0);
+            let frac = ((y - self.sb_view_y - self.sb_grab_offset) / travel).clamp(0.0, 1.0);
+            self.scroll = frac * self.max_scroll;
+            return;
+        }
         if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
             if let (Some(cur), Some((strip_x, pad, chip_w, chip_gap))) = (self.status_drag, self.status_strip) {
                 let len = self.cfg.menu_status_order.len();
@@ -2108,6 +2175,10 @@ impl Content for Settings {
     }
 
     fn release(&mut self, id: u32, fx: f32) {
+        if id == ID_SCROLLBAR {
+            self.sb_dragging = false;
+            return;
+        }
         if (ID_STATUS_ITEM..ID_STATUS_ITEM + 20).contains(&id) {
             if self.status_drag.take().is_some() {
                 self.cfg.save();
