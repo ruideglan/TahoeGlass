@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::gfx::{self, Font, Surface};
 
 const MARGIN: f32 = 18.0;
-const W_DIP: f32 = 286.0;
+const W_DIP: f32 = 376.0;
 const H_DIP: f32 = 488.0;
 
 const ID_CLOSE: u32 = 1;
@@ -449,25 +449,40 @@ fn render() {
         // Centered modern MacBook illustration
         draw_laptop(&mut pm, ox, oy, s, st.screen_wp.as_ref());
 
+        let fit_text = |text: &str, px: f32, weight: i32, max_w: f32| -> String {
+            if text_w(text, px, weight) <= max_w {
+                return text.to_string();
+            }
+            let mut out = text.to_string();
+            while !out.is_empty() {
+                out.pop();
+                let cand = format!("{}…", out.trim_end());
+                if text_w(&cand, px, weight) <= max_w {
+                    return cand;
+                }
+            }
+            String::new()
+        };
+
         // Centered PC name & subtitle
-        let model_short: String = st.info.pc_model.chars().take(24).collect();
+        let model_short = fit_text(&st.info.pc_model, 21.0, 700, W_DIP - 44.0);
         let mw = text_w(&model_short, 21.0, 700);
         draw_text(&mut pm, &model_short, 21.0, 700, fg, (W_DIP - mw) / 2.0, 198.0);
 
-        let sub_w = text_w(&st.info.subtitle, 11.5, 400);
-        draw_text(&mut pm, &st.info.subtitle, 11.5, 400, muted, (W_DIP - sub_w) / 2.0, 226.0);
+        let sub_short = fit_text(&st.info.subtitle, 11.5, 400, W_DIP - 44.0);
+        let sub_w = text_w(&sub_short, 11.5, 400);
+        draw_text(&mut pm, &sub_short, 11.5, 400, muted, (W_DIP - sub_w) / 2.0, 226.0);
 
         // Two-column specs table (right-aligned label, left-aligned value)
-        let label_r = 128.0;
-        let val_x = 140.0;
-        let cpu_short: String = st.info.cpu.chars().take(21).collect();
-        let disk_short: String = st.info.boot_disk.chars().take(20).collect();
+        let label_r = 160.0;
+        let val_x = 172.0;
+        let val_max_w = W_DIP - val_x - 22.0;
         let rows: [(&str, String); 5] = [
-            ("Chip", cpu_short),
+            ("Chip", fit_text(&st.info.cpu, 11.5, 400, val_max_w)),
             ("Memória", format!("{:.0} GB", st.info.ram_gb.round())),
-            ("Disco de inicialização", disk_short),
-            ("Número de série", st.info.serial.clone()),
-            ("Sistema", st.info.os_line.clone()),
+            ("Disco de inicialização", fit_text(&st.info.boot_disk, 11.5, 400, val_max_w)),
+            ("Número de série", fit_text(&st.info.serial, 11.5, 400, val_max_w)),
+            ("Sistema", fit_text(&st.info.os_line, 11.5, 400, val_max_w)),
         ];
         let mut ry = 264.0;
         for (k, v) in rows {
