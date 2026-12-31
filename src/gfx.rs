@@ -901,29 +901,34 @@ fn box_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
         None => (a / div) as u8,
     };
     for (row, out) in src.chunks_exact(w * 4).zip(dst.chunks_exact_mut(w * 4)).take(h) {
-        let px = |i: usize| -> [u32; 4] { [row[i * 4] as u32, row[i * 4 + 1] as u32, row[i * 4 + 2] as u32, row[i * 4 + 3] as u32] };
+        let px = |i: usize| -> [u32; 4] {
+            let j = i.min(w - 1) * 4;
+            [row[j] as u32, row[j + 1] as u32, row[j + 2] as u32, row[j + 3] as u32]
+        };
         let mut acc = [0u32; 4];
-        for i in 0..=r.min(w - 1) {
+        for i in 0..=r {
             let p = px(i);
             for c in 0..4 {
                 acc[c] += p[c];
+            }
+        }
+        let left = px(0);
+        for _ in 0..r {
+            for c in 0..4 {
+                acc[c] += left[c];
             }
         }
         for i in 0..w {
             for c in 0..4 {
                 out[i * 4 + c] = q(acc[c]);
             }
-            if i + r + 1 < w {
-                let p = px(i + r + 1);
-                for c in 0..4 {
-                    acc[c] += p[c];
-                }
-            }
-            if i >= r {
-                let p = px(i - r);
-                for c in 0..4 {
-                    acc[c] -= p[c];
-                }
+            let add_i = (i + r + 1).min(w - 1);
+            let sub_i = i.saturating_sub(r);
+            let pa = px(add_i);
+            let ps = px(sub_i);
+            for c in 0..4 {
+                acc[c] += pa[c];
+                acc[c] -= ps[c];
             }
         }
     }
@@ -943,8 +948,11 @@ fn box_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
             *a -= s as u32;
         }
     };
-    for y in 0..=r.min(h - 1) {
-        add(&mut acc, y);
+    for _ in 0..r {
+        add(&mut acc, 0);
+    }
+    for y in 0..=r {
+        add(&mut acc, y.min(h - 1));
     }
     for y in 0..h {
         let out = &mut dst[y * stride..][..stride];
@@ -960,12 +968,8 @@ fn box_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
                 }
             }
         }
-        if y + r + 1 < h {
-            add(&mut acc, y + r + 1);
-        }
-        if y >= r {
-            sub(&mut acc, y - r);
-        }
+        add(&mut acc, (y + r + 1).min(h - 1));
+        sub(&mut acc, y.saturating_sub(r));
     }
 }
 
@@ -1348,13 +1352,17 @@ pub fn liquid_glass(
                 let d = ((j * pw + ix0) * 4) as usize;
                 let n = ((ix1 - ix0) * 4) as usize;
                 od[d..d + n].copy_from_slice(&sd[s..s + n]);
+                for px in od[d..d + n].chunks_exact_mut(4) {
+                    px[3] = 255;
+                }
             } else {
                 for i in ix0..ix1 {
                     let p = px_at(offx + i, sy);
                     let d = ((j * pw + i) * 4) as usize;
-                    for k in 0..4 {
-                        od[d + k] = p[k] as u8;
-                    }
+                    od[d] = p[0] as u8;
+                    od[d + 1] = p[1] as u8;
+                    od[d + 2] = p[2] as u8;
+                    od[d + 3] = 255;
                 }
             }
         }

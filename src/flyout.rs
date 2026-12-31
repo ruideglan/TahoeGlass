@@ -1354,7 +1354,7 @@ impl Flyout {
                     None => if dark {
                         ((0x1A, 0x1E, 0x28, 0x78), 0x24u8, 0x10u8)
                     } else {
-                        ((0xF4, 0xF7, 0xFC, 0x92), 0x50u8, 0x32u8)
+                        ((0xF4, 0xF7, 0xFC, 0xB8), 0x58u8, 0x3Cu8)
                     },
                 };
                 if let Some((mut g, lx, ly)) = gfx::liquid_glass(u, gx, gy, gw, gh, gr, 14.0 * s, (0.0, 0.0), (0.0, 0.0)) {
