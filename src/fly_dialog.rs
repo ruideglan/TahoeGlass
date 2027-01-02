@@ -60,7 +60,7 @@ fn col(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::from_rgba8(b, g, r, a)
 }
 
-fn wrap_text(text: &str, font: Font, max_w_px: i32) -> Vec<String> {
+fn wrap_text(text: &str, font: Font, max_w_px: f64) -> Vec<String> {
     let mut out = Vec::new();
     for para in text.split('\n') {
         let p = para.trim();
@@ -146,7 +146,7 @@ fn show_modal(
     let (sw, sh, dpi) = crate::dock::primary_screen();
     let s = dpi as f32;
     let body_font = Font { face: gfx::ui_face(), px: (12.5 * s).round() as i32, weight: 400 };
-    let max_text_px = ((W_DIP - PAD_X * 2.0) * s).round() as i32;
+    let max_text_px = ((W_DIP - PAD_X * 2.0) * s) as f64;
     let lines = wrap_text(message, body_font, max_text_px);
     let line_h = 17.0f32;
     let text_h = (lines.len().max(1) as f32) * line_h;
