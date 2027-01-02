@@ -441,17 +441,11 @@ pub fn key(vks: &[u8]) {
 }
 
 fn confirm(owner: HWND, q: &str) -> bool {
-    let t = shell::wide(q);
-    unsafe {
-        MessageBoxW(owner, windows::core::PCWSTR(t.as_ptr()), w!("Golden Glass"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK
-    }
+    crate::fly_dialog::confirm(owner, q)
 }
 
 fn inform(owner: HWND, msg: &str) {
-    let t = shell::wide(msg);
-    unsafe {
-        MessageBoxW(owner, windows::core::PCWSTR(t.as_ptr()), w!("Golden Glass"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
-    }
+    crate::fly_dialog::inform(owner, msg);
 }
 
 const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");

@@ -151,15 +151,13 @@ fn close_all_asks(windows: usize) -> bool {
 /// with unsaved work asks about it as usual.
 fn confirm_close_all(owner: HWND, app: &str, windows: usize) -> bool {
     let q = crate::i18n::t("Close all {n} windows of {app}?").replace("{n}", &windows.to_string()).replace("{app}", app);
-    let q = shell::wide(&q);
-    unsafe { MessageBoxW(owner, PCWSTR(q.as_ptr()), w!("Golden Glass"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK }
+    crate::fly_dialog::confirm(owner, &q)
 }
 
 /// Force Quit ends the app without asking it, so it always asks here first; Cancel is the default button.
 fn confirm_force_quit(owner: HWND, app: &str) -> bool {
     let q = crate::i18n::t("Force quit {app}? It is still running in the background. Unsaved changes will be lost.").replace("{app}", app);
-    let q = shell::wide(&q);
-    unsafe { MessageBoxW(owner, PCWSTR(q.as_ptr()), w!("Golden Glass"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST) == IDOK }
+    crate::fly_dialog::confirm_warning(owner, &q)
 }
 
 /// An app's windows are up above its icon: the picker's previews, or the fan of cards.
@@ -359,6 +357,14 @@ impl Item {
 
     fn pinned(&self) -> bool {
         self.key.starts_with("pin:")
+    }
+
+    fn is_quick(&self) -> bool {
+        self.key.starts_with("quick_")
+    }
+
+    fn movable(&self) -> bool {
+        self.pinned() || self.is_quick()
     }
 
     fn match_score(&self, w: &AppWindow) -> Option<u8> {
@@ -1340,6 +1346,17 @@ impl Dock {
             it.icon = self.app_icon(&key, spec, None);
             return it;
         }
+        if let Some((name, kind)) = match spec {
+            "goldenglass:finder" => Some(("Finder", "finder")),
+            "goldenglass:notes" => Some(("Notas", "notes")),
+            "goldenglass:tasks" => Some(("Tarefas", "tasks")),
+            "goldenglass:screenshot" => Some(("Captura de Tela", "snip")),
+            _ => None,
+        } {
+            it.name = name.to_string();
+            it.icon = crate::dock_extras::quick_icon(self.icon_px(), kind).map(Rc::new);
+            return it;
+        }
         const APPS: &str = "shell:AppsFolder\\";
         if spec.len() > APPS.len() && spec.is_char_boundary(APPS.len()) && eq_ic(&spec[..APPS.len()], APPS) {
             let aumid = spec[APPS.len()..].to_string();
@@ -1569,7 +1586,7 @@ impl Dock {
             (self.cfg.dock_snip, "quick_snip", "Captura de Tela", "goldenglass:screenshot"),
         ];
         for (enabled, key, name, target) in quick_defs {
-            if enabled {
+            if enabled && !self.cfg.pinned.iter().any(|p| eq_ic(p, target)) {
                 let kind = key.trim_start_matches("quick_");
                 let mut q = old.remove(key).unwrap_or_else(|| {
                     let mut it = Item::new(key.into(), name.into(), crate::dock_extras::quick_icon(px, kind).map(Rc::new), 1.0);
@@ -1802,7 +1819,7 @@ impl Dock {
         let (mx, my) = self.cursor();
         if !self.dragging {
             let (dx, dy) = ((mx - self.press_pt.0).abs(), (my - self.press_pt.1).abs());
-            if self.items[from].pinned() && (dx > 8.0 || dy > 8.0) {
+            if self.items[from].movable() && (dx > 8.0 || dy > 8.0) {
                 self.dragging = true;
             } else {
                 return;
@@ -1818,7 +1835,7 @@ impl Dock {
         // reorder as the dragged icon passes a neighbour's centre
         for oi in 0..self.items.len() {
             let other = &self.items[oi];
-            if oi == from || !other.pinned() || other.leaving {
+            if oi == from || !other.movable() || other.leaving {
                 continue;
             }
             let c = other.x + other.size / 2.0;
@@ -1827,6 +1844,19 @@ impl Dock {
                 self.items.insert(oi, it);
                 break;
             }
+        }
+    }
+
+    fn clear_quick_flag(&mut self, key: &str) {
+        match key {
+            "quick_finder" => self.cfg.dock_finder = false,
+            "quick_notes" => self.cfg.dock_notes = false,
+            "quick_tasks" => self.cfg.dock_tasks = false,
+            "quick_taskmgr" => self.cfg.dock_taskmgr = false,
+            "quick_calc" => self.cfg.dock_calc = false,
+            "quick_terminal" => self.cfg.dock_terminal = false,
+            "quick_snip" => self.cfg.dock_snip = false,
+            _ => {}
         }
     }
 
@@ -1840,10 +1870,29 @@ impl Dock {
         if self.dragging {
             self.dragging = false;
             if self.drag_out {
-                self.unpin(idx);
+                if self.items[idx].is_quick() {
+                    let qk = self.items[idx].key.clone();
+                    self.clear_quick_flag(&qk);
+                    self.persist();
+                    self.items[idx].leaving = true;
+                    self.refresh(false);
+                } else {
+                    self.unpin(idx);
+                }
             } else {
+                let was_quick = self.items[idx].is_quick();
+                if was_quick {
+                    let qk = self.items[idx].key.clone();
+                    if let Some(launch) = self.items[idx].launch.clone() {
+                        self.clear_quick_flag(&qk);
+                        self.items[idx].key = format!("pin:{}", launch.to_lowercase());
+                    }
+                }
                 self.cfg.pinned = self.items.iter().filter(|i| i.pinned() && !i.leaving).filter_map(|i| i.launch.clone()).collect();
                 self.persist();
+                if was_quick {
+                    self.refresh(true);
+                }
             }
             return None;
         }

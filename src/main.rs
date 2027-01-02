@@ -30,6 +30,7 @@ mod fly_battery;
 mod fly_bt;
 mod fly_cal;
 mod fly_cc;
+mod fly_dialog;
 mod fly_island;
 mod fly_notif;
 mod fly_pin_picker;
