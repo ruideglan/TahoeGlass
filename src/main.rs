@@ -97,6 +97,8 @@ pub enum Ev {
     OpenSettings,
     /// Ctrl+Alt+F (Finder Beta)
     OpenFinder,
+    /// PrtSc (Golden Glass Screenshot)
+    OpenScreenshot,
     /// Windows key tap: open Apps / Launchpad
     OpenApps,
     /// Mark first-run setup wizard completed
@@ -129,6 +131,7 @@ fn ev_kind(e: &Ev) -> u32 {
         Ev::Spotlight => 9,
         Ev::OpenSettings => 14,
         Ev::OpenFinder => 15,
+        Ev::OpenScreenshot => 17,
         Ev::OpenApps => 16,
         Ev::FinishSetup => 10,
         Ev::StartFullWizard => 10,
@@ -1003,6 +1006,9 @@ impl App {
             Ev::OpenFinder => {
                 finder::open(self.dock.hwnd, None);
             }
+            Ev::OpenScreenshot => {
+                screenshot::open();
+            }
             Ev::OpenApps => {
                 self.open_launchpad();
             }
@@ -1426,6 +1432,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
                         winkey::HOTKEY_SPOTLIGHT => push(Ev::OpenApps),
                         winkey::HOTKEY_FINDER_WIN => push(Ev::OpenFinder),
+                        winkey::HOTKEY_SCREENSHOT => push(Ev::OpenScreenshot),
                         HOTKEY_SETTINGS => push(Ev::OpenSettings),
                         HOTKEY_FINDER => push(Ev::OpenFinder),
                         _ => push(Ev::Spotlight),
@@ -1445,6 +1452,7 @@ Copy macdock.exe to a normal folder (for example %LOCALAPPDATA%\\Programs\\MacDo
                         winkey::HOTKEY_REMAP_FIRE => push(Ev::RemapFire),
                         winkey::HOTKEY_SPOTLIGHT => push(Ev::OpenApps),
                         winkey::HOTKEY_FINDER_WIN => push(Ev::OpenFinder),
+                        winkey::HOTKEY_SCREENSHOT => push(Ev::OpenScreenshot),
                         HOTKEY_SETTINGS => push(Ev::OpenSettings),
                         HOTKEY_FINDER => push(Ev::OpenFinder),
                         _ => push(Ev::Spotlight),

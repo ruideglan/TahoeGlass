@@ -56,6 +56,17 @@ impl Display {
     }
 }
 
+/// Full monitor rectangle (including menu bar and Dock areas) and scale of the monitor under the cursor.
+pub fn cursor_monitor_rect() -> (RECT, f64) {
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let id = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+        let display = Display::read(id).unwrap_or_else(Display::primary);
+        (display.rect, display.scale)
+    }
+}
+
 /// Work area and scale of the monitor from which the user opens the Apps window.
 pub fn cursor_work_area() -> (RECT, f64) {
     unsafe {

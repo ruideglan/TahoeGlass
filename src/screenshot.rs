@@ -443,7 +443,7 @@ pub fn open() {
             }
         });
 
-        let (r, dpi_f64) = crate::display::cursor_work_area();
+        let (r, dpi_f64) = crate::display::cursor_monitor_rect();
         let dpi = dpi_f64 as f32;
         let (sx, sy, sw, sh) = (r.left, r.top, (r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32);
 

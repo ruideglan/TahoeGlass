@@ -21,6 +21,7 @@ pub const HOTKEY_SPOTLIGHT: usize = 2;
 pub const HOTKEY_CAPTURE_DONE: usize = 3;
 pub const HOTKEY_REMAP_FIRE: usize = 4;
 pub const HOTKEY_FINDER_WIN: usize = 5;
+pub const HOTKEY_SCREENSHOT: usize = 6;
 
 pub const MOD_CTRL: u8 = 1;
 pub const MOD_ALT: u8 = 2;
@@ -427,6 +428,15 @@ unsafe extern "system" fn kb_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             sw.push((vk, now));
         }
         let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_FINDER_WIN), LPARAM(0));
+        return LRESULT(1);
+    }
+
+    // 2c. Default PrtSc -> Golden Glass Screenshot (unless overridden by a user remap above).
+    if down && mb == 0 && vk == VK_SNAPSHOT.0 && mods == 0 {
+        if let Ok(mut sw) = swallowed_cell().try_lock() {
+            sw.push((vk, now));
+        }
+        let _ = PostThreadMessageW(MAIN_THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(HOTKEY_SCREENSHOT), LPARAM(0));
         return LRESULT(1);
     }
 

@@ -416,6 +416,15 @@ impl Shell {
                         continue;
                     }
                 }
+                if exe
+                    .as_deref()
+                    .and_then(|p| std::path::Path::new(p).file_name())
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("openwith.exe"))
+                    || title.eq_ignore_ascii_case("openwith")
+                {
+                    continue;
+                }
                 let profile_directory = window_relaunch.as_deref().and_then(profile_directory);
                 out.push(AppWindow { hwnd: h, pid, exe, aumid, window_aumid: waumid, profile_directory, relaunch: window_relaunch, title });
             }

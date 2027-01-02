@@ -1,6 +1,6 @@
 [package]
 name = "macdock"
-version = "0.50.19"
+version = "0.50.20"
 edition = "2021"
 description = "TahoeGlass (based on MacDock): a macOS Tahoe-style dock and menu bar for Windows 11"
 license = "MIT"
