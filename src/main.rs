@@ -401,12 +401,16 @@ impl App {
             "terminal" => shell::launch("wt.exe"),
             "calc" => shell::launch("calc.exe"),
             "explorer" => finder::open(self.dock.hwnd, None),
+            "screenshot" => screenshot::open(),
             "spotlight" => self.open_spotlight(),
             "launchpad" => {
                 let b = self.bar.as_ref().and_then(|b| b.extra_span(menubar::Extra::Launchpad));
                 self.toggle_flyout(menubar::Extra::Launchpad, b.map(|(_, r)| r).unwrap_or(0));
             }
             "settings" => self.open_settings(),
+            "lock" => unsafe {
+                let _ = windows::Win32::System::Shutdown::LockWorkStation();
+            },
             "custom" => {
                 let t = target.trim();
                 if !t.is_empty() {

@@ -23,6 +23,7 @@ use crate::gfx::{self, Font, Surface};
 enum Mode {
     Area,
     Full,
+    Active,
 }
 
 #[derive(Clone)]
@@ -49,6 +50,7 @@ struct State {
     sy: i32,
     sw: u32,
     sh: u32,
+    work: (i32, i32, u32, u32),
     mode: Mode,
     copy_clip: bool,
     dragging: bool,
@@ -154,10 +156,10 @@ fn norm_rect(a: (f32, f32), b: (f32, f32)) -> (f32, f32, f32, f32) {
 impl State {
     fn bar_rect(&self) -> (f32, f32, f32, f32) {
         let d = self.dpi;
-        let bw = (496.0 * d).min(self.sw as f32 - 32.0 * d);
+        let bw = (588.0 * d).min(self.sw as f32 - 32.0 * d);
         let bh = 58.0 * d;
         let bx = (self.sw as f32 - bw) * 0.5;
-        let by = self.sh as f32 - bh - 56.0 * d;
+        let by = self.sh as f32 - bh - 68.0 * d;
         (bx, by, bw, bh)
     }
 
@@ -199,8 +201,22 @@ impl State {
                 fill_rr(&mut pm, hx, hy, hw, hh, 17.0 * d, c_rgb(0x16, 0x18, 0x1E, 0xDE));
                 draw_text(&mut pm, "Arraste para selecionar · Esc cancela", f_hint, (255, 255, 255), hx + 20.0 * d, hy + 8.0 * d);
             }
+        } else if self.mode == Mode::Active {
+            // Dim menu bar and Dock areas outside the active work area
+            pm.fill(c_rgb(0, 0, 0, 0x52));
+            let wx = (self.work.0 - self.sx) as f32;
+            let wy = (self.work.1 - self.sy) as f32;
+            let ww = self.work.2 as f32;
+            let wh = self.work.3 as f32;
+            if let Some(p) = gfx::rrect(wx, wy, ww, wh, 2.0) {
+                let mut paint = Paint::default();
+                paint.set_color(Color::from_rgba8(0, 0, 0, 0));
+                paint.blend_mode = tiny_skia::BlendMode::Source;
+                pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+            stroke_rr(&mut pm, wx + 1.0, wy + 1.0, (ww - 2.0).max(1.0), (wh - 2.0).max(1.0), 4.0, (3.0 * d).max(2.0), c_rgb(0x0A, 0x84, 0xFF, 0xDD));
         } else {
-            // Subtle border indicating full screen ready
+            // Subtle border indicating full screen (including menu bar and Dock)
             pm.fill(c_rgb(0, 0, 0, 0x20));
             stroke_rr(&mut pm, 4.0, 4.0, pw as f32 - 8.0, ph as f32 - 8.0, 8.0, (4.0 * d).max(2.0), c_rgb(0x0A, 0x84, 0xFF, 0xCC));
         }
@@ -222,20 +238,27 @@ impl State {
         draw_text(&mut pm, "×", Font { face: gfx::ui_face(), px: (18.0 * d).round() as i32, weight: 600 }, (235, 238, 245), cx + 10.0 * d, cy + 3.0 * d);
         self.hits.push(Hit { x: cx, y: cy, w: cw, h: ch, action: Action::Close });
 
-        // Mode: Tela Inteira
-        let mut ox = cx + cw + 12.0 * d;
-        let mw1 = 100.0 * d;
+        // Mode: Tela inteira (tudo, incluindo menu e dock)
+        let mut ox = cx + cw + 10.0 * d;
+        let mw1 = 96.0 * d;
         let active_bg = c_rgb(0x0A, 0x84, 0xFF, 0xFF);
         let idle_bg = c_rgb(0xFF, 0xFF, 0xFF, 0x12);
         fill_rr(&mut pm, ox, by + 11.0 * d, mw1, 36.0 * d, 10.0 * d, if self.mode == Mode::Full { active_bg } else { idle_bg });
-        draw_text(&mut pm, "Tela Inteira", f_btn, (255, 255, 255), ox + 16.0 * d, by + 21.0 * d);
+        draw_text(&mut pm, "Tela Inteira", f_btn, (255, 255, 255), ox + 14.0 * d, by + 21.0 * d);
         self.hits.push(Hit { x: ox, y: by + 11.0 * d, w: mw1, h: 36.0 * d, action: Action::SetMode(Mode::Full) });
 
+        // Mode: Tela ativa (sem menu e dock)
+        ox += mw1 + 6.0 * d;
+        let mw_act = 88.0 * d;
+        fill_rr(&mut pm, ox, by + 11.0 * d, mw_act, 36.0 * d, 10.0 * d, if self.mode == Mode::Active { active_bg } else { idle_bg });
+        draw_text(&mut pm, "Tela Ativa", f_btn, (255, 255, 255), ox + 14.0 * d, by + 21.0 * d);
+        self.hits.push(Hit { x: ox, y: by + 11.0 * d, w: mw_act, h: 36.0 * d, action: Action::SetMode(Mode::Active) });
+
         // Mode: Área
-        ox += mw1 + 8.0 * d;
-        let mw2 = 106.0 * d;
+        ox += mw_act + 6.0 * d;
+        let mw2 = 104.0 * d;
         fill_rr(&mut pm, ox, by + 11.0 * d, mw2, 36.0 * d, 10.0 * d, if self.mode == Mode::Area { active_bg } else { idle_bg });
-        draw_text(&mut pm, "Área Selecion.", f_btn, (255, 255, 255), ox + 10.0 * d, by + 21.0 * d);
+        draw_text(&mut pm, "Área Selecion.", f_btn, (255, 255, 255), ox + 9.0 * d, by + 21.0 * d);
         self.hits.push(Hit { x: ox, y: by + 11.0 * d, w: mw2, h: 36.0 * d, action: Action::SetMode(Mode::Area) });
 
         // Toggle: Copiar
@@ -269,6 +292,7 @@ impl State {
     fn execute_capture(&self) {
         let (rx, ry, rw, rh) = match self.mode {
             Mode::Full => (self.sx, self.sy, self.sw, self.sh),
+            Mode::Active => self.work,
             Mode::Area => match self.sel {
                 Some((x, y, w, h)) if w >= 4.0 && h >= 4.0 => {
                     (self.sx + x.round() as i32, self.sy + y.round() as i32, w.round() as u32, h.round() as u32)
@@ -323,7 +347,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                                 Action::Close => do_close = true,
                                 Action::SetMode(m) => {
                                     st.mode = m;
-                                    if m == Mode::Full {
+                                    if m != Mode::Area {
                                         st.sel = None;
                                     }
                                     st.render();
@@ -444,8 +468,10 @@ pub fn open() {
         });
 
         let (r, dpi_f64) = crate::display::cursor_monitor_rect();
+        let (wr, _) = crate::display::cursor_work_area();
         let dpi = dpi_f64 as f32;
         let (sx, sy, sw, sh) = (r.left, r.top, (r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32);
+        let work = (wr.left, wr.top, (wr.right - wr.left).max(1) as u32, (wr.bottom - wr.top).max(1) as u32);
 
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -471,6 +497,7 @@ pub fn open() {
             sy,
             sw,
             sh,
+            work,
             mode: Mode::Area,
             copy_clip: true,
             dragging: false,

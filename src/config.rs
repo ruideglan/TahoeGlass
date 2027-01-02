@@ -37,9 +37,11 @@ pub const REMAP_ACTIONS: &[(&str, &str)] = &[
     ("terminal", "Terminal"),
     ("calc", "Calculadora"),
     ("explorer", "Explorer"),
+    ("screenshot", "Captura de Tela"),
     ("spotlight", "Spotlight"),
     ("launchpad", "Apps (Launchpad)"),
     ("settings", "Configurações"),
+    ("lock", "Bloquear Tela"),
     ("custom", "App / Comando…"),
 ];
 

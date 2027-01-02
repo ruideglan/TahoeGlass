@@ -171,6 +171,22 @@ pub fn take_captured() -> Option<(u16, u8, String)> {
     captured_cell().lock().ok().and_then(|mut g| g.take())
 }
 
+/// Suggest the corresponding native Windows action when a user captures a well-known Windows shortcut.
+pub fn suggest_native_action(vk: u16, mods: u8) -> Option<(&'static str, &'static str)> {
+    match (vk, mods) {
+        (0x45, MOD_WIN) => Some(("explorer", "")),                   // Win+E
+        (0x1B, m) if m == (MOD_CTRL | MOD_SHIFT) => Some(("taskmgr", "")), // Ctrl+Shift+Esc
+        (0x53, m) if m == (MOD_WIN | MOD_SHIFT) => Some(("screenshot", "")), // Win+Shift+S
+        (0x2C, 0) | (0x2C, MOD_WIN) => Some(("screenshot", "")),     // PrtSc / Win+PrtSc
+        (0x49, MOD_WIN) => Some(("settings", "")),                   // Win+I
+        (0x53, MOD_WIN) | (0x51, MOD_WIN) => Some(("spotlight", "")), // Win+S / Win+Q
+        (0x4C, MOD_WIN) => Some(("lock", "")),                       // Win+L
+        (0x58, MOD_WIN) => Some(("settings", "")),                   // Win+X
+        (0xB7, 0) => Some(("calc", "")),                             // LaunchApp2 (Calc key)
+        _ => None,
+    }
+}
+
 /// Drain queued `(action, target)` pairs fired by the hook.
 pub fn drain_actions() -> Vec<(String, String)> {
     pending_cell()

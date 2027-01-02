@@ -1779,6 +1779,10 @@ impl Content for Settings {
                                 self.cfg.key_remaps[idx].vk = vk;
                                 self.cfg.key_remaps[idx].mods = mods;
                                 self.cfg.key_remaps[idx].key = label;
+                                if let Some((action, target)) = crate::winkey::suggest_native_action(vk, mods) {
+                                    self.cfg.key_remaps[idx].action = action.to_string();
+                                    self.cfg.key_remaps[idx].target = target.to_string();
+                                }
                                 self.cfg.save();
                                 push(Ev::Settings(Change::SyncRemaps(self.cfg.key_remaps.clone())));
                             }
